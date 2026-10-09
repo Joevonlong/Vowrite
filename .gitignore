@@ -38,6 +38,7 @@ VowriteMac/Vowrite.app/Contents/MacOS/Vowrite
 VowriteMac/Vowrite.app/Contents/Frameworks/
 VowriteMac/Vowrite.app/Contents/_CodeSignature/
 VowriteMac/Vowrite.app/Contents/Resources/VowriteKit_VowriteKit.bundle/
+VowriteMac/Vowrite.app/Contents/Resources/VowriteMac_BuiltinVoiceEffects.bundle/
 releases/*.dmg
 
 # Local AI-tool wiring (maintainer machines drop untracked shims here)
