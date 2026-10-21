@@ -3,7 +3,7 @@
 ## System Flow
 
 ```
-User presses Option+Space
+User presses Control+Shift+Space
         ↓
    Start Recording (AVAudioEngine → m4a buffer)
         ↓
@@ -60,7 +60,7 @@ User presses Option+Space
 
 ### HotkeyManager
 - Global hotkey registration via Carbon API / MASShortcut
-- Default: Option+Space
+- Default: Control+Shift+Space (translate: Control+Option+Shift+Space)
 - Modes: push-to-talk (hold) / toggle (press to start, press to stop)
 
 ### HistoryStore

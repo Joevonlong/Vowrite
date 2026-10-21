@@ -170,7 +170,7 @@ struct TranslationLanguagesContent: View {
                 Image(systemName: "info.circle")
                     .foregroundColor(VW.Colors.Text.secondary)
                     .font(.caption)
-                Text("Applies to the built-in Translate mode (⇧⌥Space). Custom translation modes keep their own settings.")
+                Text("Applies to the built-in Translate mode (⌃⌥⇧Space). Custom translation modes keep their own settings.")
                     .font(.caption)
                     .foregroundColor(VW.Colors.Text.secondary)
                 Spacer()

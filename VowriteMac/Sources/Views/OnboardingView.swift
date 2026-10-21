@@ -462,7 +462,7 @@ struct OnboardingView: View {
 
                 switch testRecordingState {
                 case .idle:
-                    Text("Press ⌥ Space (Option + Space) to record")
+                    Text("Press \(MacHotkeyManager.dictateHotkeyDisplayString) to record")
                         .foregroundStyle(VW.Colors.Text.secondary)
 
                 case .recording:
@@ -509,7 +509,7 @@ struct OnboardingView: View {
                 .foregroundStyle(VW.Colors.Status.success)
             Text("You're all set!")
                 .font(.system(size: 28, weight: .bold))
-            Text("Press ⌥ Space anywhere to start dictating.")
+            Text("Press \(MacHotkeyManager.dictateHotkeyDisplayString) anywhere to start dictating.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(VW.Colors.Text.secondary)
 

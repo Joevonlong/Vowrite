@@ -13,12 +13,15 @@ final class MacHotkeyManager: HotkeyProvider {
 
     private static var shared: MacHotkeyManager?
 
+    // Default: Control+Shift+Space. ⌥Space collides with the Claude and ChatGPT
+    // desktop apps' global shortcuts, and ⌃Space / ⌃⌥Space are macOS input-source
+    // shortcuts, so none of those ever reach Vowrite.
     private static let defaultKeyCode: UInt32 = UInt32(kVK_Space)
-    private static let defaultModifiers: UInt32 = UInt32(optionKey)
+    private static let defaultModifiers: UInt32 = UInt32(controlKey | shiftKey)
 
-    // F-063 default: Shift+Option+Space (variant of the main hotkey).
+    // F-063 default: Control+Option+Shift+Space (main hotkey + ⌥).
     private static let defaultTranslateKeyCode: UInt32 = UInt32(kVK_Space)
-    private static let defaultTranslateModifiers: UInt32 = UInt32(optionKey | shiftKey)
+    private static let defaultTranslateModifiers: UInt32 = UInt32(controlKey | optionKey | shiftKey)
 
     // UserDefaults keys
     private static let keyCodeKey = "hotkeyKeyCode"
@@ -33,24 +36,34 @@ final class MacHotkeyManager: HotkeyProvider {
         set { UserDefaults.standard.set(newValue, forKey: Self.pushToTalkKey) }
     }
 
-    var keyCode: UInt32 {
-        get {
-            // `integer(forKey:)` returns 0 both when nothing is stored and when the
-            // stored value legitimately is 0 (kVK_ANSI_A). Check presence explicitly
-            // so a user bound to ⌥A doesn't get reset to the Space default on relaunch.
-            guard UserDefaults.standard.object(forKey: Self.keyCodeKey) != nil else {
-                return Self.defaultKeyCode
-            }
-            return UInt32(UserDefaults.standard.integer(forKey: Self.keyCodeKey))
+    private static var storedKeyCode: UInt32 {
+        // `integer(forKey:)` returns 0 both when nothing is stored and when the
+        // stored value legitimately is 0 (kVK_ANSI_A). Check presence explicitly
+        // so a user bound to ⌥A doesn't get reset to the Space default on relaunch.
+        guard UserDefaults.standard.object(forKey: keyCodeKey) != nil else {
+            return defaultKeyCode
         }
+        return UInt32(UserDefaults.standard.integer(forKey: keyCodeKey))
+    }
+
+    private static var storedModifiers: UInt32 {
+        let stored = UserDefaults.standard.integer(forKey: modifiersKey)
+        return stored == 0 ? defaultModifiers : UInt32(stored)
+    }
+
+    /// Display string for the current dictate hotkey (e.g. "⌃⇧Space"), for UI
+    /// copy that must not hard-code the default.
+    static var dictateHotkeyDisplayString: String {
+        HotkeyDisplay.string(keyCode: storedKeyCode, modifiers: storedModifiers)
+    }
+
+    var keyCode: UInt32 {
+        get { Self.storedKeyCode }
         set { UserDefaults.standard.set(Int(newValue), forKey: Self.keyCodeKey) }
     }
 
     var modifiers: UInt32 {
-        get {
-            let stored = UserDefaults.standard.integer(forKey: Self.modifiersKey)
-            return stored == 0 ? Self.defaultModifiers : UInt32(stored)
-        }
+        get { Self.storedModifiers }
         set { UserDefaults.standard.set(Int(newValue), forKey: Self.modifiersKey) }
     }
 
