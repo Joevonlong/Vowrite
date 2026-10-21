@@ -57,25 +57,43 @@ if [[ -z "$KIT_VER" ]]; then
     EXIT_DRIFT=1
 fi
 
-# Truth = KIT_VER. Compare every other source against it.
+# Truth, by source:
+#   Info.plist  = Version.swift without any pre-release suffix (-beta.N).
+#   Website     = latest stable release in docs/appcast.xml, so a beta in
+#                 Version.swift does not advertise itself on the site.
+# A Version.swift without a suffix is a stable build and must equal the
+# latest stable release too.
 check_match() {
-    local label="$1" actual="$2"
+    local label="$1" actual="$2" expected="$3" source="$4"
     if [[ -z "$actual" ]]; then
         fail "$label is missing"
         EXIT_DRIFT=1
-    elif [[ "$actual" == "$KIT_VER" ]]; then
-        pass "$label matches Version.swift ($KIT_VER)"
+    elif [[ "$actual" == "$expected" ]]; then
+        pass "$label matches $source ($expected)"
     else
-        fail "$label = $actual but Version.swift = $KIT_VER"
+        fail "$label = $actual but $source = $expected"
         EXIT_DRIFT=1
     fi
 }
 
 if [[ -n "$KIT_VER" ]]; then
-    check_match "Info.plist" "$PLIST_VER"
-    check_match "index.html JSON-LD" "$JSONLD_VER"
-    check_match "index.html footer" "$INDEX_FOOTER_VER"
-    check_match "pricing.html footer" "$PRICING_FOOTER_VER"
+    BASE_VER="${KIT_VER%%-*}"
+    STABLE_VER=$(grep -oE '<sparkle:shortVersionString>[0-9][0-9.]*</sparkle:shortVersionString>' "$DOCS/appcast.xml" 2>/dev/null | sed -E 's/<[^>]+>//g' | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | tail -1)
+    echo "  appcast.xml latest stable    : ${STABLE_VER:-MISSING}"
+
+    check_match "Info.plist" "$PLIST_VER" "$BASE_VER" "Version.swift without pre-release suffix"
+
+    if [[ -z "$STABLE_VER" ]]; then
+        fail "docs/appcast.xml has no sparkle:shortVersionString"
+        EXIT_DRIFT=1
+    else
+        check_match "index.html JSON-LD" "$JSONLD_VER" "$STABLE_VER" "appcast.xml latest stable"
+        check_match "index.html footer" "$INDEX_FOOTER_VER" "$STABLE_VER" "appcast.xml latest stable"
+        check_match "pricing.html footer" "$PRICING_FOOTER_VER" "$STABLE_VER" "appcast.xml latest stable"
+        if [[ "$KIT_VER" == "$BASE_VER" ]]; then
+            check_match "Version.swift (stable build)" "$KIT_VER" "$STABLE_VER" "appcast.xml latest stable"
+        fi
+    fi
 fi
 
 # ─────────────────────────────────────────────
