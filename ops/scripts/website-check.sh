@@ -4,13 +4,24 @@
 # Checks docs/ consistency before/after Track A/B/C commits.
 # See ops/CHECKLIST_WEBSITE.md for the maintenance workflow.
 #
+# Usage: website-check.sh [--strict]
+#
 # Exit codes:
-#   0 — all green
+#   0 — no failures (soft warnings, e.g. >60 days stale, are printed and
+#       counted but do not change the exit code)
 #   1 — version or local navigation drift (must fix)
 #   2 — live URL broken (must fix)
-#   3 — soft warning (>60 days stale). Non-blocking.
+#   3 — soft warnings only, and only with --strict
 #
 set -u
+
+STRICT=0
+for arg in "$@"; do
+    case "$arg" in
+        --strict) STRICT=1 ;;
+        *) echo "Usage: $(basename "$0") [--strict]" >&2; exit 64 ;;
+    esac
+done
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DOCS="$PROJECT_ROOT/docs"
@@ -186,14 +197,14 @@ echo "════════════════════════�
 echo "  Pass: $PASS · Fail: $FAIL · Warn: $WARN"
 echo "═══════════════════════════════════════"
 
-# Priority of exit codes: drift > link > soft.
+# Priority of exit codes: drift > link > soft (soft only with --strict).
 if [[ $EXIT_DRIFT -ne 0 ]]; then
     exit 1
 fi
 if [[ $EXIT_LINK -ne 0 ]]; then
     exit 2
 fi
-if [[ $EXIT_SOFT -ne 0 ]]; then
+if [[ $EXIT_SOFT -ne 0 && $STRICT -eq 1 ]]; then
     exit 3
 fi
 exit 0

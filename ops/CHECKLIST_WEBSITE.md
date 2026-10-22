@@ -139,10 +139,10 @@ Run immediately after `ops/scripts/release.sh` completes a stable release (the s
 4. Nav consistency: every page that has a nav has `/why` and `/pricing` entries.
 
 Exit codes:
-- `0` — all green
+- `0` — no failures. Soft warnings (>60 days stale pricing) are still printed and counted, but do NOT block commits; flag them in next month's planning.
 - `1` — version drift (must fix before any Track A/B/C commit)
 - `2` — link broken (must fix immediately)
-- `3` — soft warning only (>60 days). Does NOT block commits, but flag in next month's planning.
+- `3` — soft warnings only, returned only with `--strict` (`ops/scripts/website-check.sh --strict`).
 
 ---
 
