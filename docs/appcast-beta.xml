@@ -14,17 +14,17 @@
       4. Push to GitHub Pages (docs/)
     -->
     <item>
-      <title>Vowrite 0.3.0.0-beta.1</title>
-      <description><![CDATA[<p>Voice Bar effects, brand menu bar icon, safer text delivery, and a new update signing key</p>]]></description>
-      <pubDate>Fri, 09 Oct 2026 21:28:08 +0200</pubDate>
-      <sparkle:version>11</sparkle:version>
-      <sparkle:shortVersionString>0.3.0.0-beta.1</sparkle:shortVersionString>
+      <title>Vowrite 0.3.0.0-beta.2</title>
+      <description><![CDATA[<p>New default hotkeys: Control-Shift-Space to dictate, Control-Option-Shift-Space to translate</p>]]></description>
+      <pubDate>Thu, 22 Oct 2026 02:33:17 +0200</pubDate>
+      <sparkle:version>12</sparkle:version>
+      <sparkle:shortVersionString>0.3.0.0-beta.2</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <enclosure
-        url="https://github.com/Joevonlong/Vowrite/releases/download/v0.3.0.0-beta.1/Vowrite-v0.3.0.0-beta.1.dmg"
+        url="https://github.com/Joevonlong/Vowrite/releases/download/v0.3.0.0-beta.2/Vowrite-v0.3.0.0-beta.2.dmg"
         type="application/octet-stream"
-        sparkle:edSignature="olejPTAFeY7z5pLJ6iJnFVh9KTTC8NPXV9rXCVRq79Av9idTY64h7uFt0CNAyrehzv+AVrChlVtfynd1mxDbBw=="
-        length="3874306"
+        sparkle:edSignature="qH3y8BP54KKaiPtntaQH9zhV1kdFo72HuT25moA4vz+aGgv3fZEC6noEHpNu9sHFRSLluNE0kRmowql/8oGyCA=="
+        length="3877298"
       />
     </item>
   </channel>
