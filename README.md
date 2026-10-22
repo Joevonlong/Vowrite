@@ -25,6 +25,14 @@
 ---
 
 <p align="center">
+  <a href="https://vowrite.com"><img src="docs/media/H-01/H-01.readme.webp" alt="Vowrite demo: press ⌃⇧Space, speak, and clean text appears at your cursor" width="720"></a>
+</p>
+
+<p align="center">
+  <a href="https://vowrite.com/#overview">▶ Watch the 80-second overview on vowrite.com</a>
+</p>
+
+<p align="center">
   <code>🎤 Record</code> → <code>📝 Transcribe</code> → <code>✨ Polish</code> → <code>📋 Insert</code>
 </p>
 
@@ -48,7 +56,7 @@ No more typing. Just speak.
 | 🧠 | **Auto Dictionary** | Learns from your corrections — auto-adds words you fix to the dictionary |
 | 🎨 | **Recording Indicator** | 5 built-in presets: Classic Bar, Orb Pulse, Ripple Ring, Spectrum Arc, Minimal Dot — plus 80 Voice Bar effects on macOS *(beta)* |
 | 🔊 | **Sound Feedback** | Audio cues for start, success, and error states |
-| ⌨️ | **Custom Hotkey** | Default: `⌥ Space` — fully configurable |
+| ⌨️ | **Custom Hotkey** | Default: `⌃⇧Space` — fully configurable |
 | 📊 | **History & Stats** | Browse past dictations, track time saved and words-per-minute |
 | 📱 | **iOS Keyboard** | Voice input as a system-wide keyboard extension |
 
@@ -70,7 +78,7 @@ Grab the latest `.dmg` from [**Releases**](https://github.com/Joevonlong/Vowrite
 
 Vowrite is signed with a self-signed certificate and is not notarized by Apple. On macOS 14, right-click the app and choose **Open** the first time. On macOS 15 and later, right-click → Open no longer bypasses Gatekeeper: open the app once, then go to **System Settings → Privacy & Security** and click **Open Anyway**. After that it launches normally.
 
-#### Beta (v0.3.0.0-beta.1)
+#### Beta (v0.3.0.0-beta.3)
 
 The beta is published on the same [Releases](https://github.com/Joevonlong/Vowrite/releases) page, marked **Pre-release** — it is not the default download, so pick it there only if you want to try it. What's new in the beta:
 
@@ -98,7 +106,7 @@ Open `VowriteIOS/VowriteIOS.xcodeproj` in Xcode. The project does not preset a d
 1. Launch Vowrite — it appears in the menu bar as 🎤
 2. Open **Settings** → pick a preset or enter your API keys (⭐ recommended: [Groq](https://console.groq.com/keys) STT + [DeepSeek](https://platform.deepseek.com/api_keys) Polish)
 3. Grant **Microphone** and **Accessibility** permissions when prompted
-4. Press `⌥ Space` to start recording, press again to stop
+4. Press `⌃⇧Space` to start recording, press again to stop
 5. Text is automatically inserted at your cursor ✨
 
 ## 🔌 Supported Providers

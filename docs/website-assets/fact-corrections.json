@@ -138,9 +138,9 @@
       "de": "Zum Beenden erneut drücken"
     },
     "ap.mac.flow.note": {
-      "en": "Press <kbd>⇧⌥ Space</kbd> to start translation. Stop with <kbd>⌥ Space</kbd> or the overlay Stop button. Dictation supports hold-to-record when Push-to-Talk is enabled. <a href=\"translate.html#trig\">Learn more →</a>",
-      "zh": "按 <kbd>⇧⌥ Space</kbd> 开始翻译，用 <kbd>⌥ Space</kbd> 或悬浮条停止按钮结束。口述启用 Push-to-Talk 后支持按住录音。<a href=\"translate.html#trig\">了解更多 →</a>",
-      "de": "Mit <kbd>⇧⌥ Space</kbd> die Übersetzung starten. Mit <kbd>⌥ Space</kbd> oder Stopp im Overlay beenden. Diktieren unterstützt bei aktiviertem Push-to-Talk auch Gedrückthalten. <a href=\"translate.html#trig\">Mehr erfahren →</a>"
+      "en": "Press <kbd>⌃⌥⇧Space</kbd> to start translation. Stop with <kbd>⌃⇧Space</kbd> or the overlay Stop button. Dictation supports hold-to-record when Push-to-Talk is enabled. <a href=\"translate.html#trig\">Learn more →</a>",
+      "zh": "按 <kbd>⌃⌥⇧Space</kbd> 开始翻译，用 <kbd>⌃⇧Space</kbd> 或悬浮条停止按钮结束。口述启用 Push-to-Talk 后支持按住录音。<a href=\"translate.html#trig\">了解更多 →</a>",
+      "de": "Mit <kbd>⌃⌥⇧Space</kbd> die Übersetzung starten. Mit <kbd>⌃⇧Space</kbd> oder Stopp im Overlay beenden. Diktieren unterstützt bei aktiviertem Push-to-Talk auch Gedrückthalten. <a href=\"translate.html#trig\">Mehr erfahren →</a>"
     },
     "ap.sync.sub": {
       "en": "Both apps share <strong>VowriteKit</strong>: audio, provider integrations, Modes and translation. On iOS, the app and keyboard share settings through an App Group on the same device. Mac and iOS settings are separate; there is no automatic cross-device sync.",
@@ -153,9 +153,18 @@
       "de": "Quell- und Zielsprache auf jedem Gerät separat einstellen. Die iOS-App teilt sie mit ihrer Tastatur."
     },
     "tr.trig.mac.d": {
-      "en": "Press ⇧⌥ Space to start a translation recording. Stop with ⌥ Space or the overlay Stop control. Your current Mode (Email, Code, Note…) stays unchanged.",
-      "zh": "按 ⇧⌥ Space 开始翻译录音，用 ⌥ Space 或悬浮条停止按钮结束。当前 Mode（邮件、代码、笔记等）保持不变。",
-      "de": "Mit ⇧⌥ Space eine Übersetzungsaufnahme starten. Mit ⌥ Space oder Stopp im Overlay beenden. Dein aktueller Mode (E-Mail, Code, Notiz …) bleibt unverändert."
+      "en": "Press ⌃⌥⇧Space to start a translation recording. Stop with ⌃⇧Space or the overlay Stop control. Your current Mode (Email, Code, Note…) stays unchanged.",
+      "zh": "按 ⌃⌥⇧Space 开始翻译录音，用 ⌃⇧Space 或悬浮条停止按钮结束。当前 Mode（邮件、代码、笔记等）保持不变。",
+      "de": "Mit ⌃⌥⇧Space eine Übersetzungsaufnahme starten. Mit ⌃⇧Space oder Stopp im Overlay beenden. Dein aktueller Mode (E-Mail, Code, Notiz …) bleibt unverändert."
+    },
+    "tr.set.foot": {
+      "en": "ⓘ Applies to the built-in Translate mode (⌃⌥⇧Space). Custom translation modes keep their own settings.",
+      "zh": "ⓘ 仅作用于内建 Translate 模式（⌃⌥⇧Space）。自定义翻译模式保留各自设置。",
+      "de": "ⓘ Gilt für den eingebauten Translate-Mode (⌃⌥⇧Space). Eigene Übersetzungsmodi behalten ihre Einstellungen."
+    },
+    "ap.pick.mac.sub": {
+      "zh": "菜单栏 · ⌃⇧Space",
+      "de": "Menüleiste · ⌃⇧Space"
     },
     "tr.pipe.s1.d": {
       "en": "Press the translation shortcut on Mac, or choose Translate from the iOS microphone menu. Speak in a language supported by your chosen models.",
@@ -703,9 +712,9 @@
       "de": "Per Zwischenablage in kompatible Eingabefelder von Browsern, Editoren und anderen Apps einfügen."
     },
     "ap.mac.f4.d": {
-      "en": "⇧⌥ Space starts translation; use ⌥ Space or Stop to finish.",
-      "zh": "⇧⌥ Space 开始翻译；用 ⌥ Space 或停止按钮结束。",
-      "de": "⇧⌥ Space startet die Übersetzung; mit ⌥ Space oder Stopp beenden."
+      "en": "⌃⌥⇧Space starts translation; use ⌃⇧Space or Stop to finish.",
+      "zh": "⌃⌥⇧Space 开始翻译；用 ⌃⇧Space 或停止按钮结束。",
+      "de": "⌃⌥⇧Space startet die Übersetzung; mit ⌃⇧Space oder Stopp beenden."
     },
     "tr.h1a": {
       "en": "Speak one language.",
@@ -793,9 +802,9 @@
       "de": "Zum Download verfügbar"
     },
     "home.platforms.mac.control": {
-      "en": "Press ⌥ Space. Speak. Press again.",
-      "zh": "按 ⌥ Space，开口，再按一次结束。",
-      "de": "⌥ Space drücken. Sprechen. Erneut drücken."
+      "en": "Press ⌃⇧Space. Speak. Press again.",
+      "zh": "按 ⌃⇧Space，开口，再按一次结束。",
+      "de": "⌃⇧Space drücken. Sprechen. Erneut drücken."
     },
     "home.platforms.example": {
       "en": "The design review is on Thursday at 10.",
@@ -913,19 +922,19 @@
       "de": "In Xcode → Signing &amp; Capabilities für beide Targets <code>VowriteIOS</code> und <code>VowriteKeyboard</code> dein eigenes Team wählen; das Projekt gibt kein Team vor. Meldet Xcode, dass eine Bundle-ID nicht verfügbar ist, <code>com.vowrite.ios</code> und <code>com.vowrite.ios.keyboard</code> auf eigene Kennungen ändern; die Tastatur-ID muss dabei eine Unter-ID der App-ID bleiben (z. B. <code>com.example.vowrite</code> und <code>com.example.vowrite.keyboard</code>). Ersetze außerdem die App Group <code>group.com.vowrite.shared</code> durch eine eigene, in <code>VowriteIOS.entitlements</code>, <code>VowriteKeyboard.entitlements</code> und bei <code>appGroupID</code> in <code>VowriteStorage.swift</code>. Dann das iPhone anstecken, ▶ drücken und beide Targets deployen."
     },
     "home.platforms.mac.beta": {
-      "en": "Want to test ahead? Try the v0.3.0.0-beta.1 pre-release →",
-      "zh": "想抢先体验？试用 v0.3.0.0-beta.1 预发布版 →",
-      "de": "Neugierig auf Neues? v0.3.0.0-beta.1 als Vorabversion ausprobieren →"
+      "en": "Want to test ahead? Try the v0.3.0.0-beta.3 pre-release →",
+      "zh": "想抢先体验？试用 v0.3.0.0-beta.3 预发布版 →",
+      "de": "Neugierig auf Neues? v0.3.0.0-beta.3 als Vorabversion ausprobieren →"
     },
     "ap.mac.beta.d": {
-      "en": "Trying the beta? v0.3.0.0-beta.1 is signed with a new code-signing identity and update key, so Vowrite 0.2.3.0 and earlier cannot update to it automatically. Download it once from the pre-release page, then grant Microphone and Accessibility permission again.",
-      "zh": "试用 Beta？v0.3.0.0-beta.1 使用了新的代码签名身份和更新密钥，因此 Vowrite 0.2.3.0 及更早版本无法自动更新到它。请从预发布页面手动下载一次，安装后重新授予麦克风和辅助功能权限。",
-      "de": "Beta ausprobieren? v0.3.0.0-beta.1 ist mit einer neuen Code-Signing-Identität und einem neuen Update-Schlüssel signiert; Vowrite 0.2.3.0 und älter können daher nicht automatisch darauf aktualisieren. Einmal von der Seite der Vorabversion laden und anschließend Mikrofon- und Bedienungshilfen-Zugriff erneut erteilen."
+      "en": "Trying the beta? v0.3.0.0-beta.3 is signed with a new code-signing identity and update key, so Vowrite 0.2.3.0 and earlier cannot update to it automatically. Download it once from the pre-release page, then grant Microphone and Accessibility permission again.",
+      "zh": "试用 Beta？v0.3.0.0-beta.3 使用了新的代码签名身份和更新密钥，因此 Vowrite 0.2.3.0 及更早版本无法自动更新到它。请从预发布页面手动下载一次，安装后重新授予麦克风和辅助功能权限。",
+      "de": "Beta ausprobieren? v0.3.0.0-beta.3 ist mit einer neuen Code-Signing-Identität und einem neuen Update-Schlüssel signiert; Vowrite 0.2.3.0 und älter können daher nicht automatisch darauf aktualisieren. Einmal von der Seite der Vorabversion laden und anschließend Mikrofon- und Bedienungshilfen-Zugriff erneut erteilen."
     },
     "ap.mac.beta.cta": {
-      "en": "Download v0.3.0.0-beta.1 →",
-      "zh": "下载 v0.3.0.0-beta.1 →",
-      "de": "v0.3.0.0-beta.1 laden →"
+      "en": "Download v0.3.0.0-beta.3 →",
+      "zh": "下载 v0.3.0.0-beta.3 →",
+      "de": "v0.3.0.0-beta.3 laden →"
     }
   },
   "replacedComparisonKeys": {

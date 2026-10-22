@@ -1,0 +1,127 @@
+WEBVTT
+
+00:00:00.660 --> 00:00:03.098
+This is Vowrite. Press one
+shortcut, speak naturally,
+
+00:00:03.098 --> 00:00:05.792
+and polished text appears
+wherever your cursor is.
+
+00:00:05.792 --> 00:00:08.769
+Here's how to set it up and use it.
+
+00:00:10.310 --> 00:00:14.537
+Download the Vowrite disk image from
+vowrite.com, drag the app into Applications,
+
+00:00:14.537 --> 00:00:20.007
+and open it. It lives in your menu bar. On
+first launch it asks for two permissions:
+
+00:00:20.007 --> 00:00:22.991
+the Microphone, so it can
+hear you, and Accessibility,
+
+00:00:22.991 --> 00:00:25.633
+so it can paste at your cursor.
+
+00:00:28.310 --> 00:00:32.954
+Click into any text field. Press
+Control-Shift-Space and talk. When you're done,
+
+00:00:32.954 --> 00:00:36.644
+press it again or click the check
+mark. Vowrite transcribes, polishes,
+
+00:00:36.644 --> 00:00:39.984
+and pastes the result right
+where you were typing.
+
+00:00:44.310 --> 00:00:49.109
+Clean mode removes the ums, repeats
+and false starts, and adds punctuation.
+
+00:00:49.109 --> 00:00:54.263
+Want your exact words instead? Dictation
+mode, Control-One, keeps them as spoken.
+
+00:00:58.310 --> 00:01:02.679
+Modes shape the same thought for where
+it's going. Control-Three for an email,
+
+00:01:02.679 --> 00:01:05.821
+Control-Four for a chat,
+Control-Five for notes.
+
+00:01:05.821 --> 00:01:08.963
+Control and a number
+switches modes at any time.
+
+00:01:16.310 --> 00:01:20.952
+Modes can also use an output style.
+Notes come out as a bullet list,
+
+00:01:20.952 --> 00:01:25.562
+and a rambling update can become meeting
+notes, with decisions and action items.
+
+00:01:30.310 --> 00:01:34.107
+To rewrite text, select it, press
+Control-Seven for Command mode,
+
+00:01:34.107 --> 00:01:38.198
+and say what you want, like make
+this friendlier and shorter.
+
+00:01:38.198 --> 00:01:39.998
+Vowrite replaces the selection.
+
+00:01:44.310 --> 00:01:48.860
+To write in another language, press
+Control-Option-Shift-Space. Speak Chinese,
+
+00:01:48.860 --> 00:01:53.013
+and English is pasted. The
+bar shows the target language.
+
+00:01:56.310 --> 00:02:02.037
+You choose the AI. In Settings, under API
+Keys, add a key for each provider you use.
+
+00:02:02.037 --> 00:02:04.080
+Keys stay in your macOS Keychain,
+
+00:02:04.080 --> 00:02:08.909
+and your audio goes only to the speech
+provider you pick. For the polish step,
+
+00:02:08.909 --> 00:02:12.779
+you can also run a local
+model with Ollama or MLX.
+
+00:02:16.310 --> 00:02:21.779
+The Overview page counts your dictations and
+estimates the time you've saved compared with typing.
+
+00:02:21.779 --> 00:02:23.934
+Past results stay in History.
+
+00:02:28.310 --> 00:02:32.823
+On iPhone, Vowrite is open source:
+you build it from the source in Xcode.
+
+00:02:32.823 --> 00:02:34.745
+The Vowrite app does the recording,
+
+00:02:34.745 --> 00:02:38.996
+and the keyboard reaches it through a
+shared App Group. Tap the mic, speak,
+
+00:02:38.996 --> 00:02:41.471
+and tap again to insert the text.
+
+00:02:46.310 --> 00:02:50.270
+Vowrite. Say it once. Mean it
+perfectly. Get it free at vowrite.com.
+

@@ -32,6 +32,23 @@ Two pricing tables retain **all 77 original data rows**, including every model, 
 
 The shared stylesheet retains the reference cascade in one `style.css`. Original branding and release assets stay in their original paths. The fact corrections cover unavailable Sherpa recognition, local text-only providers, latency, cloud data flow, authentication, device-local settings, installation, actual shortcut handling and sourced competitor capabilities. They do not imply a new native-app release or live provider validation.
 
+## Demo media
+
+Rendered in the separate Vowrite-Media studio and copied unchanged into `media/<ID>/` with the studio's file names; each file's sha256 must match the studio's `exports/media.lock.json`, and only entries marked `final` and `release_ok` are embedded. Every site video is under 6 MB and ships as WebM plus MP4 with its 1280-wide WebP poster; the studio's other poster sizes are not copied because no page uses them. `T-01` (the 176-second walkthrough, 9.7 MB MP4, over the 6 MB loop budget because it is a long-form player video that loads only on play) has its own "Watch the walkthrough" section. `M-01.zh` is the Chinese-narrated cut of the overview: `website-assets/media.js` swaps the overview player to it, with its poster and captions, when the page language is Chinese. The three vertical V-series cuts (V-01 to V-03) appear in the homepage "Short clips" row: 9:16, muted with player controls, `preload="none"`, and no autoplay, so they load only when played. Their captions and aria-labels are translated in `i18n.js` (`media.clips.*`) and `website-assets/media.js`.
+
+| ID | Where | Behavior |
+| --- | --- | --- |
+| H-01 | Homepage hero | Muted autoplay loop; poster only under `prefers-reduced-motion` |
+| M-01 | `#overview` ("Watch the overview") | Click to play with sound and controls; English and Chinese captions, chosen by page language |
+| L-01, L-02, L-03, L-04, L-05, L-06 | Dictation, Refine, Your style, Translate, Platforms, Your AI | Silent loops that load and play only when scrolled into view |
+| I-01-wide | iOS platform card | Click to play with sound; the iOS source-build wording is unchanged |
+
+`website-assets/media.js` pauses loops outside the viewport, keeps them still under reduced motion, translates the videos' accessible names and switches the caption track with the language menu. `README.md` shows the H-01 animated WebP linked to vowrite.com and links to the overview on the site, because GitHub does not play repository-relative MP4 files.
+
+## Default shortcuts
+
+Copy uses Control+Shift+Space (⌃⇧Space) to dictate and Control+Option+Shift+Space (⌃⌥⇧Space) to translate; Option+Space collided with the Claude desktop app. The strings live in `i18n.js` (en, zh, de), the page HTML, the demo scripts and `fact-corrections.json`, which pins the reviewed replacement text for every baseline key that named the old shortcuts. The site goes live only after the release that ships the new defaults.
+
 ## Validation
 
 From the product root:
