@@ -101,6 +101,10 @@ Call `AXIsProcessTrusted()` in the app — it should return `true`. If it return
 
 ---
 
+## Website and Parity Checks on the PC Test Machine
+
+Maintainers only: commit, then run `scripts/pc-test.sh`. It runs `check-website.py`, the Playwright website suite and `check-parity.sh` on the PC test machine (needs a local `home-devbox` checkout; `HOME_DEVBOX=<path>` overrides). It never falls back to running locally. Swift builds and tests still need macOS.
+
 ## Troubleshooting
 
 ### Text Cannot Be Inserted Into Target App
