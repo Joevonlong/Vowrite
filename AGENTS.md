@@ -9,6 +9,7 @@ Test:
 
     ops/scripts/test.sh              # unit tests + build/quality/security/bundle checks
     cd VowriteKit && swift test      # unit tests only
+    scripts/pc-test.sh               # website + parity checks on the PC test machine; maintainers' default for these, commit first
 
 Layout: `VowriteKit/` (shared macOS+iOS library) · `VowriteMac/` (macOS menu-bar app) · `VowriteIOS/` (iOS app) · `VowriteKeyboard/` (iOS keyboard extension) · `ops/` (test/release automation) · `scripts/` (`check-parity.sh`, `install.sh`) · `docs/` (website).
 
