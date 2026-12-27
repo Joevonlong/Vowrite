@@ -3,6 +3,108 @@ import Darwin
 import Foundation
 import VowriteKit
 
+/// Every way a recording can end that the user did not ask for. The code is
+/// shown on screen, so a screenshot identifies the path. Never reuse a number.
+enum RecordingStop: Int, CaseIterable {
+    case startNotSaved = 1, stopNotSaved, replaced, fieldChanged, fieldUnconfirmed
+    case requestMissing, leaseExpired, superseded, accessLost, keyboardReloaded
+    case cancelledByApp, nothingUsable, noAnswer, serviceStopped, timedOut
+    case keyboardClosed, resultExpired
+
+    private static let noteKey = "keyboard_last_stop"
+
+    /// Keep the code and time only, for a keyboard that is hidden or replaced before the user can read it.
+    func remember(in store: UserDefaults, at time: Date = Date()) {
+        store.set(["code": Double(rawValue), "time": time.timeIntervalSince1970], forKey: Self.noteKey)
+        store.synchronize()
+    }
+
+    /// Returns a stop from the last minute once. Reading always clears it.
+    static func takeRecent(in store: UserDefaults, now: Date = Date()) -> Self? {
+        store.synchronize()
+        guard let note = store.dictionary(forKey: noteKey) else { return nil }
+        store.removeObject(forKey: noteKey)
+        store.synchronize()
+        guard let code = note["code"] as? Double, let time = note["time"] as? Double,
+              (0..<60).contains(now.timeIntervalSince1970 - time) else { return nil }
+        return Self(rawValue: Int(code))
+    }
+
+    var message: String {
+        let reason = switch self {
+        case .startNotSaved: "Couldn't start recording"
+        case .stopNotSaved: "Couldn't finish recording"
+        case .replaced: "Another Vowrite keyboard took over"
+        case .fieldChanged: "Text field changed"
+        case .fieldUnconfirmed: "Couldn't confirm the text field"
+        case .requestMissing: "Recording request was lost"
+        case .leaseExpired: "Keyboard was paused too long"
+        case .superseded: "A newer recording took over"
+        case .accessLost: "Full Access was turned off"
+        case .keyboardReloaded: "Keyboard was reloaded"
+        case .cancelledByApp: "Vowrite cancelled the recording"
+        case .nothingUsable: "No usable speech was recorded"
+        case .noAnswer: "Vowrite didn't respond"
+        case .serviceStopped: "Vowrite stopped in background"
+        case .timedOut: "Vowrite took too long"
+        case .keyboardClosed: "Keyboard closed before the text was inserted"
+        case .resultExpired: "Text wasn't inserted in time"
+        }
+        return "\(reason) (K\(rawValue))"
+    }
+}
+
+/// The field a recording belongs to. Some hosts hand out a new document
+/// identifier without a field change, so a different one is not proof alone.
+/// It is tolerated only while the host reported no change and the text around
+/// the cursor and field traits still match. Empty fields all look alike, so
+/// they need the user's confirmation. Keeps a hash, never text.
+struct RecordingTarget {
+    enum Check: Equatable { case same, unsure, stop(RecordingStop) }
+
+    let id: UUID?
+    /// nil means the field has no text.
+    let context: Int?
+    private(set) var hostChanged = false
+
+    init(id: UUID?, context: Int?) {
+        self.id = id
+        self.context = context
+    }
+
+    mutating func noteHostChange() { hostChanged = true }
+
+    func check(id current: UUID?, context currentContext: () -> Int?) -> Check {
+        if let id, id == current { return .same }
+        guard let now = currentContext() else { return .unsure }
+        if hostChanged { return .stop(.fieldChanged) }
+        return now == context ? .same : .stop(.fieldUnconfirmed)
+    }
+}
+
+/// A claimed result waiting for the user to confirm the field. It lives only
+/// in memory. The mailbox stays the authority: a new request, a cancellation
+/// or an earlier insertion makes it unusable, and only an insertion is booked.
+struct HeldResult {
+    /// Shorter than the 300 s the service keeps the matching history entry.
+    static let lifetime: TimeInterval = 240
+    let source: RecordingMailbox.Source
+    let text: String
+    let warning: String?
+    var taken = Date()
+
+    func expired(now: Date = Date()) -> Bool {
+        !(0..<Self.lifetime).contains(now.timeIntervalSince(taken))
+    }
+
+    @MainActor func insert(keyboard: RecordingMailbox, now: Date = Date(), into field: (String) -> Void) -> Bool {
+        guard !expired(now: now), keyboard.awaitsInsertion(of: source) else { return false }
+        field(text)
+        _ = keyboard.insertionRequested(for: source)
+        return true
+    }
+}
+
 /// The keyboard is the sole writer. Darwin notifications are just wakeups:
 /// even a reordered notification can only reconcile the latest complete request.
 struct RecordingRequest: Codable {
@@ -50,7 +152,9 @@ struct RecordingRequest: Codable {
         }
         guard let data = try? JSONEncoder().encode(copy) else { return false }
         store.set(data, forKey: Self.key)
-        return store.synchronize()
+        // synchronize() may report failure for a value that was stored. Read it back instead.
+        store.synchronize()
+        return store.data(forKey: Self.key) == data
     }
 
     // Only the owning keyboard renews. A paused or dead keyboard cannot revive an expired lease.
@@ -65,6 +169,20 @@ struct RecordingRequest: Codable {
             store.synchronize()
         }
         return request
+    }
+
+    /// Keyboard: renew the lease, or say why this request can no longer continue.
+    func interruption(in store: UserDefaults, now: UInt64? = nil) -> RecordingStop? {
+        if Self.live(in: store, renewing: source, now: now)?.source == source { return nil }
+        guard let latest = Self.latest(in: store) else { return .requestMissing }
+        return latest.source == source ? .leaseExpired : .superseded
+    }
+
+    /// When the owning keyboard last renewed this request. nil after a restart of the device.
+    func lastRenewal(in store: UserDefaults, now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> Date? {
+        guard let pulse = (store.dictionary(forKey: Self.leaseKey)?[source.id.uuidString] as? NSNumber)?.uint64Value,
+              now >= pulse else { return nil }
+        return Date(timeIntervalSinceNow: -Double(now - pulse) / 1_000_000_000)
     }
 
     enum Control: Equatable { case cancel, stop(UInt64), wait }
@@ -114,13 +232,14 @@ struct RecordingRequest: Codable {
     }
 
     /// nil means unacknowledged. No suspension between target check, claim, insert and receipt.
+    /// With `hold`, a finished text is claimed but neither inserted nor booked. See `HeldResult`.
     @MainActor func poll(
-        keyboard: RecordingMailbox, targetMatches: Bool, insert: (String) -> Void
+        keyboard: RecordingMailbox, targetMatches: Bool, hold: Bool = false, insert: (String) -> Void
     ) -> RecordingMailbox.Payload? {
         guard targetMatches else { return .cancelled }
         guard keyboard.hasStarted(source) else { return nil }
         guard let payload = keyboard.claim(source, targetMatches: targetMatches) else { return .recording }
-        if case .done(let text, _) = payload {
+        if case .done(let text, _) = payload, !hold {
             insert(text)
             _ = keyboard.insertionRequested(for: source)
         }

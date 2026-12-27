@@ -78,18 +78,31 @@ struct KeyboardView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .center)))
             }
 
-            // F-076: we render NO globe of our own. iOS already provides the
-            // next-keyboard globe in its system keyboard dock at the bottom;
-            // drawing our own produced a duplicate globe. Matching Typeless:
-            // rely on the single system dock globe; the dictation mic next to
-            // it is suppressed by the Info.plist declaration. Do not add a
-            // GlobeKeyButton here.
+            // Every state draws its own globe. F-076 relied on the system dock
+            // globe alone, but some devices show none, which left no way to
+            // leave this keyboard. A duplicate globe is acceptable. While busy
+            // it sits in the corner, beside the centered circle and hint.
+            if state.inputMode == .voice, headerKind == .compact {
+                GlobeKeyButton(inputViewController: state.viewController)
+                    .frame(width: 44, height: 44)
+                    .accessibilityLabel("Next keyboard")
+                    .padding(.leading, 12)
+                    .padding(.bottom, 6)
+            }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: state.inputMode)
         .background(KeyboardTheme.background.ignoresSafeArea())
         .onAppear { state.openURLAction = openURL }
         .transaction { transaction in
             if reduceMotion { transaction.animation = nil; transaction.disablesAnimations = true }
+        }
+    }
+
+    /// Setup and error states keep the globe, so the user can always switch away.
+    private var showsBottomRow: Bool {
+        switch state.viewState {
+        case .recording, .processing: return false
+        default: return !state.isModeSelectionExpanded
         }
     }
 
@@ -114,7 +127,7 @@ struct KeyboardView: View {
             RecordArea(state: state)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if state.viewState == .idle && !state.isModeSelectionExpanded {
+            if showsBottomRow {
                 VoiceBottomRow(state: state)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }

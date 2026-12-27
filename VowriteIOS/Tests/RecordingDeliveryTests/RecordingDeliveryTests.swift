@@ -1026,4 +1026,186 @@ final class RecordingDeliveryTests: XCTestCase {
         XCTAssertTrue(pair.keyboard.cancel(cancelled.source))
         assertCancelled(cancelled, now: 5_000_000_007)
     }
+
+    // MARK: - Silent cancellation (#1570)
+
+    /// Stores every value, but synchronize() reports failure.
+    private final class PessimisticStore: UserDefaults {
+        override func synchronize() -> Bool {
+            super.synchronize()
+            return false
+        }
+    }
+
+    /// Drops every write, as a denied shared container would.
+    private final class ReadOnlyStore: UserDefaults {
+        override func set(_ value: Any?, forKey key: String) {}
+    }
+
+    @MainActor func testStoredValuesDeliverOnceWhenSynchronizeReportsFailure() async throws {
+        let name = UUID().uuidString
+        let store = try XCTUnwrap(PessimisticStore(suiteName: name))
+        defer { store.removePersistentDomain(forName: name) }
+        let keyboard = RecordingMailbox(role: .keyboard, defaults: store, now: Date.init)
+        let service = RecordingMailbox(role: .service, defaults: store, now: Date.init)
+        let request = try XCTUnwrap(RecordingRequest.start(
+            keyboard: keyboard, selected: Mode.builtinModes[1], oneShot: false, modes: Mode.builtinModes,
+            aiEnabled: true, style: nil, globalLanguage: .auto
+        ))
+        XCTAssertTrue(request.send(to: store))
+        XCTAssertTrue(service.begin(request.source))
+        XCTAssertTrue(request.send(to: store, stop: true))
+        XCTAssertEqual(service.publish(.transcript("Once"), from: request.source), .done("Once", warning: nil))
+        var inserts: [String] = []
+        for _ in 0..<2 { _ = request.poll(keyboard: keyboard, targetMatches: true) { inserts.append($0) } }
+        XCTAssertEqual(inserts, ["Once"])
+        var booked: [UUID] = []
+        for _ in 0..<2 { service.account { booked.append($0) } }
+        XCTAssertEqual(booked, [request.source.id])
+    }
+
+    @MainActor func testLostWritesAreStillReportedAsFailures() async throws {
+        let name = UUID().uuidString
+        let store = try XCTUnwrap(ReadOnlyStore(suiteName: name))
+        defer { store.removePersistentDomain(forName: name) }
+        let keyboard = RecordingMailbox(role: .keyboard, defaults: store, now: Date.init)
+        let service = RecordingMailbox(role: .service, defaults: store, now: Date.init)
+        let request = try XCTUnwrap(RecordingRequest.start(
+            keyboard: keyboard, selected: Mode.builtinModes[1], oneShot: false, modes: Mode.builtinModes,
+            aiEnabled: true, style: nil, globalLanguage: .auto
+        ))
+        XCTAssertFalse(request.send(to: store))
+        XCTAssertFalse(service.begin(request.source))
+        XCTAssertFalse(keyboard.cancel(request.source))
+    }
+
+    func testChangedIdentifierAloneIsNotAFieldChange() {
+        let target = RecordingTarget(id: UUID(), context: 1)
+        for _ in 0..<3 { XCTAssertEqual(target.check(id: UUID()) { 1 }, .same) }
+        XCTAssertEqual(target.check(id: nil) { 1 }, .same)
+        XCTAssertEqual(RecordingTarget(id: nil, context: 1).check(id: nil) { 1 }, .same)
+    }
+
+    func testEmptyFieldWithChangedIdentifierNeedsConfirmation() {
+        let id = UUID()
+        for start in [nil, 1] as [Int?] {
+            for reported in [false, true] {
+                var target = RecordingTarget(id: id, context: start)
+                if reported { target.noteHostChange() }
+                XCTAssertEqual(target.check(id: UUID()) { nil }, .unsure)
+                XCTAssertEqual(target.check(id: nil) { nil }, .unsure)
+                XCTAssertEqual(target.check(id: id) { nil }, .same, "Same identifier, only the cursor moved")
+            }
+        }
+        XCTAssertEqual(RecordingTarget(id: id, context: nil).check(id: UUID()) { 1 }, .stop(.fieldUnconfirmed))
+    }
+
+    @MainActor private func hold(_ text: String, in pair: Pair) throws -> (RecordingLedger, HeldResult) {
+        let ledger = RecordingLedger(file: pair.file)
+        let request = try pair.start(Mode.builtinModes[1])
+        XCTAssertTrue(pair.service.begin(request.source))
+        _ = ledger.publish(.transcript(text), from: request.source, mailbox: pair.service, raw: text, duration: 1)
+        let payload = request.poll(keyboard: pair.keyboard, targetMatches: true, hold: true) { pair.inserts.append($0) }
+        XCTAssertEqual(payload, .done(text, warning: nil))
+        pair.poll(request)
+        request.clear(in: pair.store)
+        XCTAssertEqual(pair.inserts, [], "Nothing is inserted before the tap")
+        return (ledger, HeldResult(source: request.source, text: text, warning: nil))
+    }
+
+    @MainActor func testHeldResultInsertsOnceAndIsBookedOnlyAfterTheTap() async throws {
+        let pair = try Pair()
+        defer { pair.clean() }
+        let (ledger, held) = try hold("Once", in: pair)
+        ledger.account(mailbox: pair.service) { _ in XCTFail("Booked before the tap") }
+        XCTAssertFalse(ledger.isEmpty, "History entry must survive until the tap")
+        let late = held.taken.addingTimeInterval(HeldResult.lifetime - 1)
+        XCTAssertTrue(held.insert(keyboard: pair.keyboard, now: late) { pair.inserts.append($0) })
+        XCTAssertFalse(held.insert(keyboard: pair.keyboard, now: late) { pair.inserts.append($0) })
+        XCTAssertEqual(pair.inserts, ["Once"])
+        for _ in 0..<2 { ledger.account(mailbox: pair.service) { pair.saved.append($0) } }
+        XCTAssertEqual(pair.saved.map(\.polishedText), ["Once"])
+    }
+
+    @MainActor func testDroppedHeldResultIsNeverInsertedOrBooked() async throws {
+        enum Drop: CaseIterable { case discarded, newRecording, expired }
+        for drop in Drop.allCases {
+            let pair = try Pair()
+            defer { pair.clean() }
+            let (ledger, held) = try hold("Old", in: pair)
+            var now = held.taken
+            switch drop {
+            case .discarded: XCTAssertTrue(pair.keyboard.cancel(held.source))
+            case .newRecording: _ = try pair.start(Mode.builtinModes[1])
+            case .expired: now += HeldResult.lifetime
+            }
+            XCTAssertEqual(held.expired(now: now), drop == .expired)
+            XCTAssertFalse(held.insert(keyboard: pair.keyboard, now: now) { pair.inserts.append($0) })
+            XCTAssertEqual(pair.inserts, [])
+            ledger.account(mailbox: pair.service) { _ in XCTFail("Booked a dropped result") }
+        }
+    }
+
+    @MainActor func testRecentStopIsShownOnceAndExpires() async throws {
+        let pair = try Pair()
+        defer { pair.clean() }
+        let now = Date()
+        XCTAssertNil(RecordingStop.takeRecent(in: pair.store, now: now))
+        RecordingStop.fieldChanged.remember(in: pair.store, at: now)
+        RecordingStop.keyboardClosed.remember(in: pair.store, at: now)
+        XCTAssertEqual(RecordingStop.takeRecent(in: pair.store, now: now.addingTimeInterval(59)), .keyboardClosed)
+        XCTAssertNil(RecordingStop.takeRecent(in: pair.store, now: now.addingTimeInterval(59)), "Shown once")
+        for age in [60.0, 3600, -5] {
+            RecordingStop.fieldChanged.remember(in: pair.store, at: now)
+            XCTAssertNil(RecordingStop.takeRecent(in: pair.store, now: now.addingTimeInterval(age)))
+            XCTAssertNil(RecordingStop.takeRecent(in: pair.store, now: now), "An expired note is cleared too")
+        }
+    }
+
+    @MainActor func testOrphanedRequestIsDatedByItsLastRenewal() async throws {
+        let pair = try Pair()
+        defer { pair.clean() }
+        let orphan = try pair.start(Mode.builtinModes[1], now: 1_000_000_000)
+        let time = try XCTUnwrap(orphan.lastRenewal(in: pair.store, now: 91_000_000_000))
+        XCTAssertEqual(time.timeIntervalSinceNow, -90, accuracy: 5)
+        XCTAssertNil(orphan.lastRenewal(in: pair.store, now: 0), "The device restarted")
+        orphan.clear(in: pair.store)
+        XCTAssertNil(orphan.lastRenewal(in: pair.store))
+    }
+
+    func testRealFieldChangeStillStopsTheRecording() {
+        let id = UUID()
+        var target = RecordingTarget(id: id, context: 1)
+        XCTAssertEqual(target.check(id: UUID()) { 2 }, .stop(.fieldUnconfirmed))
+        XCTAssertEqual(target.check(id: id) { XCTFail("Field text read without need"); return 2 }, .same)
+        target.noteHostChange()
+        XCTAssertEqual(target.check(id: id) { 2 }, .same, "Text changed inside the same field")
+        // Fields with the same text look alike, so a reported change always wins.
+        XCTAssertEqual(target.check(id: UUID()) { 1 }, .stop(.fieldChanged))
+        XCTAssertEqual(target.check(id: nil) { 1 }, .stop(.fieldChanged))
+        var unknown = RecordingTarget(id: nil, context: 1)
+        unknown.noteHostChange()
+        XCTAssertEqual(unknown.check(id: nil) { 1 }, .stop(.fieldChanged))
+    }
+
+    @MainActor func testEachLostRequestHasItsOwnReason() async throws {
+        let pair = try Pair()
+        defer { pair.clean() }
+        let request = try pair.start(Mode.builtinModes[1], now: 0)
+        XCTAssertNil(request.interruption(in: pair.store, now: 4_999_999_999))
+        XCTAssertNil(request.interruption(in: pair.store, now: 9_999_999_998), "Polling renews the lease")
+        XCTAssertEqual(request.interruption(in: pair.store, now: 14_999_999_998), .leaseExpired)
+        let next = try pair.start(Mode.builtinModes[1], now: 15_000_000_000)
+        XCTAssertEqual(request.interruption(in: pair.store, now: 15_000_000_001), .superseded)
+        next.clear(in: pair.store)
+        XCTAssertEqual(next.interruption(in: pair.store, now: 15_000_000_002), .requestMissing)
+    }
+
+    func testStopCodesAreStableDistinctAndOnScreen() {
+        XCTAssertEqual(RecordingStop.allCases.map(\.rawValue), Array(1...17))
+        XCTAssertEqual(Set(RecordingStop.allCases.map(\.message)).count, 17)
+        for stop in RecordingStop.allCases { XCTAssertTrue(stop.message.hasSuffix("(K\(stop.rawValue))")) }
+        XCTAssertEqual(RecordingStop.fieldChanged.rawValue, 4)
+        XCTAssertEqual(RecordingStop.noAnswer.rawValue, 13)
+    }
 }

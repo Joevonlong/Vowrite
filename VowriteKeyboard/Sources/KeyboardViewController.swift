@@ -67,7 +67,7 @@ class KeyboardViewController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         // Reload config each time keyboard appears (user may have changed settings)
-        keyboardState.reloadConfiguration()
+        keyboardState.reloadConfiguration(appearing: true)
         VowriteStorage.defaults.set(hasFullAccess, forKey: "keyboard_full_access")
         // Detect host app for return-to-app flow
         detectHostBundleID()
@@ -106,8 +106,11 @@ class KeyboardViewController: UIInputViewController {
         }
     }
 
-    override func textWillChange(_ textInput: (any UITextInput)?) {
-        super.textWillChange(textInput)
-        keyboardState.updateProxy(textDocumentProxy)
-    }
+    // Hosts differ in which of these they send when the user moves to another field.
+    override func textWillChange(_ textInput: (any UITextInput)?) { hostChanged() }
+    override func textDidChange(_ textInput: (any UITextInput)?) { hostChanged() }
+    override func selectionWillChange(_ textInput: (any UITextInput)?) { hostChanged() }
+    override func selectionDidChange(_ textInput: (any UITextInput)?) { hostChanged() }
+
+    private func hostChanged() { keyboardState?.updateProxy(textDocumentProxy) }
 }

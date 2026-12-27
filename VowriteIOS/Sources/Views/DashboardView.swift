@@ -22,10 +22,10 @@ struct DashboardView: View {
         return systemDetected || VowriteStorage.defaults.bool(forKey: "keyboard_active")
     }
 
-    private var keyboardFullAccess: Bool {
-        // Only the extension knows this; requires the keyboard to have been opened at least once
-        VowriteStorage.defaults.bool(forKey: "keyboard_full_access")
-    }
+    // Only the extension knows this and writes it when the keyboard opens. Observe the
+    // value: a plain read stayed stale until something else redrew this screen.
+    @AppStorage("keyboard_full_access", store: UserDefaults(suiteName: VowriteStorage.appGroupID))
+    private var keyboardFullAccess = false
 
     enum TestResult {
         case success, failure(String)
@@ -230,7 +230,7 @@ struct DashboardView: View {
             )
 
             if !keyboardFullAccess {
-                Text("Please open the Vowrite keyboard at least once to sync status")
+                Text("Already on? This updates only after you open the Vowrite keyboard once.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .padding(.leading, 24)

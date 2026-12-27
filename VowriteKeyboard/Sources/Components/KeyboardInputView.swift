@@ -132,8 +132,9 @@ struct KeyboardInputView: View {
     @ViewBuilder
     private func bottomRow(layout: KeyLayout) -> some View {
         HStack(spacing: layout.gap) {
-            // F-076: no own globe — the system keyboard dock provides the
-            // next-keyboard globe; drawing our own duplicated it (see KeyboardView).
+            GlobeKeyButton(inputViewController: state.viewController)
+                .frame(width: 44, height: layout.keyHeight)
+                .accessibilityLabel("Next keyboard")
             specialFunctionKey(
                 label: state.keyboardLayout == .letters ? "123" : "ABC",
                 width: layout.lettersRow3SpecialWidth,

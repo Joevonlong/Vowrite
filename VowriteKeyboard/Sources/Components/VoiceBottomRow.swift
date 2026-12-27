@@ -6,6 +6,16 @@ struct VoiceBottomRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
+            GlobeKeyButton(inputViewController: state.viewController)
+                .frame(width: 44, height: 44)
+                .accessibilityLabel("Next keyboard")
+            Button { state.insertReturn() } label: {
+                Text("Return")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(KeyboardTheme.titleColor)
+                    .frame(width: 168, height: 48)
+                    .background(Capsule().fill(KeyboardTheme.keyFill))
+            }
             Menu {
                 Button("Space") { state.insertText(" ") }
                 Button("Delete Word", role: .destructive) { state.bulkDelete(tier: .word) }
@@ -18,14 +28,6 @@ struct VoiceBottomRow: View {
                     .frame(width: 44, height: 44)
             }
             .accessibilityLabel("Text editing actions")
-            Button { state.insertReturn() } label: {
-                Text("Return")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(KeyboardTheme.titleColor)
-                    .frame(width: 168, height: 48)
-                    .background(Capsule().fill(KeyboardTheme.keyFill))
-            }
-            Color.clear.frame(width: 44, height: 44)
         }
         .frame(maxWidth: .infinity)
         .frame(height: 56)

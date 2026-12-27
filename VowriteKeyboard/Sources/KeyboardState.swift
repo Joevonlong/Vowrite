@@ -1,10 +1,14 @@
 import SwiftUI
 import Combine
 import AVFoundation
+import os
 import VowriteKit
 
 @MainActor
 final class KeyboardState: ObservableObject {
+    /// Codes only. Never log speech, field text or identifiers.
+    private static let logger = Logger(subsystem: "com.vowrite.ios.keyboard", category: "recording")
+
     // UI state
     @Published var viewState: ViewState = .idle
     @Published var audioLevel: Float = 0
@@ -50,7 +54,9 @@ final class KeyboardState: ObservableObject {
     private static let mailbox = RecordingMailbox(role: .keyboard)
     private static weak var owner: KeyboardState?
     private var request: RecordingRequest?
-    private var documentID: UUID?
+    private var target: RecordingTarget?
+    private var identifierMoved = false
+    private var held: HeldResult?
     private var sentAt: Date?
     private var stoppedAt: Date?
 
@@ -64,6 +70,10 @@ final class KeyboardState: ObservableObject {
         case idle, recording, processing, error(String)
         /// Non-blocking notice after ordinary dictation fell back to the transcript.
         case warning(String)
+        /// Ended for a reason the user did not ask for. Stays until dismissed or the next recording.
+        case stopped(RecordingStop)
+        /// The text is ready, but only the user can confirm that this is the right field.
+        case awaitingInsert
         case noFullAccess, noAPIKey, noMicAccess, bgServiceNotRunning
     }
 
@@ -82,10 +92,13 @@ final class KeyboardState: ObservableObject {
         pollTimer?.invalidate()
     }
 
-    func reloadConfiguration() {
+    /// `appearing` shows why the last recording stopped, once. The initial load runs too early for that.
+    func reloadConfiguration(appearing: Bool = false) {
         // A reappearing controller cannot prove continuity of the input target.
         // Never reconstruct a claim or insert a result left by a previous keyboard.
-        if request != nil { cancelRecording() }
+        interrupt(.keyboardReloaded)
+        discardHeld(.keyboardReloaded)
+        isModeSelectionExpanded = false
         // F-071: Always reset input mode on each keyboard activation
         inputMode = .voice
         keyboardLayout = .letters
@@ -100,6 +113,10 @@ final class KeyboardState: ObservableObject {
 
         _ = Self.mailbox
         if Self.owner == nil, let orphan = RecordingRequest.latest(in: VowriteStorage.defaults) {
+            // The keyboard process died. Date the stop by its last sign of life.
+            if let time = orphan.lastRenewal(in: VowriteStorage.defaults) {
+                RecordingStop.keyboardReloaded.remember(in: VowriteStorage.defaults, at: time)
+            }
             orphan.clear(in: VowriteStorage.defaults)
             ipc.sendCommand(.cancel)
         }
@@ -132,11 +149,40 @@ final class KeyboardState: ObservableObject {
         }
 
         needsActivation = !ipc.isServiceAlive
-        viewState = .idle
+        let recent = appearing ? RecordingStop.takeRecent(in: VowriteStorage.defaults) : nil
+        viewState = recent.map(ViewState.stopped) ?? .idle
     }
 
+    func dismissStop() {
+        _ = RecordingStop.takeRecent(in: VowriteStorage.defaults)
+        reloadConfiguration()
+    }
+
+    /// The host changed text or the cursor, or is moving to another field.
     func updateProxy(_ proxy: UITextDocumentProxy) {
-        if let documentID, proxy.documentIdentifier != documentID { cancelRecording() }
+        target?.noteHostChange()
+        if case .stop(let reason) = check(proxy) { interrupt(reason) }
+    }
+
+    private func check(_ proxy: UITextDocumentProxy) -> RecordingTarget.Check {
+        target?.check(id: Self.documentID(proxy)) { Self.fieldHash(proxy) } ?? .same
+    }
+
+    /// Declared nonnull, but read through the runtime so a host without one cannot crash the keyboard.
+    private static func documentID(_ proxy: UITextDocumentProxy) -> UUID? {
+        proxy.perform(#selector(getter: UITextDocumentProxy.documentIdentifier))?.takeUnretainedValue() as? UUID
+    }
+
+    /// nil when the field shows no text.
+    private static func fieldHash(_ proxy: UITextDocumentProxy) -> Int? {
+        let text = [proxy.documentContextBeforeInput, proxy.selectedText, proxy.documentContextAfterInput]
+        guard text.contains(where: { $0?.isEmpty == false }) else { return nil }
+        var hasher = Hasher()
+        hasher.combine(text)
+        hasher.combine(proxy.keyboardType?.rawValue)
+        hasher.combine(proxy.returnKeyType?.rawValue)
+        hasher.combine(proxy.isSecureTextEntry)
+        return hasher.finalize()
     }
 
     func switchMode(to mode: Mode) {
@@ -164,11 +210,17 @@ final class KeyboardState: ObservableObject {
     func startTranslateRecording() { start(oneShot: true) }
 
     private func start(oneShot: Bool) {
-        if let owner = Self.owner { owner.cancelRecording() }
-        guard ipc.isServiceAlive else { openContainerApp(path: "activate"); return }
+        if let owner = Self.owner {
+            if owner === self { cancelRecording() } else { owner.interrupt(.replaced) }
+        }
+        discardHeld()
+        _ = RecordingStop.takeRecent(in: VowriteStorage.defaults)
+        // Update the label too, so the tap has a visible effect even if the app does not open.
+        guard ipc.isServiceAlive else { needsActivation = true; openContainerApp(path: "activate"); return }
         guard let controller = inputViewController, controller.hasFullAccess,
               let keyboard = Self.mailbox else { viewState = .noFullAccess; return }
-        let target = controller.textDocumentProxy.documentIdentifier
+        let proxy = controller.textDocumentProxy
+        let field = RecordingTarget(id: Self.documentID(proxy), context: Self.fieldHash(proxy))
         // Memory pressure may skip optional polish, never translation.
         guard let attempt = RecordingRequest.start(
             keyboard: keyboard, selected: currentMode, oneShot: oneShot, modes: modes,
@@ -177,8 +229,11 @@ final class KeyboardState: ObservableObject {
         ) else { viewState = .error("Translate mode not configured"); return }
         Self.owner = self
         request = attempt
-        documentID = target
-        guard attempt.send(to: VowriteStorage.defaults) else { cancelRecording(); return }
+        target = field
+        guard attempt.send(to: VowriteStorage.defaults) else { interrupt(.startNotSaved); return }
+        // With the note in pollIPCState, tells the two suspected silent causes apart on a device.
+        Self.logger.notice("start synchronize=\(VowriteStorage.defaults.synchronize(), privacy: .public)")
+        identifierMoved = false
         if oneShot {
             translationTargetCode = attempt.mode.targetLanguage ?? ""
             isInTranslateSession = true
@@ -194,12 +249,51 @@ final class KeyboardState: ObservableObject {
     func stopRecording() {
         let instant = DispatchTime.now().uptimeNanoseconds
         guard stoppedAt == nil, let request else { return }
-        guard request.send(to: VowriteStorage.defaults, stop: true, now: instant) else { cancelRecording(); return }
+        guard request.send(to: VowriteStorage.defaults, stop: true, now: instant) else {
+            interrupt(request.interruption(in: VowriteStorage.defaults) ?? .stopNotSaved)
+            return
+        }
         stoppedAt = Date()
         ipc.sendCommand(.stop)
     }
 
+    /// The user cancelled. Everything else must use `interrupt`.
     func cancelRecording() { finish(.idle, cancel: true) }
+
+    private func interrupt(_ reason: RecordingStop) {
+        guard request != nil else { return }
+        finish(.idle, cancel: true)
+        show(reason)
+    }
+
+    private func show(_ reason: RecordingStop) {
+        Self.logger.notice("stopped K\(reason.rawValue, privacy: .public)")
+        reason.remember(in: VowriteStorage.defaults)
+        viewState = .stopped(reason)
+    }
+
+    // MARK: - Held result
+
+    /// The user confirmed the current field. Works once.
+    func insertHeld() {
+        guard let held, let keyboard = Self.mailbox, let proxy = inputViewController?.textDocumentProxy,
+              held.insert(keyboard: keyboard, into: { proxy.insertText($0) }) else {
+            discardHeld(.resultExpired)
+            return
+        }
+        self.held = nil
+        ipc.sendCommand(.stop) // Wake the service to book the receipt.
+        viewState = held.warning.map(ViewState.warning) ?? .idle
+    }
+
+    /// Nothing is inserted or booked. Without a reason, the user asked for it.
+    func discardHeld(_ reason: RecordingStop? = nil) {
+        guard let held else { return }
+        self.held = nil
+        _ = Self.mailbox?.cancel(held.source)
+        viewState = .idle
+        if let reason { show(reason) }
+    }
 
     private func finish(_ state: ViewState, cancel: Bool = false) {
         guard let request else { return }
@@ -209,7 +303,7 @@ final class KeyboardState: ObservableObject {
         ipc.sendCommand(cancel ? .cancel : .stop)
         if Self.owner === self { Self.owner = nil }
         self.request = nil
-        documentID = nil
+        target = nil
         sentAt = nil
         stoppedAt = nil
         stopPolling()
@@ -217,7 +311,11 @@ final class KeyboardState: ObservableObject {
         viewState = state
     }
 
-    func viewWillDisappear() { cancelRecording() }
+    /// Also runs when the user switches to another keyboard.
+    func viewWillDisappear() {
+        interrupt(.keyboardClosed)
+        discardHeld(.keyboardClosed)
+    }
 
     private func clearTranslateSession() {
         if isInTranslateSession {
@@ -234,6 +332,7 @@ final class KeyboardState: ObservableObject {
         serviceCheckTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                if self.held?.expired() == true { self.discardHeld(.resultExpired) }
                 let alive = self.ipc.isServiceAlive
                 if self.needsActivation && alive {
                     #if DEBUG
@@ -267,34 +366,39 @@ final class KeyboardState: ObservableObject {
     }
 
     private func pollIPCState() {
-        guard let request, let keyboard = Self.mailbox, let controller = inputViewController,
-              Self.owner === self, controller.hasFullAccess,
-              RecordingRequest.live(in: VowriteStorage.defaults, renewing: request.source)?.source == request.source else {
-            cancelRecording()
+        guard let request, let keyboard = Self.mailbox, let controller = inputViewController else {
+            interrupt(.keyboardClosed) // The next keyboard shows this.
             return
         }
+        guard Self.owner === self else { interrupt(.replaced); return }
+        guard controller.hasFullAccess else { interrupt(.accessLost); return }
         let proxy = controller.textDocumentProxy
-        let result = request.poll(keyboard: keyboard, targetMatches: documentID == proxy.documentIdentifier) {
+        if let reason = request.interruption(in: VowriteStorage.defaults) { interrupt(reason); return }
+        let field = check(proxy)
+        if case .stop(let reason) = field { interrupt(reason); return }
+        let unsure = field == .unsure
+        if !identifierMoved, target?.id != Self.documentID(proxy) {
+            identifierMoved = true
+            Self.logger.notice("document identifier moved, empty=\(unsure, privacy: .public)")
+        }
+        // The field was checked above in this same main-actor turn.
+        let result = request.poll(keyboard: keyboard, targetMatches: true, hold: unsure) {
             proxy.insertText($0)
         }
         guard self.request?.source == request.source else { return }
         switch result {
-        case .done(_, let warning):
-            finish(warning.map(ViewState.warning) ?? .idle)
+        case .done(let text, let warning):
+            if unsure { held = HeldResult(source: request.source, text: text, warning: warning) }
+            finish(unsure ? .awaitingInsert : warning.map(ViewState.warning) ?? .idle)
         case .error(let message):
             finish(.error(message))
         case .cancelled:
-            cancelRecording()
+            interrupt(stoppedAt == nil ? .cancelledByApp : .nothingUsable)
         case .recording, nil:
-            let timedOut = stoppedAt.map { Date().timeIntervalSince($0) >= 300 } ?? false
-            guard ipc.isServiceAlive, !timedOut else {
-                finish(.error("Vowrite stopped in background"), cancel: true)
-                return
-            }
+            guard ipc.isServiceAlive else { interrupt(.serviceStopped); return }
+            if let stoppedAt, Date().timeIntervalSince(stoppedAt) >= 300 { interrupt(.timedOut); return }
             guard result != nil else {
-                if let sentAt, Date().timeIntervalSince(sentAt) >= 5 {
-                    finish(.error("Vowrite stopped in background"), cancel: true)
-                }
+                if let sentAt, Date().timeIntervalSince(sentAt) >= 5 { interrupt(.noAnswer) }
                 return
             }
             sentAt = nil

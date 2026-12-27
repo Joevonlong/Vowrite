@@ -16,6 +16,8 @@ struct RecordArea: View {
     @State private var isPressing = false
     @State private var hoveredPosition: KeyboardChipDescriptor.Position? = nil
     @State private var expandWorkItem: DispatchWorkItem?
+    /// Resets even when the system interrupts either gesture.
+    @GestureState private var touching = false
 
     private let cancelThreshold: CGFloat = 80
     private let longPressThreshold: TimeInterval = 0.35
@@ -61,6 +63,18 @@ struct RecordArea: View {
                 errorContent(message)
             case .warning(let message):
                 warningContent(message)
+            case .stopped(let reason):
+                StatusBanner(icon: "exclamationmark.triangle.fill", message: reason.message,
+                             actionLabel: "Dismiss", action: { state.dismissStop() })
+            case .awaitingInsert: // Never shows the text itself.
+                VStack(spacing: 0) {
+                    StatusBanner(icon: "text.cursor", message: "Check the text field first",
+                                 actionLabel: "Tap to insert", action: { state.insertHeld() })
+                    Button("Discard") { state.discardHeld() }
+                        .font(.subheadline)
+                        .foregroundStyle(KeyboardTheme.subtitleColor)
+                        .frame(minWidth: 88, minHeight: 44)
+                }
             case .noMicAccess:
                 StatusBanner(
                     icon: "mic.slash.fill",
@@ -92,9 +106,26 @@ struct RecordArea: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The system can take a touch away, or a state change can remove the touched
+        // view, without onEnded. Wait a turn, so a normal onEnded always runs first.
+        .onChange(of: touching) { _, touching in
+            if !touching { DispatchQueue.main.async { resetGestures() } }
+        }
+        .onChange(of: state.viewState) { resetGestures() }
+        .onChange(of: state.needsActivation) { resetGestures() }
+        .onDisappear { resetGestures() }
         .transaction { transaction in
             if reduceMotion { transaction.animation = nil; transaction.disablesAnimations = true }
         }
+    }
+
+    private func resetGestures() {
+        expandWorkItem?.cancel()
+        isPressing = false
+        hoveredPosition = nil
+        isDragging = false
+        dragOffset = 0
+        if state.isModeSelectionExpanded { state.isModeSelectionExpanded = false }
     }
 
     // MARK: - Idle
@@ -294,6 +325,7 @@ struct RecordArea: View {
 
     private func modeSelectionGesture(in size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(modeSelectionCoordSpace))
+            .updating($touching) { _, touching, _ in touching = true }
             .onChanged { value in handleModeGestureChanged(value: value, in: size) }
             .onEnded { value in handleModeGestureEnded(value: value, in: size) }
     }
@@ -512,6 +544,7 @@ struct RecordArea: View {
         .accessibilityAction(named: "Cancel recording") { state.cancelRecording() }
         .simultaneousGesture(
             DragGesture(minimumDistance: 10)
+                .updating($touching) { _, touching, _ in touching = true }
                 .onChanged { value in
                     let yOffset = value.translation.height
                     if yOffset > 0 {

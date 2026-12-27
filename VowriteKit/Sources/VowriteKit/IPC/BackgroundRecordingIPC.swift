@@ -384,7 +384,9 @@ public final class BackgroundRecordingIPC {
         guard let data = try? JSONEncoder().encode(value) else { return false }
         nextSweep = .distantPast
         defaults.set(data, forKey: key)
-        return defaults.synchronize()
+        // synchronize() may report failure for a value that was stored. Read it back instead.
+        defaults.synchronize()
+        return defaults.data(forKey: key) == data
     }
 
     private func fresh(_ time: Date, for seconds: TimeInterval) -> Bool {
@@ -494,6 +496,11 @@ public final class BackgroundRecordingIPC {
         return slot.payload
     }
 
+    /// Keyboard: a claimed text was neither inserted, cancelled nor superseded.
+    public func awaitsInsertion(of source: Source) -> Bool {
+        role == .keyboard && current == source && awaitingInsert == source.id
+    }
+
     /// Keyboard: call only after insertText returns in the same main-actor turn.
     /// This does not prove that the host retained the text.
     public func insertionRequested(for source: Source) -> Bool {
@@ -518,7 +525,8 @@ public final class BackgroundRecordingIPC {
             if defaults.object(forKey: booked + id) == nil {
                 nextSweep = .distantPast
                 defaults.set(now(), forKey: booked + id)
-                guard defaults.synchronize() else { continue }
+                defaults.synchronize()
+                guard defaults.object(forKey: booked + id) != nil else { continue }
                 record(item.id)
             }
             if defaults.object(forKey: output + id) != nil { defaults.removeObject(forKey: output + id) }
