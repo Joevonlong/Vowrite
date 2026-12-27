@@ -51,8 +51,16 @@ public final class SpeculativePolish {
         )
     }
 
+    /// Idle limit for the warm-up HEAD request.
+    static let warmUpTimeLimit: TimeInterval = 5
+    /// Total wall-clock limit for a Polish request, streaming or not.
+    static let requestTimeLimit: TimeInterval = 120
+
     private var preparedConfig: PreparedConfig?
-    private var warmedSession: URLSession?
+    /// One session for the instance's lifetime: warm-up and requests share its
+    /// connection pool, and it is never replaced under an in-flight request.
+    let session: URLSession
+    private let warmUpTimeLimit: TimeInterval
     private let configurationProvider: () -> APIEndpointConfiguration
     private let fallbackPolish: FallbackPolish
 
@@ -71,10 +79,20 @@ public final class SpeculativePolish {
 
     init(
         configurationProvider: @escaping () -> APIEndpointConfiguration,
-        fallbackPolish: @escaping FallbackPolish
+        fallbackPolish: @escaping FallbackPolish,
+        sessionConfiguration: URLSessionConfiguration = .default,
+        warmUpTimeLimit: TimeInterval = SpeculativePolish.warmUpTimeLimit,
+        requestTimeLimit: TimeInterval = SpeculativePolish.requestTimeLimit
     ) {
         self.configurationProvider = configurationProvider
         self.fallbackPolish = fallbackPolish
+        self.warmUpTimeLimit = warmUpTimeLimit
+        sessionConfiguration.timeoutIntervalForResource = requestTimeLimit
+        session = URLSession(configuration: sessionConfiguration)
+    }
+
+    deinit {
+        session.finishTasksAndInvalidate()
     }
 
     // MARK: - Step 1: Connection warmup (call on recording start)
@@ -83,24 +101,14 @@ public final class SpeculativePolish {
     /// Runs in background, fire-and-forget.
     public func warmUpConnection() {
         let configuration = configurationProvider()
-        guard Self.transportStrategy(for: configuration.provider) == .preparedOpenAICompatible else {
-            warmedSession?.invalidateAndCancel()
-            warmedSession = nil
-            return
-        }
+        guard Self.transportStrategy(for: configuration.provider) == .preparedOpenAICompatible else { return }
         let baseURL = configuration.resolvedBaseURL
         guard let url = URL(string: "\(baseURL)/chat/completions") else { return }
-
-        // Use a dedicated session that keeps the connection alive
-        let sessionConfig = URLSessionConfiguration.default
-        sessionConfig.timeoutIntervalForResource = 10
-        let session = URLSession(configuration: sessionConfig)
-        warmedSession = session
 
         // Lightweight HEAD request just to establish the connection
         var request = URLRequest(url: url)
         request.httpMethod = "HEAD"
-        request.timeoutInterval = 5
+        request.timeoutInterval = warmUpTimeLimit
         if let apiKey = configuration.key {
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         }
@@ -265,8 +273,6 @@ public final class SpeculativePolish {
         var request = config.request
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-        // Use the warm session if available, otherwise default
-        let session = warmedSession ?? URLSession.shared
         let (data, response) = try await session.data(for: request)
 
         guard let httpResponse = response as? HTTPURLResponse else {
@@ -311,7 +317,6 @@ public final class SpeculativePolish {
         var request = config.request
         request.httpBody = try JSONSerialization.data(withJSONObject: streamPayload)
 
-        let session = warmedSession ?? URLSession.shared
         let (bytes, response) = try await session.bytes(for: request)
 
         guard let httpResponse = response as? HTTPURLResponse else {
