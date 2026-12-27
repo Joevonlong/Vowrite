@@ -9,7 +9,8 @@ import VowriteKit
 /// this extension handles input-mode switching, so the system hides its own
 /// globe + dictation bar below the keyboard.
 struct GlobeKeyButton: UIViewRepresentable {
-    let inputViewController: UIInputViewController?
+    /// Weak: the controller owns the hosting view that holds this value.
+    weak var inputViewController: UIInputViewController?
 
     func makeUIView(context: Context) -> UIButton {
         let button = UIButton(type: .system)

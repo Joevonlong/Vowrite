@@ -383,6 +383,8 @@ final class KeyboardState: ObservableObject {
         }
         // The field was checked above in this same main-actor turn.
         let result = request.poll(keyboard: keyboard, targetMatches: true, hold: unsure) {
+            // The host may report this insert synchronously, which is not a field change.
+            target = nil
             proxy.insertText($0)
         }
         guard self.request?.source == request.source else { return }
