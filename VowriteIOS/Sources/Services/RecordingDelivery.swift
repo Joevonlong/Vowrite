@@ -54,6 +54,22 @@ enum RecordingStop: Int, CaseIterable {
     }
 }
 
+/// A keyboard may read "undetermined" although the user allowed the microphone in the
+/// containing app. The app therefore publishes what it reads itself.
+enum MicrophoneAccess {
+    static let key = "containingAppMicrophoneGranted"
+
+    /// Containing app: at launch, on every return to the foreground and after the user answered.
+    static func publish(_ permission: AVAudioApplication.recordPermission, to store: UserDefaults) {
+        store.set(permission == .granted, forKey: key)
+    }
+
+    /// Anything but a clear yes goes to the containing app first, which can ask the user.
+    static func allowsKeyboard(own: AVAudioApplication.recordPermission, appGranted: Bool) -> Bool {
+        own == .granted || (own != .denied && appGranted)
+    }
+}
+
 /// The field a recording belongs to. Some hosts hand out a new document
 /// identifier without a field change, so a different one is not proof alone.
 /// It is tolerated only while the host reported no change and the text around
@@ -92,16 +108,41 @@ struct HeldResult {
     let text: String
     let warning: String?
     var taken = Date()
+    /// Set when the text was made inside the keyboard. It has no mailbox entry, so the keyboard books it.
+    var record: PendingRecord?
 
     func expired(now: Date = Date()) -> Bool {
         !(0..<Self.lifetime).contains(now.timeIntervalSince(taken))
     }
 
-    @MainActor func insert(keyboard: RecordingMailbox, now: Date = Date(), into field: (String) -> Void) -> Bool {
-        guard !expired(now: now), keyboard.awaitsInsertion(of: source) else { return false }
+    @MainActor func insert(
+        keyboard: RecordingMailbox, now: Date = Date(), book: (PendingRecord) -> Void = { $0.book() },
+        into field: (String) -> Void
+    ) -> Bool {
+        guard !expired(now: now) else { return false }
+        if let record {
+            // Withdrawing the source works once, and only while it is the newest request.
+            guard keyboard.cancel(source) else { return false }
+            field(text)
+            book(record)
+            return true
+        }
+        guard keyboard.awaitsInsertion(of: source) else { return false }
         field(text)
         _ = keyboard.insertionRequested(for: source)
         return true
+    }
+}
+
+extension PendingRecord {
+    /// Adds an inserted text to the history and the totals. Call once per insertion.
+    func book() {
+        PendingRecordStore.save(self)
+        let store = VowriteStorage.defaults
+        let words = polishedText.split(separator: " ").count + polishedText.split(separator: "\u{3000}").count
+        store.set(store.double(forKey: "totalDictationTime") + duration, forKey: "totalDictationTime")
+        store.set(store.integer(forKey: "totalWords") + words, forKey: "totalWords")
+        store.set(store.integer(forKey: "totalDictations") + 1, forKey: "totalDictations")
     }
 }
 
@@ -254,6 +295,27 @@ struct RecordingRequest: Codable {
         }
         if useAI && polish { warmUp() }
         return true
+    }
+
+    private func usable(_ endpoint: APIEndpointConfiguration, model: String?) -> Bool {
+        guard let url = URL(string: endpoint.resolvedBaseURL), url.host != nil,
+              (endpoint.provider == .iflytek ? ["wss"] : ["https", "http"]).contains(url.scheme ?? ""),
+              !(model ?? endpoint.resolvedModel).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        return !endpoint.requiresAPIKey || endpoint.hasKey
+    }
+
+    @MainActor var canPolish: Bool {
+        let endpoint = APIConfig.polish
+        return useAI && APIProvider.availablePolishCases.contains(endpoint.provider) &&
+            usable(endpoint, model: mode.polishModel)
+    }
+
+    @MainActor func isConfigured(warmUp: () -> Void = {}) -> Bool {
+        let stt = APIConfig.stt
+        return ready(
+            stt: APIProvider.availableSTTCases.contains(stt.provider) && usable(stt, model: mode.sttModel),
+            polish: canPolish, warmUp: warmUp
+        )
     }
 
     /// Recheck configuration immediately before STT and again before polish.

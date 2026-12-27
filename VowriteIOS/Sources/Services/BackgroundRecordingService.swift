@@ -108,7 +108,23 @@ final class BackgroundRecordingService: ObservableObject {
     private var activeDuration: BGServiceDuration = .always
     private var pendingAutoDeactivation: UUID?
 
-    init() { account() }
+    init() {
+        account()
+        #if os(iOS)
+        // iOS ends the app when the user changes the permission in Settings, so launch covers a withdrawal.
+        // The permission alert also makes the app active again, wherever it was requested.
+        Self.publishMicrophoneAccess()
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { _ in MainActor.assumeIsolated { Self.publishMicrophoneAccess() } }
+        #endif
+    }
+
+    #if os(iOS)
+    private static func publishMicrophoneAccess() {
+        MicrophoneAccess.publish(AVAudioApplication.shared.recordPermission, to: VowriteStorage.defaults)
+    }
+    #endif
 
     // MARK: - Activate / Deactivate
 
@@ -143,6 +159,7 @@ final class BackgroundRecordingService: ObservableObject {
         if micPermission == .undetermined {
             AVAudioApplication.requestRecordPermission { [weak self] granted in
                 Task { @MainActor in
+                    Self.publishMicrophoneAccess()
                     if granted {
                         self?.activate(duration: duration)
                     } else {
@@ -469,27 +486,6 @@ final class BackgroundRecordingService: ObservableObject {
         if command == .start, let request { startRecording(request) }
     }
 
-    private func usable(_ endpoint: APIEndpointConfiguration, model: String?) -> Bool {
-        guard let url = URL(string: endpoint.resolvedBaseURL), url.host != nil,
-              (endpoint.provider == .iflytek ? ["wss"] : ["https", "http"]).contains(url.scheme ?? ""),
-              !(model ?? endpoint.resolvedModel).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        return !endpoint.requiresAPIKey || endpoint.hasKey
-    }
-
-    private func canPolish(_ request: RecordingRequest) -> Bool {
-        let endpoint = APIConfig.polish
-        return request.useAI && APIProvider.availablePolishCases.contains(endpoint.provider) &&
-            usable(endpoint, model: request.mode.polishModel)
-    }
-
-    private func configured(_ request: RecordingRequest, warmUp: () -> Void = {}) -> Bool {
-        let stt = APIConfig.stt
-        return request.ready(
-            stt: APIProvider.availableSTTCases.contains(stt.provider) && usable(stt, model: request.mode.sttModel),
-            polish: canPolish(request), warmUp: warmUp
-        )
-    }
-
     private func startRecording(_ request: RecordingRequest) {
         guard latest?.source == request.source, Self.mailbox?.begin(request.source) == true else { return }
         let session = Session(request: request, context: request.mode.isTranslation ? nil : PromptContext.capture())
@@ -499,7 +495,7 @@ final class BackgroundRecordingService: ObservableObject {
             finish(session, .failure("Audio engine not initialized"))
             return
         }
-        guard configured(request, warmUp: {
+        guard request.isConfigured(warmUp: {
             if request.canAttach(current: latest, running: audioEngine?.isRunning == true) { session.polish.warmUpConnection() }
         }) else { finish(session, .missingConfiguration); return }
 
@@ -614,14 +610,14 @@ final class BackgroundRecordingService: ObservableObject {
             let (outcome, raw) = await request.process(
                 voicedDuration: voiced,
                 owns: { self.owns(session) },
-                configured: { self.configured(request) },
-                canPolish: { self.canPolish(request) },
+                configured: { request.isConfigured() },
+                canPolish: { request.canPolish },
                 transcribe: {
                     guard self.owns(session) else { throw CancellationError() }
-                    if self.canPolish(request) {
+                    if request.canPolish {
                         session.polish.prepare(modeConfig: mode, promptContext: session.context)
                     }
-                    guard self.configured(request), self.owns(session) else { throw CancellationError() }
+                    guard request.isConfigured(), self.owns(session) else { throw CancellationError() }
                     return try await self.whisperService.transcribe(
                         audioURL: trimmed, language: mode.language, prompt: VocabularyManager.whisperPrompt, model: mode.sttModel
                     )
@@ -657,15 +653,7 @@ final class BackgroundRecordingService: ObservableObject {
 
     func account() {
         guard let mailbox = Self.mailbox else { return }
-        ledger.account(mailbox: mailbox) { record in
-            PendingRecordStore.save(record)
-            let store = VowriteStorage.defaults
-            let text = record.polishedText
-            let words = text.split(separator: " ").count + text.split(separator: "\u{3000}").count
-            store.set(store.double(forKey: "totalDictationTime") + record.duration, forKey: "totalDictationTime")
-            store.set(store.integer(forKey: "totalWords") + words, forKey: "totalWords")
-            store.set(store.integer(forKey: "totalDictations") + 1, forKey: "totalDictations")
-        }
+        ledger.account(mailbox: mailbox) { $0.book() }
         accountTimer?.invalidate()
         accountTimer = nil
         guard !ledger.isEmpty else { return }

@@ -35,6 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com).
 
 ### Added
 
+- **Recording inside the keyboard**: tapping the microphone records in the keyboard itself, for dictation and translation, without opening Vowrite first. "Recording" appears once the first sound arrives; a recording ends by itself after five minutes (three with Qwen or Doubao Speech) and is then transcribed, and so is one cut short by a call. While Vowrite is already active in the background, before you have allowed the microphone in Vowrite, or when the keyboard gets no sound within about two seconds, the previous activation flow is used. Audio stays in memory while recording; one protected temporary file exists only during transcription and is deleted afterwards.
 - **F-093 Doubao Speech transcription**: iOS and the keyboard can select Doubao Speech BigASR Flash with its separate Speech console API Key. Shared transcription converts recordings to bounded 16 kHz mono WAV and uses the native Flash request contract; asynchronous standard, idle, and streaming APIs remain unavailable.
 
 ### Changed

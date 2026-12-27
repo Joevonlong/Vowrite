@@ -45,6 +45,9 @@
 		A1B00301 /* BackgroundRecordingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00301 /* BackgroundRecordingService.swift */; };
 		A1B00302 /* RecordingDelivery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00302 /* RecordingDelivery.swift */; };
 		A1B00303 /* RecordingDelivery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00302 /* RecordingDelivery.swift */; };
+		A1B00304 /* DirectRecording.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00303 /* DirectRecording.swift */; };
+		A1B00213 /* WebMic.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00213 /* WebMic.swift */; };
+		A1B00214 /* THIRD_PARTY_LICENSES.txt in Resources */ = {isa = PBXBuildFile; fileRef = A1F00214 /* THIRD_PARTY_LICENSES.txt */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -110,6 +113,9 @@
 		A1F00210 /* VowriteKeyboard.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = VowriteKeyboard.entitlements; path = ../VowriteKeyboard/Entitlements/VowriteKeyboard.entitlements; sourceTree = "<group>"; };
 		A1F00301 /* BackgroundRecordingService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundRecordingService.swift; sourceTree = "<group>"; };
 		A1F00302 /* RecordingDelivery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingDelivery.swift; sourceTree = "<group>"; };
+		A1F00303 /* DirectRecording.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectRecording.swift; sourceTree = "<group>"; };
+		A1F00213 /* WebMic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebMic.swift; sourceTree = "<group>"; };
+		A1F00214 /* THIRD_PARTY_LICENSES.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = THIRD_PARTY_LICENSES.txt; sourceTree = "<group>"; };
 		A1P00001 /* VowriteIOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = VowriteIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1P00002 /* VowriteKeyboard.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = VowriteKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -215,6 +221,7 @@
 			children = (
 				A1F00301 /* BackgroundRecordingService.swift */,
 				A1F00302 /* RecordingDelivery.swift */,
+				A1F00303 /* DirectRecording.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -234,6 +241,7 @@
 				A1G00201 /* Sources */,
 				A1F0020F /* Info.plist */,
 				A1F00210 /* VowriteKeyboard.entitlements */,
+				A1F00214 /* THIRD_PARTY_LICENSES.txt */,
 			);
 			name = VowriteKeyboard;
 			path = ../VowriteKeyboard;
@@ -273,6 +281,7 @@
 			isa = PBXGroup;
 			children = (
 				A1F0020E /* MemoryMonitor.swift */,
+				A1F00213 /* WebMic.swift */,
 			);
 			path = Utilities;
 			sourceTree = "<group>";
@@ -366,6 +375,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A1B0000D /* Assets.xcassets in Resources */,
+				A1B00214 /* THIRD_PARTY_LICENSES.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -405,6 +415,8 @@
 				A1B00202 /* KeyboardView.swift in Sources */,
 				A1B00203 /* KeyboardState.swift in Sources */,
 				A1B00303 /* RecordingDelivery.swift in Sources */,
+				A1B00304 /* DirectRecording.swift in Sources */,
+				A1B00213 /* WebMic.swift in Sources */,
 				A1B00204 /* KeyboardTextOutput.swift in Sources */,
 				A1B00205 /* KeyboardPermissionProvider.swift in Sources */,
 				A1B00206 /* KeyboardOverlayProvider.swift in Sources */,

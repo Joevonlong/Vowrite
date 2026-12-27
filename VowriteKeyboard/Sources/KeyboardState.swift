@@ -60,6 +60,19 @@ final class KeyboardState: ObservableObject {
     private var sentAt: Date?
     private var stoppedAt: Date?
 
+    // Recording inside the keyboard. See `DirectRecording` for who may hold the microphone.
+    private var direct: DirectRecording?
+    /// The keyboard's microphone did not start. Use the containing app until the keyboard appears again.
+    private var directFailed = false
+    private var notedAt = Date.distantPast
+    private var directAvailable: Bool {
+        !directFailed && hasFullAccess && DirectRecordingSwitch.isOn(in: VowriteStorage.defaults) &&
+            MicrophoneAccess.allowsKeyboard(
+                own: AVAudioApplication.shared.recordPermission,
+                appGranted: VowriteStorage.defaults.bool(forKey: MicrophoneAccess.key)
+            )
+    }
+
     weak var inputViewController: UIInputViewController?
 
     /// SwiftUI openURL action, injected from KeyboardView.
@@ -148,7 +161,8 @@ final class KeyboardState: ObservableObject {
             return
         }
 
-        needsActivation = !ipc.isServiceAlive
+        if appearing { directFailed = false }
+        needsActivation = !ipc.isServiceAlive && !directAvailable
         let recent = appearing ? RecordingStop.takeRecent(in: VowriteStorage.defaults) : nil
         viewState = recent.map(ViewState.stopped) ?? .idle
     }
@@ -210,13 +224,14 @@ final class KeyboardState: ObservableObject {
     func startTranslateRecording() { start(oneShot: true) }
 
     private func start(oneShot: Bool) {
-        if let owner = Self.owner {
-            if owner === self { cancelRecording() } else { owner.interrupt(.replaced) }
-        }
+        if let owner = Self.owner, owner !== self { owner.interrupt(.replaced) }
+        guard DirectRecording.canStart(after: direct) else { return }
+        if Self.owner === self { cancelRecording() }
         discardHeld()
         _ = RecordingStop.takeRecent(in: VowriteStorage.defaults)
         // Update the label too, so the tap has a visible effect even if the app does not open.
-        guard ipc.isServiceAlive else { needsActivation = true; openContainerApp(path: "activate"); return }
+        let alive = ipc.isServiceAlive
+        guard alive || directAvailable else { needsActivation = true; openContainerApp(path: "activate"); return }
         guard let controller = inputViewController, controller.hasFullAccess,
               let keyboard = Self.mailbox else { viewState = .noFullAccess; return }
         let proxy = controller.textDocumentProxy
@@ -230,25 +245,69 @@ final class KeyboardState: ObservableObject {
         Self.owner = self
         request = attempt
         target = field
+        identifierMoved = false
+        if !alive { startDirect(attempt, in: controller.view); return }
         guard attempt.send(to: VowriteStorage.defaults) else { interrupt(.startNotSaved); return }
         // With the note in pollIPCState, tells the two suspected silent causes apart on a device.
         Self.logger.notice("start synchronize=\(VowriteStorage.defaults.synchronize(), privacy: .public)")
-        identifierMoved = false
-        if oneShot {
-            translationTargetCode = attempt.mode.targetLanguage ?? ""
-            isInTranslateSession = true
-        }
         ipc.sendCommand(.start)
         sentAt = Date()
+        showRecording(attempt)
+        startPolling()
+    }
+
+    private func showRecording(_ request: RecordingRequest) {
+        if request.source.intent == .oneShotTranslation {
+            translationTargetCode = request.mode.targetLanguage ?? ""
+            isInTranslateSession = true
+        }
         viewState = .recording
         audioLevel = 0
         recordingDuration = 0
+    }
+
+    /// The idle screen stays until the first real sound arrives.
+    private func startDirect(_ request: RecordingRequest, in view: UIView) {
+        guard request.isConfigured() else { finish(.error("Missing configuration"), cancel: true); return }
+        let polish = SpeculativePolish()
+        let limit = DirectAudio.maxDuration(for: APIConfig.stt.provider)
+        let recording = DirectRecording(request: request, mic: WebMic(host: view), maxDuration: limit) { audio, voiced, owns in
+            await request.transcribeAndPolish(audio: audio, voiced: voiced, polish: polish, owns: owns)
+        }
+        recording.onEvent = { [weak self] event in
+            guard let self, self.request?.source == request.source else { return }
+            switch event {
+            case .recording:
+                showRecording(request)
+                _ = request.isConfigured(warmUp: { polish.warmUpConnection() })
+            case .processing:
+                stoppedAt = stoppedAt ?? Date()
+                viewState = .processing
+            case .unavailable:
+                // The microphone is off by now, so the containing app may take it.
+                finish(.idle, cancel: true)
+                if !ipc.isServiceAlive { directFailed = true }
+                start(oneShot: request.source.intent == .oneShotTranslation)
+            case .interrupted:
+                finish(.error("Recording interrupted (phone call or other audio)"), cancel: true)
+            }
+        }
+        direct = recording
+        notedAt = .distantPast
+        viewState = .idle
         startPolling()
+        recording.start()
     }
 
     func stopRecording() {
         let instant = DispatchTime.now().uptimeNanoseconds
         guard stoppedAt == nil, let request else { return }
+        if let direct {
+            guard !direct.isOpening else { return }
+            stoppedAt = Date()
+            direct.stop()
+            return
+        }
         guard request.send(to: VowriteStorage.defaults, stop: true, now: instant) else {
             interrupt(request.interruption(in: VowriteStorage.defaults) ?? .stopNotSaved)
             return
@@ -299,8 +358,14 @@ final class KeyboardState: ObservableObject {
         guard let request else { return }
         request.clear(in: VowriteStorage.defaults)
         if cancel { _ = Self.mailbox?.cancel(request.source) }
-        // Wake the service to reconcile cancellation or a newly written receipt.
-        ipc.sendCommand(cancel ? .cancel : .stop)
+        if let direct {
+            self.direct = nil
+            direct.cancel() // Closes the microphone and deletes the audio, whatever the state.
+            _ = RecordingStop.takeRecent(in: VowriteStorage.defaults)
+        } else {
+            // Wake the service to reconcile cancellation or a newly written receipt.
+            ipc.sendCommand(cancel ? .cancel : .stop)
+        }
         if Self.owner === self { Self.owner = nil }
         self.request = nil
         target = nil
@@ -315,6 +380,11 @@ final class KeyboardState: ObservableObject {
     func viewWillDisappear() {
         interrupt(.keyboardClosed)
         discardHeld(.keyboardClosed)
+    }
+
+    /// The keyboard is suspended next, without `viewWillDisappear`, and could not close its microphone then.
+    func hostDidEnterBackground() {
+        if direct != nil { interrupt(.keyboardClosed) }
     }
 
     private func clearTranslateSession() {
@@ -339,7 +409,7 @@ final class KeyboardState: ObservableObject {
                     print("[Vowrite KB] Background service detected alive, clearing needsActivation")
                     #endif
                     self.needsActivation = false
-                } else if !self.needsActivation && !alive && self.viewState == .idle {
+                } else if !self.needsActivation && !alive && !self.directAvailable && self.viewState == .idle && self.direct == nil {
                     #if DEBUG
                     print("[Vowrite KB] Background service heartbeat lost")
                     #endif
@@ -373,7 +443,7 @@ final class KeyboardState: ObservableObject {
         guard Self.owner === self else { interrupt(.replaced); return }
         guard controller.hasFullAccess else { interrupt(.accessLost); return }
         let proxy = controller.textDocumentProxy
-        if let reason = request.interruption(in: VowriteStorage.defaults) { interrupt(reason); return }
+        if direct == nil, let reason = request.interruption(in: VowriteStorage.defaults) { interrupt(reason); return }
         let field = check(proxy)
         if case .stop(let reason) = field { interrupt(reason); return }
         let unsure = field == .unsure
@@ -381,6 +451,7 @@ final class KeyboardState: ObservableObject {
             identifierMoved = true
             Self.logger.notice("document identifier moved, empty=\(unsure, privacy: .public)")
         }
+        if let direct { poll(direct, request, unsure: unsure, keyboard: keyboard, proxy: proxy); return }
         // The field was checked above in this same main-actor turn.
         let result = request.poll(keyboard: keyboard, targetMatches: true, hold: unsure) {
             // The host may report this insert synchronously, which is not a field change.
@@ -410,6 +481,46 @@ final class KeyboardState: ObservableObject {
                 audioLevel = ipc.audioLevel
                 recordingDuration = ipc.recordingDuration
             }
+        }
+    }
+
+    /// The same decisions as `pollIPCState`, for a recording that never leaves the keyboard.
+    private func poll(
+        _ direct: DirectRecording, _ request: RecordingRequest, unsure: Bool,
+        keyboard: RecordingMailbox, proxy: UITextDocumentProxy
+    ) {
+        direct.tick(serviceAlive: ipc.isServiceAlive)
+        guard self.direct === direct else { return }
+        if !direct.isOpening, Date().timeIntervalSince(notedAt) >= 5 {
+            // If iOS kills the keyboard now, the next one can still say that speech was lost.
+            notedAt = Date()
+            RecordingStop.keyboardReloaded.remember(in: VowriteStorage.defaults)
+        }
+        guard let result = direct.takeResult() else {
+            if let stoppedAt, Date().timeIntervalSince(stoppedAt) >= 300 { interrupt(.timedOut); return }
+            if viewState == .recording {
+                audioLevel = direct.level
+                recordingDuration = direct.duration
+            }
+            return
+        }
+        switch result.payload {
+        case .done(let text, let warning):
+            let ready = HeldResult(source: request.source, text: text, warning: warning, record: result.record)
+            if unsure {
+                held = ready
+                finish(.awaitingInsert)
+                return
+            }
+            // The host may report this insert synchronously, which is not a field change.
+            target = nil
+            let inserted = ready.insert(keyboard: keyboard) { proxy.insertText($0) }
+            guard self.request?.source == request.source else { return }
+            if inserted { finish(warning.map(ViewState.warning) ?? .idle) } else { interrupt(.superseded) }
+        case .error(let message):
+            finish(.error(message), cancel: true)
+        case .cancelled, .recording:
+            interrupt(.nothingUsable)
         }
     }
 
@@ -535,7 +646,7 @@ final class KeyboardState: ObservableObject {
     private var lastShiftTapDate: Date?
 
     func toggleInputMode() {
-        guard viewState != .recording && viewState != .processing else { return }
+        guard viewState != .recording && viewState != .processing && direct == nil else { return }
         if inputMode == .voice {
             inputMode = .keyboard
         } else {

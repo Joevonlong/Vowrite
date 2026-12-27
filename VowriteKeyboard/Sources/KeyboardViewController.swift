@@ -24,6 +24,8 @@ class KeyboardViewController: UIInputViewController {
         // 3. Keychain migration (if needed)
         KeychainHelper.migrateToAccessGroup()
 
+        _ = Self.sweepOnce
+
         // 4. Create state
         keyboardState = KeyboardState(
             inputViewController: self
@@ -50,7 +52,16 @@ class KeyboardViewController: UIInputViewController {
         // 6. Write status for Container App detection
         VowriteStorage.defaults.set(true, forKey: "keyboard_active")
         VowriteStorage.defaults.set(hasFullAccess, forKey: "keyboard_full_access")
+
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(hostDidEnterBackground), name: .NSExtensionHostDidEnterBackground, object: nil
+        )
     }
+
+    /// Once per keyboard process, before it can write a recording of its own.
+    private static let sweepOnce: Void = DirectAudio.sweep(FileManager.default.temporaryDirectory)
+
+    @objc private func hostDidEnterBackground() { keyboardState.hostDidEnterBackground() }
 
     private var heightConstraint: NSLayoutConstraint?
 
