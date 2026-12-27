@@ -8,6 +8,7 @@ import io
 import json
 import multiprocessing
 import os
+import stat
 import sys
 import tempfile
 import urllib.error
@@ -814,6 +815,448 @@ class CLIContractTests(unittest.TestCase):
                 model_watch.state_layer(updated, "openai")["raw_ids"],
                 ["direct-new"],
             )
+
+
+class LocalCoverageTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.summary = self.root / "summary.json"
+        self.alerts = self.root / "alerts.json"
+        self.providers = self.root / "providers.json"
+        self.state = self.root / "state.json"
+        self.manifest = self.root / "deprecations.json"
+        self.now = datetime(2026, 8, 9, tzinfo=timezone.utc)
+        self.env = {}
+        self.calls = []
+        self.agg = model_watch.OPENROUTER_URL
+        self.direct = model_watch.CEREBRAS_PUBLIC_MODELS_URL
+        self.responses = {self.agg: ["openai/known"], self.direct: ["live"],
+                          "https://fixture.test/models": ["keyed"]}
+        self.catalog = [
+            {"id": "openrouter"}, {"id": "ollama"},
+            {"id": "openai", "baseURL": "https://fixture.test"},
+            {"id": "cerebras", "baseURL": "https://fixture.test",
+             "polish": {"models": [{"id": "live"}]}},
+        ]
+        self.providers.write_text(json.dumps({"providers": self.catalog}))
+        self.baseline = {"schema": 1, "openrouter_known_ids": ["openai/known"],
+                         "provider_models": {"openai": ["keyed"]}}
+        self.state.write_text(json.dumps(self.baseline))
+        self.facts = {"schema": 1, "evidenceFreshnessDays": 30, "deprecations": []}
+        self.manifest.write_text(json.dumps(self.facts))
+
+    def fetch(self, url, headers=None, timeout=25):
+        self.calls.append(url)
+        value = self.responses[url]
+        if isinstance(value, str):
+            return None, {"code": value, "detail": "private-detail"}
+        return {"data": [{"id": mid, "extra": "private-body"} for mid in value]}, None
+
+    def invoke(self, expected, *args):
+        out, err = io.StringIO(), io.StringIO()
+        self.calls.clear()
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            code = model_watch.main(
+                list(map(str, args)), fetch_json=self.fetch, now=self.now,
+                stdout=out, stderr=err, providers_path=self.providers,
+                state_path=self.state, deprecations_path=self.manifest,
+            )
+        self.assertEqual(code, expected, err.getvalue())
+        self.output, self.errors = out.getvalue(), err.getvalue()
+
+    def watch(self, expected=0, *extra):
+        self.invoke(expected, "--summary", self.summary, "--alert-state", self.alerts, *extra)
+        self.data = json.loads(self.summary.read_text())
+        self.assertEqual(self.data["exit_code"], expected)
+        self.rows = {(r["namespace"], r["check"]): r for r in self.data["checks"]}
+
+    def test_public_sources_and_unseeded_direct_coverage(self):
+        before = self.state.read_bytes()
+        self.responses[self.direct].append("extra")
+        self.watch()
+        self.assertEqual(self.calls, [self.agg, self.direct])
+        self.assertEqual(self.errors, "")
+        self.assertEqual(self.data["counts"], dict(expected=8, checked=3, skipped=5, failed=0))
+        self.assertEqual(self.data["reasons"], dict(SKIPPED_NO_KEY=2, SKIPPED_MANUAL=2,
+                                                    NO_BASELINE=1))
+        self.assertEqual(self.rows["aggregator:openrouter", "discovery"]["count"], 0)
+        self.assertEqual(self.rows["direct:cerebras", "missing"]["outcome"], "UNCHANGED")
+        new = self.rows["direct:cerebras", "additions"]
+        self.assertEqual((new["fetch"], new["baseline"], new["outcome"], new["count"]),
+                         ("OK", False, "UNCHECKED", None))
+        self.assertIn("NO_BASELINE", self.output)
+        self.assertIn("checked scope only", self.output)
+        self.responses[self.direct] = ["extra"]
+        self.watch(10)
+        self.assertEqual(self.rows["direct:cerebras", "missing"]["count"], 1)
+        self.assertIn("possibly retired", self.output)
+        self.assertNotIn("new direct upstream", self.output)
+        self.assertEqual(self.state.read_bytes(), before)
+
+    def test_openrouter_unseeded_then_fetch_and_check_recovery(self):
+        self.baseline.pop("openrouter_known_ids")
+        self.state.write_text(json.dumps(self.baseline))
+        self.responses[self.agg] = ["openai/known", "openai/known:batch"]
+        self.watch()
+        row = self.rows["aggregator:openrouter", "discovery"]
+        self.assertEqual((row["fetch"], row["baseline"], row["reason"], row["count"]),
+                         ("OK", False, "NO_BASELINE", None))
+        self.assertEqual(row["outcome"], "UNCHECKED")
+        self.assertIn("aggregator:openrouter discovery — UNCHECKED (NO_BASELINE)", self.output)
+        self.assertNotIn("No canonical discoveries", self.output)
+        self.assertNotIn("raw new signals", self.output)
+        self.assertEqual(self.errors, "")
+        self.responses[self.agg] = "ERROR_TIMEOUT"
+        self.watch()
+        self.assertIn("FETCH_FAILED aggregator:openrouter", self.errors)
+        self.responses[self.agg] = ["openai/known"]
+        self.watch()
+        self.assertEqual(self.errors.splitlines(), ["FETCH_RECOVERED aggregator:openrouter"])
+        self.watch()
+        self.assertEqual(self.errors, "")
+        self.baseline["openrouter_known_ids"] = ["openai/known"]
+        self.state.write_text(json.dumps(self.baseline))
+        self.watch()
+        self.assertEqual(self.errors.splitlines(), ["CHECK_RECOVERED aggregator:openrouter"])
+        self.watch()
+        self.assertEqual(self.errors, "")
+        self.state.write_text(json.dumps({"schema": 2, "signal_layers": []}))
+        self.watch()
+        self.assertEqual(self.errors.splitlines(), ["CHECK_LOST aggregator:openrouter discovery"])
+        self.assertIsNone(self.rows["aggregator:openrouter", "discovery"]["count"])
+
+    def test_missing_cerebras_keeps_public_checks_and_recovers_once(self):
+        self.baseline["provider_models"]["cerebras"] = ["live"]
+        self.state.write_text(json.dumps(self.baseline))
+        self.watch()
+        self.providers.write_text(json.dumps({"providers": self.catalog[:-1]}))
+        self.watch()
+        self.assertEqual(self.calls, [self.agg])
+        self.assertEqual(self.data["counts"]["expected"], 8)
+        self.assertEqual(self.data["reasons"]["ERROR_MISSING_SOURCE"], 2)
+        for check in ("missing", "additions"):
+            row = self.rows["direct:cerebras", check]
+            self.assertEqual((row["fetch"], row["outcome"], row["count"]),
+                             ("ERROR_MISSING_SOURCE", "UNCHECKED", None))
+        self.assertIn("ERROR_MISSING_SOURCE", self.output)
+        self.assertIn("FETCH_FAILED direct:cerebras", self.errors)
+        self.watch()
+        self.assertEqual(self.errors, "")
+        self.invoke(0, "--read-summary", self.summary, "--since", self.now.isoformat())
+        self.assertIn("ERROR_MISSING_SOURCE", self.output)
+        self.providers.write_text(json.dumps({"providers": self.catalog}))
+        self.watch()
+        self.assertEqual(self.errors.splitlines(), ["CHECK_RECOVERED direct:cerebras"])
+        self.watch()
+        self.assertEqual(self.errors, "")
+
+    def test_absent_cerebras_preserves_pending_failure_and_findings(self):
+        self.baseline["provider_models"]["cerebras"] = ["live"]
+        self.state.write_text(json.dumps(self.baseline))
+        self.responses[self.direct] = ["other-model"]
+        self.watch(10)
+        self.assertEqual(self.errors.count("NEW_FINDING direct:cerebras"), 2)
+        self.responses[self.direct] = "ERROR_TIMEOUT"
+        self.watch()
+        self.assertIn("FETCH_FAILED direct:cerebras", self.errors)
+        self.providers.write_text(json.dumps({"providers": self.catalog[:-1]}))
+        self.watch()
+        self.assertEqual(self.errors, "")
+        self.providers.write_text(json.dumps({"providers": self.catalog}))
+        self.responses[self.direct] = ["other-model"]
+        self.watch(10)
+        self.assertEqual(self.errors.splitlines(), ["CHECK_RECOVERED direct:cerebras"])
+
+    def test_offline_requires_both_public_sources_even_with_consistent_totals(self):
+        self.watch()
+        for source in ("openrouter", "cerebras"):
+            partial = [row for row in self.data["checks"] if row["source"] != source]
+            data = model_watch.summarize(self.data["timestamp"], partial)
+            data["checksum"] = model_watch.fingerprint(data)
+            self.summary.write_text(json.dumps(data))
+            self.invoke(3, "--read-summary", self.summary, "--since", self.now.isoformat())
+            self.assertEqual(self.calls, [])
+            self.assertIn("UNCHECKED (INVALID)", self.output)
+
+    def test_default_is_read_only_and_local_outputs_cannot_rebaseline(self):
+        baseline = model_watch.load_state(self.state)
+        self.state.write_text(json.dumps(baseline))
+        before = {p: p.read_bytes() for p in self.root.iterdir()}
+        self.invoke(0)
+        self.assertEqual(self.calls, [self.agg, self.direct])
+        self.invoke(1, "--summary", self.summary, "--update-state")
+        self.assertEqual(self.calls, [])
+        self.invoke(1, "--alert-state", self.alerts, "--update-state")
+        self.assertEqual(self.calls, [])
+        self.assertEqual({p: p.read_bytes() for p in self.root.iterdir()}, before)
+
+    def test_counts_precede_both_display_limits_and_alias_collapse_is_shared(self):
+        self.baseline["provider_models"]["cerebras"] = ["live", "uncatalogued"]
+        self.state.write_text(json.dumps(self.baseline))
+        self.responses[self.agg] += ["openai/a", "openai/a:batch", "openai/b"]
+        self.responses[self.direct] = ["embed-other"] + ["new-%02d" % i for i in range(23)]
+        self.watch(10, "--limit-new", "1")
+        self.assertEqual(self.rows["aggregator:openrouter", "discovery"]["count"], 2)
+        self.assertEqual(self.rows["direct:cerebras", "additions"]["count"], 23)
+        self.assertEqual(self.rows["direct:cerebras", "missing"]["count"], 1)
+        self.assertIn("and 1 more", self.output)
+        self.assertIn("+3 more", self.output)
+        self.watch(10)
+        self.assertEqual(self.errors, "")
+        self.responses[self.direct][-1] = "replacement"
+        self.watch(10)
+        self.assertIn("NEW_FINDING direct:cerebras additions", self.errors)
+
+    def test_outage_expansion_and_partial_recovery(self):
+        self.responses[self.direct] = "ERROR_TIMEOUT"
+        self.watch()
+        self.assertIn("FETCH_FAILED direct:cerebras", self.errors)
+        self.assertEqual(self.data["counts"]["failed"], 2)
+        self.assertEqual(self.data["reasons"]["ERROR_TIMEOUT"], 2)
+        self.watch()
+        self.assertEqual(self.errors, "")
+        self.responses[self.agg] = "ERROR_HTTP_429"
+        self.watch(3)
+        self.assertTrue(self.data["all_unavailable"])
+        self.assertIn("ALL_UNAVAILABLE", self.errors)
+        self.watch(3)
+        self.assertEqual(self.errors, "")
+        self.responses[self.direct] = ["live"]
+        self.watch()
+        self.assertIn("FETCH_RECOVERED direct:cerebras", self.errors)
+        self.assertNotIn("CHECK_RECOVERED", self.errors)
+        self.watch()
+        self.assertEqual(self.errors, "")
+        self.baseline["provider_models"]["cerebras"] = ["live"]
+        self.state.write_text(json.dumps(self.baseline))
+        self.watch()
+        self.assertIn("CHECK_RECOVERED direct:cerebras", self.errors)
+        self.watch()
+        self.assertEqual(self.errors, "")
+        del self.baseline["provider_models"]["cerebras"]
+        self.state.write_text(json.dumps(self.baseline))
+        self.watch()
+        self.assertIn("CHECK_LOST direct:cerebras additions", self.errors)
+
+    def test_gap_does_not_forget_findings_or_mask_new_ones(self):
+        self.responses[self.agg] = ["openai/one"]
+        self.responses[self.direct] = "ERROR_NETWORK"
+        self.watch(10)
+        self.assertIn("FETCH_FAILED", self.errors)
+        self.assertIn("NEW_FINDING", self.errors)
+        self.responses[self.agg] = ["openai/two"]
+        self.watch(10)
+        self.assertNotIn("FETCH_FAILED", self.errors)
+        self.assertIn("NEW_FINDING", self.errors)
+        self.responses[self.agg] = "ERROR_TIMEOUT"
+        self.watch(3)
+        self.responses[self.agg] = ["openai/two"]
+        self.watch(10)
+        self.assertIn("CHECK_RECOVERED aggregator:openrouter", self.errors)
+        self.assertNotIn("NEW_FINDING", self.errors)
+        self.invoke(10, "--read-summary", self.summary, "--since", self.now.isoformat())
+        self.assertEqual(self.calls, [])
+        self.assertIn("ERROR_NETWORK", self.output)
+
+    def test_key_loss_is_not_initial_skip_and_recovery_requires_checks(self):
+        self.env["OPENAI_API_KEY"] = "private-fixture"
+        self.watch()
+        self.env.clear()
+        self.watch()
+        self.assertIn("FETCH_LOST direct:openai", self.errors)
+        self.watch()
+        self.assertEqual(self.errors, "")
+        self.env["OPENAI_API_KEY"] = "private-fixture"
+        self.responses["https://fixture.test/models"] = "ERROR_HTTP_401"
+        self.watch()
+        self.assertNotIn("RECOVERED", self.errors)
+        self.responses["https://fixture.test/models"] = ["keyed"]
+        self.watch()
+        self.assertIn("CHECK_RECOVERED direct:openai", self.errors)
+        self.watch()
+        self.assertEqual(self.errors, "")
+
+    def test_retirement_escalates_during_total_outage(self):
+        self.responses[self.agg] = self.responses[self.direct] = "ERROR_NETWORK"
+        self.facts["deprecations"].append(dict(
+            provider="cerebras", model="live", capability="polish",
+            retireAt="2026-08-10", verifiedAt="2026-08-09", scope="test",
+            unaffectedScope="other", replacement="next", sourceURL="https://fixture.test",
+        ))
+        self.manifest.write_text(json.dumps(self.facts))
+        self.watch(10)
+        self.assertTrue(self.data["all_unavailable"])
+        self.assertIn("ALL_UNAVAILABLE", self.output)
+        self.assertIn("CRITICAL_7D", self.output)
+        self.assertIn("NEW_FINDING reviewed:deprecations", self.errors)
+        self.watch(10)
+        self.assertEqual(self.errors, "")
+        self.now = self.now.replace(day=10)
+        self.watch(10)
+        self.assertIn("BLOCKER_RETIRED", self.output)
+        self.assertIn("NEW_FINDING reviewed:deprecations", self.errors)
+        self.assertIn("BLOCKER_RETIRED", self.errors)
+        self.assertNotIn("ALL_UNAVAILABLE", self.errors)
+
+    def test_offline_consumer_rejects_missing_stale_future_and_corrupt_runs(self):
+        read = ("--read-summary", self.summary, "--since", "2026-08-09T00:00:00Z")
+        self.invoke(3, *read)
+        self.assertIn("UNCHECKED", self.output)
+        self.assertEqual(self.calls, [])
+        self.watch()
+        good = self.summary.read_bytes()
+        self.invoke(0, *read)
+        self.assertEqual(self.calls, [])
+        self.assertIn("checked scope only", self.output)
+        self.assertEqual(self.summary.read_bytes(), good)
+        self.now = self.now.replace(day=10)
+        self.invoke(3, *read[:-1], self.now.isoformat())
+        self.assertIn("STALE", self.output)
+        self.now = self.now.replace(day=8)
+        self.invoke(3, *read[:-1], self.now.isoformat())
+        self.assertIn("UNCHECKED", self.output)
+        self.now = self.now.replace(day=9)
+        self.data["counts"]["checked"] = 99
+        for damaged in ("{", "[]", json.dumps(self.data), self.alerts.read_text()):
+            self.summary.write_text(damaged)
+            self.invoke(3, *read)
+            self.assertEqual(self.calls, [])
+            self.assertIn("UNCHECKED", self.output)
+        self.invoke(1, "--read-summary", self.summary)
+        self.assertEqual(self.calls, [])
+
+    def test_no_sensitive_details_in_artifacts_and_fatal_input_invalidates_success(self):
+        self.env["OPENAI_API_KEY"] = "private-fixture"
+        self.responses[self.agg] = ["openai/private-model"]
+        self.responses[self.direct] = "ERROR_TIMEOUT"
+        self.watch(10)
+        self.assertNotIn("private-", self.summary.read_text() + self.alerts.read_text())
+        self.assertNotIn("private-detail", self.output)
+        previous = self.alerts.read_bytes()
+        self.state.write_text('{"schema":1,"provider_models":{"private-provider":[false]}}')
+        self.watch(1)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.alerts.read_bytes(), previous)
+        self.assertNotIn("private-", self.errors + self.summary.read_text())
+        self.invoke(1, "--read-summary", self.summary, "--since", self.now.isoformat())
+        self.assertIn("UNCHECKED", self.output)
+
+    def test_paths_and_invalid_state_fail_closed_before_fetch(self):
+        alias = self.root / "alias"
+        alias.symlink_to(self.state)
+        linked = self.root / "linked"
+        os.link(self.providers, linked)
+        for target in (self.state, self.providers, self.manifest, alias, linked, self.summary):
+            before = self.state.read_bytes()
+            self.invoke(1, "--summary", self.summary, "--alert-state", target)
+            self.assertEqual(self.state.read_bytes(), before)
+            self.assertEqual(self.calls, [])
+        self.invoke(1, "--summary", self.state)
+        self.assertEqual(self.calls, [])
+        self.invoke(1, "--report", self.summary, "--summary", self.summary)
+        self.assertEqual(self.calls, [])
+        self.watch()
+        self.invoke(1, "--summary", self.alerts)
+        self.assertEqual(self.calls, [])
+        saved = json.loads(self.alerts.read_text())
+        del saved["checksum"]
+        saved["pending"] = ["direct:cerebras missing"]
+        saved["checksum"] = model_watch.fingerprint(saved)
+        for bad in ("{}", "{", self.state.read_text(), self.summary.read_text(), json.dumps(saved)):
+            self.alerts.write_text(bad)
+            self.invoke(1, "--alert-state", self.alerts)
+            self.assertEqual(self.calls, [])
+            self.assertEqual(self.alerts.read_text(), bad)
+
+    def test_invalid_catalog_manifest_and_baseline_do_not_fetch_or_leak(self):
+        for path, invalid in ((self.providers, {"providers": [None]}),
+                              (self.manifest, {"schema": 1}),
+                              (self.state, {"schema": 999})):
+            original = path.read_bytes()
+            path.write_text(json.dumps(dict(invalid, extra="private-value")))
+            self.invoke(1, "--summary", self.summary)
+            self.assertEqual(self.calls, [])
+            self.assertNotIn("private-", self.errors + self.summary.read_text())
+            self.assertEqual(json.loads(self.summary.read_text())["exit_code"], 1)
+            path.write_bytes(original)
+
+    def fail_directory_sync(self, target):
+        replace, fsync = os.replace, os.fsync
+        published = []
+        at_failure = [self.summary] if target == self.summary else [self.summary, self.alerts]
+
+        def track_replace(source, destination):
+            replace(source, destination)
+            published.append(destination)
+
+        def sync(fd):
+            if published == at_failure and stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError("private-sync-error")
+            fsync(fd)
+
+        with mock.patch.object(os, "replace", side_effect=track_replace), \
+                mock.patch.object(os, "fsync", side_effect=sync):
+            self.watch(1)
+        self.assertEqual(published, at_failure + [self.summary])
+        self.assertEqual(self.data["reason"], "FATAL")
+        self.assertNotIn("private-sync-error", self.errors)
+        errors = self.errors
+        self.invoke(1, "--read-summary", self.summary, "--since", self.now.isoformat())
+        self.assertIn("UNCHECKED (FATAL)", self.output)
+        return errors
+
+    def test_summary_directory_sync_failure_replaces_success_with_fatal(self):
+        self.watch()
+        previous = self.alerts.read_bytes()
+        self.responses[self.direct] = "ERROR_TIMEOUT"
+        errors = self.fail_directory_sync(self.summary)
+        self.assertNotIn("FETCH_FAILED", errors)
+        self.assertEqual(self.alerts.read_bytes(), previous)
+        self.watch()
+        self.assertIn("FETCH_FAILED direct:cerebras", self.errors)
+
+    def test_alert_directory_sync_failure_emits_booked_notices_once(self):
+        self.watch()
+        self.responses[self.direct] = "ERROR_TIMEOUT"
+        self.responses[self.agg] = ["openai/new"]
+        errors = self.fail_directory_sync(self.alerts)
+        self.assertEqual(errors.count("FETCH_FAILED direct:cerebras"), 1)
+        self.assertEqual(errors.count("NEW_FINDING aggregator:openrouter"), 1)
+        self.assertIn("direct:cerebras missing", json.loads(self.alerts.read_text())["pending"])
+        self.watch(10)
+        self.assertEqual(self.errors, "")
+
+    def test_atomic_local_writes_preserve_previous_bytes_on_replace_failure(self):
+        self.watch()
+        before = {path: path.read_bytes() for path in self.root.iterdir()}
+        self.responses[self.direct] = "ERROR_NETWORK"
+        for flag, path in (("--summary", self.summary), ("--alert-state", self.alerts)):
+            with mock.patch.object(os, "replace", side_effect=OSError("private-error")):
+                self.invoke(1, flag, path)
+            self.assertNotIn("private-error", self.errors)
+            self.assertEqual({p: p.read_bytes() for p in self.root.iterdir()}, before)
+
+    def test_alert_replace_failure_invalidates_this_round_without_losing_notice(self):
+        self.watch()
+        previous = self.alerts.read_bytes()
+        self.responses[self.direct] = "ERROR_NETWORK"
+        replace = os.replace
+
+        def fail_alert(source, destination):
+            if destination == self.alerts:
+                raise OSError("private-error")
+            replace(source, destination)
+
+        with mock.patch.object(os, "replace", side_effect=fail_alert):
+            self.watch(1)
+        self.assertEqual(self.alerts.read_bytes(), previous)
+        self.assertNotIn("private-error", self.errors)
+        self.invoke(1, "--read-summary", self.summary, "--since", self.now.isoformat())
+        self.assertIn("UNCHECKED", self.output)
+        self.watch()
+        self.assertIn("FETCH_FAILED direct:cerebras", self.errors)
 
 
 class UpdateCoordinationTests(unittest.TestCase):

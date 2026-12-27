@@ -13,8 +13,9 @@ that are not proof of a direct-provider API model ID.
 
 ## Safety invariants
 
-1. The watcher is read-only unless a reviewer explicitly supplies
-   `--update-state`.
+1. The watcher is read-only by default. Local report, summary and reminder
+   files require explicit paths. Only a reviewer may request a baseline update
+   via `--update-state`, subject to the gates below.
 2. CI never supplies `--update-state`, edits the catalog, commits, or pushes.
 3. An aggregator signal is discovery evidence only. It never proves a direct
    provider ID, retirement, price, or availability.
@@ -30,9 +31,8 @@ that are not proof of a direct-provider API model ID.
 
 | Trigger | What happens |
 |---|---|
-| **Weekly cron** — `.github/workflows/model-watch.yml` (Monday, 06:00 UTC) | Runs offline regression tests, then the read-only live watcher; actionable output creates or updates one open `model-watch` issue |
-| **Manual** — `workflow_dispatch` or local run | Produces the same read-only report on demand |
-| **Provider announcement** — launch, retirement, or account notice | Run the playbook immediately; do not wait for the cron |
+| **Local review** | Run the watcher on demand and inspect coverage before findings |
+| **Provider announcement** — launch, retirement, or account notice | Run the playbook when the notice arrives |
 | **Monthly website audit** | Perform Track A in `ops/CHECKLIST_WEBSITE.md` after any approved catalog curation |
 
 ## Pipeline overview
@@ -46,7 +46,7 @@ that are not proof of a direct-provider API model ID.
                                                                 │
  Reviewed deprecations.json ───────── scope + evidence date ─────┘
                                       │
-                                      ├─> read-only report + one GitHub issue
+                                      ├─> report + optional local coverage and reminders
                                       └─> v2 raw/canonical state
                                            (explicit update only after curation)
 ```
@@ -103,6 +103,77 @@ Keep source failures distinguishable in the report: authentication failure
 (401/403), rate limiting (429), timeout/network failure, and malformed JSON are
 not interchangeable. Exit `3` means all network sources were unavailable; it
 does not mean the catalog is current.
+
+### Local coverage and reminders
+
+Set `dir` to an existing private local directory outside the checkout.
+Record the lower bound **before** starting the run. The watcher
+uses the existing network sources. The final command only reads the summary.
+Keep the original boundary even if the watcher exits nonzero.
+
+```bash
+: "${dir:?Set dir to a private local directory}"
+since=$(python3 -c 'from datetime import datetime, timezone; print(datetime.now(timezone.utc).isoformat())')
+python3 ops/scripts/model-watch.py --summary "$dir/run.json" --alert-state "$dir/alerts.json"
+python3 ops/scripts/model-watch.py --read-summary "$dir/run.json" --since "$since"
+```
+
+Either output flag works alone.
+Neither can be combined with `--update-state`. No local option schedules a run,
+posts an issue or sends a message. The Markdown report can still include model
+IDs for review. The JSON files omit IDs of individual models, response bodies,
+credentials, URLs and exception text.
+
+The schema-1 summary records the UTC start `timestamp`, `exit_code`,
+`all_unavailable`, `checks`, `counts` and a histogram of unchecked `reasons`.
+Each check identifies its source, namespace, operation, fetch status, presence
+of a same-source baseline, outcome, reason and finding count. Counts apply
+before display limits. `expected = checked + skipped + failed` counts checks,
+so one failed direct fetch accounts for two failed checks.
+
+- OpenRouter contributes one canonical discovery check. An absent or empty
+  OpenRouter baseline leaves discovery `UNCHECKED` with `NO_BASELINE` even
+  after a successful fetch. Existing catalog entries generate no new-model
+  notices until a reviewed comparison is possible.
+- Both public sources are required in nonfatal summaries. If the catalog
+  omits Cerebras, both direct checks remain unchecked with
+  `ERROR_MISSING_SOURCE`. This preserves pending failures and prior findings
+  without adding a request. Offline readers reject incomplete public coverage
+  records even when their checksums and totals agree.
+- Each direct source contributes `missing` and `additions`. A successful fetch
+  checks shipped IDs immediately. Without a direct layer only additions are
+  skipped with `NO_BASELINE`. An unchecked count is `null`. Only a completed
+  check can report `UNCHANGED` with zero or `FINDINGS` with a positive count.
+- Reviewed retirements contribute one local check counting individual alerts,
+  including evidence warnings. Its baseline field is inapplicable (`null`).
+  It cannot make a network outage look like a successful fetch.
+
+`--alert-state` stores the previous checks, unresolved gaps and fingerprints of
+findings from the last completed comparison for each check. Local notices go
+to stderr. Initial keyless, manual and unseeded checks stay visible and quiet.
+A first fetch failure, loss of prior coverage or transition to total outage
+produces a notice once per incident. `FETCH_RECOVERED` means data returned
+while a comparison still lacks a baseline. `CHECK_RECOVERED` requires all
+pending checks for that source to complete. `NEW_FINDING` is independent of
+coverage and includes new retirement alert codes when a deadline escalates.
+
+Use distinct regular files for outputs, the catalog, reviewed baseline and
+manifest. Symlink and hard-link outputs are rejected. Each output is replaced
+atomically on its own. A malformed reminder file stops the run before fetch
+and stays untouched. Preserve damaged files for diagnosis and choose a fresh
+path to restart. A fresh reminder path starts a new notification history.
+
+Offline reading accepts only a validated summary whose timestamp falls between
+`--since` (ISO UTC with `Z` or `+00:00`, inclusive) and the current time. A
+missing, damaged, future or stale file reports `UNCHECKED` and returns `3`.
+A valid file returns its recorded code. Fatal local input produces a minimal
+`FATAL` summary with code `1` when the destination is safe and writable.
+Always check the producer exit code too. A failure before replacement leaves
+the previous bytes intact. If a directory sync fails after replacement, the
+watcher returns `1` and attempts to replace the published summary with
+`FATAL`. It still prints notices already recorded in the visible reminder
+file, since the next run will suppress duplicates. Durability across a crash
+is uncertain after a failed sync.
 
 ## Tier-aware deprecation evidence
 
@@ -175,7 +246,7 @@ The update gate is strict:
 
 ## Curation procedure
 
-1. **Get the signal.** Read the open `model-watch` issue or run locally:
+1. **Get the signal.** Run locally:
 
    ```bash
    python3 ops/scripts/model-watch.py
@@ -359,10 +430,11 @@ and F-062 (catalog refresh).
   keyed direct-provider endpoints.
 - **State:** `ops/model-watch/state.json`, the last reviewed raw and canonical
   baseline. A read-only run continues to report drift until curation lands.
-- **Exit codes:** `0` no actionable drift or deadline; `10` actionable
-  discovery/deprecation warning; `3` every network source unavailable; `1`
-  local catalog, manifest, state, or JSON fatal error.
+- **Exit codes:** `0` no findings in the checked scope only, `10` findings
+  (including a retirement during total outage), `3` all network sources
+  unavailable without findings or no usable current offline summary, `1` fatal
+  local input or output error.
 - **Flags:** `--report FILE`, `--show-aliases`, `--limit-new N`, `--timeout S`,
   and the explicitly gated `--update-state`.
-- **CI:** weekly plus manual dispatch; offline tests run first; missing optional
-  keys remain visible as `SKIPPED_NO_KEY`; no state or catalog mutation occurs.
+- **Local options:** see [Local coverage and reminders](#local-coverage-and-reminders)
+  for `--summary`, `--alert-state` and `--read-summary` with `--since`.

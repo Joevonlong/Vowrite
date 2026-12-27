@@ -12,14 +12,15 @@ deprecation guardrails. Network signal sources:
      model IDs we ship in providers.json. Catalog IDs missing upstream are
      flagged as possibly retired.
 
-State (ops/model-watch/state.json, committed) holds the last curated snapshot;
-a run reports only what changed since. After curating providers.json, run
-`--update-state` and commit the new baseline. Full procedure:
-ops/MODEL_UPDATE_PLAYBOOK.md.
+State (ops/model-watch/state.json, committed) holds the last curated snapshot.
+Use --update-state only after the F-086 gates in ops/MODEL_UPDATE_PLAYBOOK.md.
+Local coverage and reminders never advance this baseline.
 
 Usage:
   python3 ops/scripts/model-watch.py                 # report to stdout
   python3 ops/scripts/model-watch.py --report FILE   # also write markdown file
+  python3 ops/scripts/model-watch.py --summary FILE --alert-state OTHER_FILE
+  python3 ops/scripts/model-watch.py --read-summary FILE --since UTC
   python3 ops/scripts/model-watch.py --update-state  # re-baseline state.json
 
 Exit codes: 0 = no drift, 10 = findings, 3 = no source reachable, 1 = fatal.
@@ -31,20 +32,24 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import socket
 import sys
 import tempfile
 import urllib.error
 import urllib.request
-from math import ceil
-from contextlib import contextmanager
+from collections import Counter
+from contextlib import contextmanager, ExitStack
 from datetime import datetime, timezone
+from math import ceil
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PROVIDERS_JSON = REPO_ROOT / "VowriteKit/Sources/VowriteKit/Resources/providers.json"
 STATE_PATH = REPO_ROOT / "ops/model-watch/state.json"
 DEPRECATIONS_PATH = REPO_ROOT / "ops/model-watch/deprecations.json"
+SUMMARY = "model-watch-summary"
+ALERT_STATE = "model-watch-alerts"
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/models"
 CEREBRAS_PUBLIC_MODELS_URL = "https://api.cerebras.ai/public/v1/models"
@@ -530,7 +535,7 @@ def reconcile_providers(providers, timeout, fetch_json=None, environ=None):
             entry.update(status="SKIPPED_MANUAL", detail=SKIP_REASONS[pid])
             results.append(entry)
             continue
-        if not base.startswith("http"):
+        if pid != "cerebras" and not base.startswith("http"):
             entry.update(status="SKIPPED_MANUAL", detail="no HTTP base URL")
             results.append(entry)
             continue
@@ -600,10 +605,12 @@ def migrate_state_v1(state):
     provider_models = state.get("provider_models", {})
     if not isinstance(provider_models, dict):
         raise StateError("schema 1 provider_models must be an object")
+    if state.get("kind") in (SUMMARY, ALERT_STATE) or "openrouter" in provider_models:
+        raise StateError("invalid legacy source layers")
 
     layers = [make_state_layer("openrouter", state.get("openrouter_known_ids", []))]
     for source, raw_ids in sorted(provider_models.items()):
-        if not isinstance(source, str) or not isinstance(raw_ids, list):
+        if not isinstance(source, str) or not source or not isinstance(raw_ids, list):
             raise StateError("schema 1 provider model layer is invalid")
         layers.append(make_state_layer(source, raw_ids))
     return {
@@ -672,8 +679,10 @@ def load_state(path=STATE_PATH):
         raise StateError("cannot read model-watch state: %s" % e)
     if not isinstance(state, dict):
         raise StateError("model-watch state must be an object")
+    if type(state.get("schema")) is not int:
+        raise StateError("invalid state schema")
     if state.get("schema") == 1:
-        return migrate_state_v1(state)
+        return validate_state_v2(migrate_state_v1(state))
     if state.get("schema") == 2:
         return validate_state_v2(state)
     raise StateError("unsupported model-watch state schema")
@@ -692,6 +701,14 @@ def atomic_write_state(path, state, replace_fn=os.replace):
     normalized = validate_state_v2(state)
     payload = json.dumps(normalized, indent=2, ensure_ascii=False) + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_replace(path, payload, replace_fn, 0o644)
+
+
+class PublishedWriteError(OSError):
+    """The replacement is visible, but its directory sync did not complete."""
+
+
+def atomic_replace(path, payload, replace_fn, mode=0o600):
     temporary_name = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -706,15 +723,18 @@ def atomic_write_state(path, state, replace_fn=os.replace):
             temporary.write(payload)
             temporary.flush()
             os.fsync(temporary.fileno())
-        os.chmod(temporary_name, 0o644)
+        os.chmod(temporary_name, mode)
         replace_fn(temporary_name, path)
         temporary_name = None
 
-        directory_fd = os.open(str(path.parent), os.O_RDONLY)
         try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+            directory_fd = os.open(str(path.parent), os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        except OSError as exc:
+            raise PublishedWriteError("directory sync failed after replace") from exc
     finally:
         if temporary_name:
             try:
@@ -789,6 +809,120 @@ def watched_openrouter_ids(openrouter_models):
     )
 
 
+SKIPS = ("SKIPPED_NO_KEY", "SKIPPED_MANUAL")
+FETCH_CODE = re.compile(r"ERROR_(?:HTTP_[0-9]{3}|TIMEOUT|NETWORK|PARSE|MALFORMED_JSON|SCHEMA)")
+PUBLIC_SOURCES = {"openrouter", "cerebras"}
+
+
+def unchecked_reason(source, check, fetch, baseline):
+    if source == "cerebras" and fetch == "ERROR_MISSING_SOURCE":
+        return fetch
+    if fetch != "OK":
+        if fetch not in SKIPS and not FETCH_CODE.fullmatch(fetch):
+            raise ValueError("invalid source status")
+        return fetch
+    if check in ("discovery", "additions") and not baseline:
+        return "NO_BASELINE"
+    return None
+
+
+def check_row(source, check, fetch, baseline, count):
+    """Keep fetch, baseline availability and actual comparison independent."""
+    namespace = signal_namespace(source)
+    if check == "retirements":
+        namespace = "reviewed:deprecations"
+    reason = unchecked_reason(source, check, fetch, baseline)
+    if reason:
+        count, outcome = None, "UNCHECKED"
+    else:
+        if type(count) is not int or count < 0:
+            raise ValueError("invalid finding count")
+        outcome = "FINDINGS" if count else "UNCHANGED"
+    return dict(source=source, namespace=namespace, check=check, fetch=fetch,
+                baseline=baseline, reason=reason, outcome=outcome, count=count)
+
+
+def summarize(timestamp, checks):
+    reasons = Counter(r["reason"] for r in checks if r["reason"])
+    failed = sum(n for code, n in reasons.items() if code.startswith("ERROR_"))
+    counts = dict(expected=len(checks), checked=len(checks) - sum(reasons.values()),
+                  skipped=sum(reasons.values()) - failed, failed=failed)
+    unavailable = not any(r["fetch"] == "OK" and r["check"] != "retirements"
+                          for r in checks)
+    findings = any(r["count"] for r in checks)
+    return dict(kind=SUMMARY, schema=1, timestamp=timestamp, checks=checks,
+                counts=counts, reasons=dict(reasons), all_unavailable=unavailable,
+                exit_code=10 if findings else 3 if unavailable else 0)
+
+
+def check_key(row):
+    return row["namespace"] + " " + row["check"]
+
+
+def assess_run(now_iso, state, models, error, recon, deprecations):
+    """Evaluate once, before either renderer truncates any evidence."""
+    layers = {layer["source"]: set(layer["raw_ids"]) for layer in state["signal_layers"]}
+    checks, evidence, direct = [], {}, []
+
+    def record(source, check, fetch, baseline, values):
+        row = check_row(source, check, fetch, baseline, len(values))
+        checks.append(row)
+        if row["count"] is not None:
+            evidence[check_key(row)] = values
+
+    discovery = None
+    known_router = layers.get("openrouter")
+    router_check = ("openrouter", "discovery", error["code"] if error else "OK",
+                    bool(known_router))
+    if unchecked_reason(*router_check) is None:
+        discovery = canonical_discoveries(
+            "openrouter", watched_openrouter_ids(models), known_router
+        )
+    discoveries = [r["canonicalID"] for r in discovery["signals"]] if discovery else []
+    record(*router_check, discoveries)
+
+    # Keep expected direct checks even when the catalog omits a public source.
+    # This synthetic failure never goes to the fetcher or reviewed snapshot.
+    results = {r["id"]: r for r in recon if r["id"] != "openrouter"}
+    for pid in sorted(results.keys() | (PUBLIC_SOURCES - {"openrouter"})):
+        result = results.get(pid, {"id": pid, "status": "ERROR_MISSING_SOURCE", "missing": []})
+        fetch = result["status"]
+        known = layers.get(pid)
+        additions = []
+        if unchecked_reason(pid, "additions", fetch, known is not None) is None:
+            additions = [mid for mid in result["fetched_ids"]
+                         if mid not in known and classify(mid) != "other"]
+        missing = sorted(set(result["missing"]))
+        direct.append(dict(result, new_relevant=additions, missing=missing,
+                           baseline=known is not None))
+        record(pid, "missing", fetch, known is not None, missing)
+        record(pid, "additions", fetch, known is not None, additions)
+
+    alerts = [(r["provider"], r["model"], r["capability"], r["scope"], a["code"])
+              for r in deprecations for a in r["alerts"]]
+    record("deprecations", "retirements", "OK", None, alerts)
+    return summarize(now_iso, checks), evidence, discovery, direct
+
+
+def coverage_lines(summary, detailed=True):
+    if summary["exit_code"] == 1:
+        return ["UNCHECKED (FATAL)"]
+    lines = ["Coverage: {checked}/{expected} checked, {skipped} skipped, "
+             "{failed} failed.".format(**summary["counts"])]
+    if summary["all_unavailable"]:
+        lines.append("ALL_UNAVAILABLE — every network source was unavailable.")
+    if summary["exit_code"] == 0:
+        lines.append("No changes detected (checked scope only).")
+    for row in summary["checks"]:
+        result = row["outcome"]
+        if row["reason"] and (detailed or row["reason"] == "NO_BASELINE"):
+            result += " (%s)" % row["reason"]
+        elif not row["reason"]:
+            result += " (%d)" % row["count"]
+        lines.append("- %s — %s" % (check_key(row), result))
+    return lines
+
+
 def build_report(
     now_iso,
     state,
@@ -798,9 +932,12 @@ def build_report(
     deprecations,
     limit_new,
     show_aliases=False,
+    assessment=None,
 ):
-    lines = ["# Model Watch Report — %s" % now_iso[:10], ""]
-    findings = False
+    summary, _, discovery, direct = assessment or assess_run(
+        now_iso, state, openrouter_models, openrouter_err, recon, deprecations
+    )
+    lines = ["# Model Watch Report — %s" % now_iso[:10], "", *coverage_lines(summary, False), ""]
 
     # Section 1 — OpenRouter cross-vendor signal.
     lines.append("## 1. Canonical discoveries (OpenRouter signal)")
@@ -812,17 +949,16 @@ def build_report(
     if openrouter_err:
         lines += [
             "",
-            "⚠️ OpenRouter catalog unavailable: `%s` (%s)"
-            % (openrouter_err["code"], openrouter_err["detail"]),
+            "⚠️ OpenRouter catalog unavailable: `%s`" % openrouter_err["code"],
+            "",
+        ]
+    elif discovery is None:
+        lines += [
+            "",
+            "OpenRouter catalog available. Discovery unchecked (`NO_BASELINE`).",
             "",
         ]
     else:
-        known_layer = state_layer(state, "openrouter")
-        discovery = canonical_discoveries(
-            "openrouter",
-            watched_openrouter_ids(openrouter_models),
-            known_layer["raw_ids"],
-        )
         action_rows = discovery["signals"]
         lines += [
             "",
@@ -837,7 +973,6 @@ def build_report(
         if not action_rows:
             lines += ["", "No canonical discoveries from watched vendors.", ""]
         else:
-            findings = True
             lines += [
                 "",
                 "| Released | Canonical ID | Provider hint (research only) | Namespace | Ctx | $/1M in | $/1M out | Kind |",
@@ -896,36 +1031,25 @@ def build_report(
     # Section 2 — per-provider reconciliation.
     lines.append("## 2. Provider `/models` reconciliation")
     lines.append("")
-    known_sources = {
-        layer["source"] for layer in state.get("signal_layers", [])
-    }
-    for r in sorted(recon, key=lambda row: row["id"]):
+    for r in direct:
         pid = r["id"]
         if r["status"] == "OK":
-            known = set(state_layer(state, pid)["raw_ids"])
-            new_relevant = []
-            if pid in known_sources and r["fetched_ids"] is not None:
-                new_relevant = [
-                    model_id for model_id in r["fetched_ids"]
-                    if model_id not in known and classify(model_id) != "other"
-                ]
-            marker = "✅" if not (r["missing"] or new_relevant) else "⚠️"
+            new_relevant = r["new_relevant"]
+            marker = "✅" if r["baseline"] and not (r["missing"] or new_relevant) else "⚠️"
             lines.append(
                 "- %s **%s** — `OK`, namespace `direct:%s`; %s"
                 % (marker, pid, pid, r["detail"])
             )
-            if pid not in known_sources:
+            if not r["baseline"]:
                 lines.append(
                     "  - no curated direct-source baseline; aggregator data was not used"
                 )
             if r["missing"]:
-                findings = True
                 lines.append(
                     "  - possibly retired (in catalog, not direct upstream): %s"
                     % ", ".join("`%s`" % model_id for model_id in r["missing"])
                 )
             if new_relevant:
-                findings = True
                 shown = new_relevant[:20]
                 more = len(new_relevant) - len(shown)
                 lines.append(
@@ -936,9 +1060,8 @@ def build_report(
                     )
                 )
         else:
-            lines.append(
-                "- ⏭️ **%s** — `%s` (%s)" % (pid, r["status"], r["detail"])
-            )
+            detail = " (%s)" % r["detail"] if r["status"] in SKIPS else ""
+            lines.append("- ⏭️ **%s** — `%s`%s" % (pid, r["status"], detail))
     lines.append("")
 
     # Section 3 — reviewed, tier-aware deprecation facts.
@@ -955,7 +1078,6 @@ def build_report(
         for alert in row["alerts"]:
             severity_counts[alert["severity"]] += 1
         if row["alerts"]:
-            findings = True
             alert_text = ", ".join(alert["code"] for alert in row["alerts"])
         elif row["inCatalog"]:
             alert_text = "CLEAR"
@@ -995,12 +1117,195 @@ def build_report(
         "",
         "Findings are **signals, not catalog edits**. Follow `ops/MODEL_UPDATE_PLAYBOOK.md`:",
         "verify against official provider docs, curate `providers.json`, build + test,",
-        "sync the website (Track A), then explicitly re-baseline with",
-        "`model-watch.py --update-state`. Never derive a direct API ID from an",
+        "sync the website (Track A), then only after F-086 acceptance and review",
+        "use `model-watch.py --update-state`. Never derive a direct API ID from an",
         "aggregator signal only.",
         "",
     ]
-    return "\n".join(lines), findings
+    return "\n".join(lines), summary["exit_code"] == 10
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def write_local(path, data):
+    # Detect accidental edits, including a truncated but still valid JSON document.
+    payload = json.dumps(dict(data, checksum=fingerprint(data)), indent=2) + "\n"
+    atomic_replace(Path(path), payload, os.replace)
+
+
+def read_local(path, kind):
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if (not isinstance(data, dict) or data.get("kind") != kind
+            or type(data.get("schema")) is not int or data["schema"] != 1):
+        raise ValueError("invalid local artifact")
+    checksum = data.pop("checksum", None)
+    if checksum != fingerprint(data):
+        raise ValueError("damaged local artifact")
+    return data
+
+
+def utc_instant(value):
+    if not isinstance(value, str) or not value.endswith(("Z", "+00:00")) or "T" not in value:
+        raise ValueError("expected UTC timestamp")
+    instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if instant.tzinfo is None:
+        raise ValueError("missing timezone")
+    return instant
+
+
+def fatal_summary(timestamp):
+    return dict(kind=SUMMARY, schema=1, timestamp=timestamp, exit_code=1,
+                reason="FATAL", checks=[])
+
+
+def validate_summary(data):
+    """Rebuild the shape, status and totals before trusting a saved exit code."""
+    timestamp = data["timestamp"]
+    instant = utc_instant(timestamp)
+    if data["exit_code"] == 1 and fingerprint(data) == fingerprint(fatal_summary(timestamp)):
+        return instant
+    rebuilt, sources = [], {}
+    for row in data["checks"]:
+        source, check = row["source"], row["check"]
+        fetch, baseline = row["fetch"], row["baseline"]
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", source):
+            raise ValueError("invalid source")
+        if check == "retirements":
+            if source != "deprecations" or fetch != "OK" or baseline is not None:
+                raise ValueError("invalid reviewed check")
+        elif type(baseline) is not bool or (source in PUBLIC_SOURCES and fetch in SKIPS):
+            raise ValueError("invalid network check")
+        rebuilt.append(check_row(source, check, fetch, baseline, row["count"]))
+        sources.setdefault(source, []).append((check, fetch, baseline))
+    if not (PUBLIC_SOURCES | {"deprecations"}) <= sources.keys():
+        raise ValueError("missing required checks")
+    expected = {"openrouter": ["discovery"], "deprecations": ["retirements"]}
+    for source, rows in sources.items():
+        names = expected.get(source, ["missing", "additions"])
+        _, fetch, baseline = rows[0]
+        if rows != [(name, fetch, baseline) for name in names]:
+            raise ValueError("inconsistent source checks")
+    if fingerprint(data) != fingerprint(summarize(timestamp, rebuilt)):
+        raise ValueError("inconsistent summary")
+    return instant
+
+
+def consume_summary(path, since, now, stdout):
+    boundary = utc_instant(since)
+    try:
+        data = read_local(path, SUMMARY)
+        instant = validate_summary(data)
+    except FileNotFoundError:
+        print("UNCHECKED (MISSING)", file=stdout)
+        return 3
+    except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
+        print("UNCHECKED (INVALID)", file=stdout)
+        return 3
+    if not boundary <= instant <= now:
+        print("UNCHECKED (STALE_OR_FUTURE)", file=stdout)
+        return 3
+    print("\n".join(coverage_lines(data)), file=stdout)
+    return data["exit_code"]
+
+
+def read_alert_state(path):
+    if not path.exists():
+        return {}
+    saved = read_local(path, ALERT_STATE)
+    previous = saved["previous"]
+    validate_summary(previous)
+    keys = {check_key(r): r for r in previous["checks"]}
+    pending, seen = saved["pending"], saved["seen"]
+    if (previous["exit_code"] == 1 or not isinstance(pending, list)
+            or not isinstance(seen, dict) or set(seen) != keys.keys()
+            or pending != sorted(set(pending))
+            or any(r["fetch"].startswith("ERROR_") and k not in pending
+                   for k, r in keys.items())
+            or any(keys[k]["outcome"] != "UNCHECKED" for k in pending)):
+        raise ValueError("invalid reminder state")
+    for key, ids in seen.items():
+        if (not isinstance(ids, list) or ids != sorted(set(ids))
+                or any(not re.fullmatch("[0-9a-f]{64}", s) for s in ids)
+                or keys[key]["count"] not in (None, len(ids))):
+            raise ValueError("invalid reminder history")
+    return saved
+
+
+def next_alert_state(saved, summary, evidence):
+    """Hold gaps and last observed findings across inconclusive rounds."""
+    previous = saved.get("previous", {})
+    old = {check_key(r): r for r in previous.get("checks", [])}
+    pending = set(saved.get("pending", []))
+    seen, gaps, notices = {}, set(), []
+    by_namespace = {}
+    for row in summary["checks"]:
+        by_namespace.setdefault(row["namespace"], []).append(row)
+    for namespace, rows in by_namespace.items():
+        first = check_key(rows[0])
+        before = old.get(first, {}).get("fetch")
+        fetch = rows[0]["fetch"]
+        keys = {check_key(r) for r in rows}
+        if fetch != "OK":
+            if before == "OK" or (fetch.startswith("ERROR_") and not pending.intersection(keys)):
+                code = "FETCH_LOST" if fetch in SKIPS else "FETCH_FAILED"
+                notices.append(f"{code} {namespace} {fetch}")
+                gaps.update(keys)
+            gaps.update(pending.intersection(keys))
+        else:
+            for row in rows:
+                key = check_key(row)
+                if row["outcome"] == "UNCHECKED":
+                    if key in pending:
+                        gaps.add(key)
+                    elif key in old and old[key]["outcome"] != "UNCHECKED":
+                        gaps.add(key)
+                        notices.append("CHECK_LOST " + key)
+            if pending.intersection(keys):
+                if not gaps.intersection(keys):
+                    notices.append("CHECK_RECOVERED " + namespace)
+                elif before != "OK":
+                    notices.append("FETCH_RECOVERED " + namespace)
+
+        for key in sorted(keys):
+            last = saved.get("seen", {}).get(key, [])
+            seen[key] = last
+            if key in evidence:
+                current = {fingerprint(v): v for v in evidence[key]}
+                seen[key] = sorted(current)
+                new = current.keys() - set(last)
+                if new:
+                    notice = "NEW_FINDING " + key
+                    if namespace == "reviewed:deprecations":
+                        notice += " " + " ".join(sorted({current[k][-1] for k in new}))
+                    notices.append(notice)
+    if summary["all_unavailable"] and not previous.get("all_unavailable"):
+        notices.append("ALL_UNAVAILABLE")
+    return dict(kind=ALERT_STATE, schema=1, previous=summary,
+                pending=sorted(gaps), seen=seen), notices
+
+
+def validate_paths(args, inputs):
+    """Protect inputs and reject aliases before fetching or opening any output."""
+    reserved = {Path(p).resolve() for p in (*inputs, STATE_PATH, PROVIDERS_JSON, DEPRECATIONS_PATH)}
+    for name in (args.summary, args.alert_state, args.report):
+        if name is None:
+            continue
+        path = Path(name)
+        resolved = path.resolve()
+        if (path.is_symlink() or not path.parent.is_dir()
+                or (path.exists() and (not path.is_file() or path.stat().st_nlink != 1))
+                or any(str(resolved).casefold() == str(p).casefold()
+                       or (path.exists() and p.exists() and path.samefile(p)) for p in reserved)):
+            raise ValueError("unsafe output path")
+        reserved.add(resolved)
+        if path.exists() and name == args.summary and path.stat().st_size:
+            validate_summary(read_local(path, SUMMARY))
+        if path.exists() and name == args.report:
+            with path.open("rb") as stream:
+                if stream.read(1024).lstrip().startswith(b"{"):
+                    raise ValueError("refusing to replace JSON with a report")
 
 
 def load_providers(path=PROVIDERS_JSON):
@@ -1013,10 +1318,13 @@ def load_providers(path=PROVIDERS_JSON):
     if not all(
         isinstance(provider, dict)
         and isinstance(provider.get("id"), str)
-        and provider["id"]
+        and re.fullmatch(r"[A-Za-z0-9_.-]+", provider["id"])
+        and provider["id"] != "deprecations"
         for provider in payload["providers"]
     ):
         raise PayloadSchemaError("provider catalog contains an invalid provider")
+    if len({p["id"] for p in payload["providers"]}) != len(payload["providers"]):
+        raise PayloadSchemaError("duplicate provider")
     return payload["providers"]
 
 
@@ -1030,16 +1338,15 @@ def run_model_watch(
     state_path,
     deprecations_path,
 ):
-    try:
-        providers = load_providers(providers_path)
-        state = load_state(state_path)
-        manifest = load_deprecation_manifest(deprecations_path)
-    except (PayloadSchemaError, StateError, ManifestError) as e:
-        print("fatal: %s" % e, file=stderr)
-        return 1
-
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    now_iso = now.isoformat(timespec="seconds")
+    now_iso = now.isoformat()
+    saved = read_alert_state(args.alert_state) if args.alert_state else {}
+    providers = load_providers(providers_path)
+    state = load_state(state_path)
+    manifest = load_deprecation_manifest(deprecations_path)
+    deprecations = evaluate_deprecations(
+        manifest, build_catalog_index(providers), now=now
+    )
 
     openrouter_models, openrouter_err = fetch_openrouter(
         args.timeout, fetch_json=fetch_json
@@ -1047,13 +1354,11 @@ def run_model_watch(
     recon = reconcile_providers(
         providers, args.timeout, fetch_json=fetch_json
     )
-    deprecations = evaluate_deprecations(
-        manifest, build_catalog_index(providers), now=now
+    assessment = assess_run(
+        now_iso, state, openrouter_models or {}, openrouter_err, recon, deprecations
     )
-
-    ok_sources = sum(1 for result in recon if result["status"] == "OK")
-    ok_sources += 0 if openrouter_err else 1
-    report, findings = build_report(
+    summary, evidence, _, _ = assessment
+    report, _ = build_report(
         now_iso,
         state,
         openrouter_models or {},
@@ -1062,31 +1367,46 @@ def run_model_watch(
         deprecations,
         args.limit_new,
         show_aliases=args.show_aliases,
+        assessment=assessment,
     )
 
     print(report, file=stdout)
     if args.report:
-        try:
-            Path(args.report).write_text(report + "\n", encoding="utf-8")
-        except OSError as e:
-            print("fatal: cannot write report: %s" % e, file=stderr)
-            return 1
+        atomic_replace(Path(args.report), report + "\n", os.replace)
 
     if args.update_state:
-        if ok_sources == 0:
+        if summary["all_unavailable"]:
             print("state not written: no network source succeeded", file=stderr)
         else:
             snapshot = build_state_snapshot(
-                state, now_iso, openrouter_models or {}, openrouter_err, recon
+                state, now.isoformat(timespec="seconds"), openrouter_models or {}, openrouter_err, recon
             )
             maybe_write_state(True, state_path, snapshot)
             print("state written: %s" % state_path, file=stderr)
 
-    if findings:
-        return 10
-    if ok_sources == 0:
-        return 3
-    return 0
+    if args.summary:
+        try:
+            write_local(args.summary, summary)
+        except PublishedWriteError:
+            # The outer fatal handler must invalidate the newly visible result.
+            raise
+        except OSError:
+            # Replace never happened. Keep the previous summary byte-for-byte.
+            print("fatal: cannot write summary", file=stderr)
+            return 1
+    if args.alert_state:
+        updated, notices = next_alert_state(saved, summary, evidence)
+        sync_error = None
+        try:
+            write_local(args.alert_state, updated)
+        except PublishedWriteError as exc:
+            # The next run will deduplicate these already recorded notices.
+            sync_error = exc
+        for notice in notices:
+            print(notice, file=stderr)
+        if sync_error is not None:
+            raise sync_error
+    return summary["exit_code"]
 
 
 def main(
@@ -1103,6 +1423,12 @@ def main(
     stderr = stderr or sys.stderr
     ap = argparse.ArgumentParser(description="Detect provider model catalog drift.")
     ap.add_argument("--report", metavar="FILE", help="also write the markdown report here")
+    ap.add_argument("--summary", metavar="FILE", type=Path, help="write local JSON coverage")
+    ap.add_argument("--alert-state", metavar="FILE", type=Path,
+                    help="remember local coverage and print transitions to stderr")
+    ap.add_argument("--read-summary", metavar="FILE", type=Path,
+                    help="read coverage offline with --since, without fetching")
+    ap.add_argument("--since", metavar="UTC", help="inclusive earliest run timestamp")
     ap.add_argument("--update-state", action="store_true",
                     help="write ops/model-watch/state.json from this run's fetches")
     ap.add_argument("--show-aliases", action="store_true",
@@ -1112,24 +1438,36 @@ def main(
                     help="max rows in the OpenRouter new-model table")
     args = ap.parse_args(argv)
 
-    run_args = (
-        args,
-        fetch_json,
-        now,
-        stdout,
-        stderr,
-        providers_path,
-        state_path,
-        deprecations_path,
-    )
-    if not args.update_state:
-        return run_model_watch(*run_args)
-
+    inputs = (providers_path, state_path, deprecations_path)
+    local_errors = (OSError, ValueError, TypeError, KeyError, AttributeError,
+                    OverflowError, RuntimeError)
     try:
-        with state_update_lock(state_path):
-            return run_model_watch(*run_args)
-    except OSError as e:
-        print("fatal: cannot coordinate state update: %s" % e, file=stderr)
+        if args.read_summary is not None or args.since is not None:
+            if (not args.read_summary or not args.since or args.report is not None
+                    or args.update_state or args.summary or args.alert_state):
+                raise ValueError("invalid offline options")
+            return consume_summary(args.read_summary, args.since,
+                                   now or datetime.now(timezone.utc), stdout)
+        if args.update_state and (args.summary or args.alert_state):
+            raise ValueError("separate local monitoring from curation")
+        with ExitStack() as stack:
+            if args.alert_state:
+                # Serialize read through replace without creating a persistent lock file.
+                fd = os.open(args.alert_state.parent, os.O_RDONLY)
+                stack.callback(os.close, fd)
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            validate_paths(args, inputs)
+            if args.update_state:
+                stack.enter_context(state_update_lock(state_path))
+            started = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+            try:
+                return run_model_watch(args, fetch_json, started, stdout, stderr, *inputs)
+            except local_errors:
+                if args.summary:
+                    write_local(args.summary, fatal_summary(started.isoformat()))
+                raise
+    except local_errors:
+        print("fatal: invalid input, options or local output", file=stderr)
         return 1
 
 
