@@ -102,6 +102,7 @@ final class AppState: ObservableObject {
 
     /// Import pending records written by keyboard extension
     func importPendingRecords() {
+        backgroundService.account()
         let context = ModelContext(modelContainer)
         do {
             let result = try PendingRecordStore.importPendingRecords(into: context)

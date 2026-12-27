@@ -321,3 +321,207 @@ public final class BackgroundRecordingIPC {
         sessionModeOverrideId = nil
     }
 }
+
+/// Independent of legacy IPC. Use one endpoint per process on the main actor.
+/// Transport the fresh Source in the start request. Never poll legacy results here.
+@MainActor public final class RecordingMailbox {
+    public enum Role { case service, keyboard }
+    public enum Intent: String, Codable { case dictation, selectedTranslation, oneShotTranslation }
+    public struct Source: Codable, Equatable {
+        public let id: UUID
+        public let intent: Intent
+        fileprivate let issued: Date
+    }
+
+    public enum Outcome {
+        case translated(String), transcript(String), fallback(String, warning: String), failure(String)
+        case missingConfiguration, empty, cancelled
+    }
+
+    public enum Payload: Codable, Equatable {
+        case recording, done(String, warning: String?), error(String), cancelled
+    }
+
+    private struct Slot: Codable {
+        let source: Source
+        let payload: Payload
+        let time: Date
+    }
+
+    private struct Receipt: Codable {
+        enum State: String, Codable { case taken, insertionRequested, cancelled }
+        let id: UUID
+        let state: State
+        let time: Date
+    }
+
+    private let role: Role
+    private let defaults: UserDefaults
+    private let now: () -> Date
+    private var current: Source?
+    private var awaitingInsert: UUID?
+    private var nextSweep = Date.distantPast
+    private let output = "vw2.output.", receipt = "vw2.receipt.", booked = "vw2.booked."
+
+    public convenience init?(role: Role) {
+        guard let suite = UserDefaults(suiteName: VowriteStorage.appGroupID) else { return nil }
+        self.init(role: role, defaults: suite, now: Date.init)
+    }
+
+    init(role: Role, defaults: UserDefaults, now: @escaping () -> Date) {
+        self.role = role
+        self.defaults = defaults
+        self.now = now
+        sweep()
+    }
+
+    private func read<T: Decodable>(_ type: T.Type, _ key: String) -> T? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+
+    private func save<T: Encodable>(_ value: T, _ key: String) -> Bool {
+        guard let data = try? JSONEncoder().encode(value) else { return false }
+        nextSweep = .distantPast
+        defaults.set(data, forKey: key)
+        return defaults.synchronize()
+    }
+
+    private func fresh(_ time: Date, for seconds: TimeInterval) -> Bool {
+        (0..<seconds).contains(now().timeIntervalSince(time))
+    }
+
+    private func lifetime(_ slot: Slot) -> TimeInterval {
+        slot.payload == .recording ? 86_400 : 300
+    }
+
+    // Only the writer removes its own keys. Readers also check age independently.
+    private func sweep() {
+        defaults.synchronize()
+        // A single writer per role lets idle 10 Hz polls skip a full suite scan.
+        guard now() >= nextSweep else { return }
+        nextSweep = .distantFuture
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("vw2.") {
+            let expiry: Date?
+            if role == .keyboard && key.hasPrefix(receipt) {
+                expiry = read(Receipt.self, key)?.time.addingTimeInterval(86_400)
+            } else if role == .service && key.hasPrefix(output) {
+                expiry = read(Slot.self, key).map { $0.time.addingTimeInterval(lifetime($0)) }
+            } else if role == .service && key.hasPrefix(booked) {
+                expiry = (defaults.object(forKey: key) as? Date)?.addingTimeInterval(86_400)
+            } else { continue }
+            if let expiry, expiry > now() { nextSweep = min(nextSweep, expiry) }
+            else { defaults.removeObject(forKey: key) }
+        }
+    }
+
+    /// Keyboard: capture actual intent once. Every retry supersedes the old ID immediately.
+    public func request(_ intent: Intent) -> Source {
+        precondition(role == .keyboard)
+        sweep()
+        let source = Source(id: UUID(), intent: intent, issued: now())
+        current = source
+        awaitingInsert = nil
+        return source
+    }
+
+    /// Service: acknowledge once at recording start. Keep this Source across awaits.
+    public func begin(_ source: Source) -> Bool {
+        sweep()
+        let id = source.id.uuidString
+        guard role == .service, fresh(source.issued, for: 300),
+              defaults.object(forKey: output + id) == nil,
+              defaults.object(forKey: receipt + id) == nil,
+              defaults.object(forKey: booked + id) == nil else { return false }
+        return save(Slot(source: source, payload: .recording, time: now()), output + id)
+    }
+
+    private func slot(for source: Source) -> Slot? {
+        guard let slot = read(Slot.self, output + source.id.uuidString),
+              slot.source == source, fresh(slot.time, for: lifetime(slot)) else { return nil }
+        return slot
+    }
+
+    public func hasStarted(_ source: Source) -> Bool {
+        sweep()
+        return role == .keyboard && current == source && slot(for: source) != nil
+    }
+
+    /// Service: non-nil means generated, never delivered. A claim can race the return.
+    public func publish(_ outcome: Outcome, from source: Source) -> Payload? {
+        sweep()
+        guard role == .service, slot(for: source)?.payload == .recording else { return nil }
+        let payload: Payload
+        switch outcome {
+        case .translated(let text) where source.intent != .dictation &&
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+            payload = .done(text, warning: nil)
+        case .transcript(let text) where source.intent == .dictation &&
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+            payload = .done(text, warning: nil)
+        case .fallback(let text, let warning) where source.intent == .dictation &&
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+            payload = .done(text, warning: warning)
+        case .failure(let message): payload = .error(message)
+        case .missingConfiguration: payload = .error("Missing configuration")
+        case .cancelled: payload = .cancelled
+        default: payload = .error("No usable output")
+        }
+        let terminal = Slot(source: source, payload: payload, time: now())
+        return save(terminal, output + source.id.uuidString) ? payload : nil
+    }
+
+    private func mark(_ source: Source, _ state: Receipt.State) -> Bool {
+        save(Receipt(id: source.id, state: state, time: now()), receipt + source.id.uuidString)
+    }
+
+    public func cancel(_ source: Source) -> Bool {
+        sweep()
+        guard role == .keyboard, current == source else { return false }
+        current = nil
+        awaitingInsert = nil
+        return mark(source, .cancelled)
+    }
+
+    /// Keyboard: verify input target and cancellation immediately before claiming.
+    /// Only .done may go to insertText. Never restore a claim after a restart.
+    public func claim(_ source: Source, targetMatches: Bool) -> Payload? {
+        sweep()
+        guard role == .keyboard, targetMatches, current == source, let slot = slot(for: source),
+              slot.payload != .recording, defaults.object(forKey: receipt + source.id.uuidString) == nil,
+              mark(source, .taken) else { return nil }
+        if case .done = slot.payload { awaitingInsert = source.id } else { current = nil }
+        return slot.payload
+    }
+
+    /// Keyboard: call only after insertText returns in the same main-actor turn.
+    /// This does not prove that the host retained the text.
+    public func insertionRequested(for source: Source) -> Bool {
+        sweep()
+        guard role == .keyboard, current == source, awaitingInsert == source.id,
+              let item = read(Receipt.self, receipt + source.id.uuidString),
+              item.id == source.id, item.state == .taken, fresh(item.time, for: 86_400) else { return false }
+        current = nil
+        awaitingInsert = nil
+        return mark(source, .insertionRequested)
+    }
+
+    /// Service: reconcile on startup and subsequent polls. Reserve before recording
+    /// so a crash can undercount, but never replay the callback for a reserved ID.
+    public func account(_ record: (UUID) -> Void) {
+        sweep()
+        guard role == .service else { return }
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(receipt) {
+            guard let item = read(Receipt.self, key), item.state == .insertionRequested,
+                  fresh(item.time, for: 86_400), key == receipt + item.id.uuidString else { continue }
+            let id = item.id.uuidString
+            if defaults.object(forKey: booked + id) == nil {
+                nextSweep = .distantPast
+                defaults.set(now(), forKey: booked + id)
+                guard defaults.synchronize() else { continue }
+                record(item.id)
+            }
+            if defaults.object(forKey: output + id) != nil { defaults.removeObject(forKey: output + id) }
+        }
+    }
+}

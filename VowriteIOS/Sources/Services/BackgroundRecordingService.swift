@@ -2,7 +2,6 @@
 import AVFoundation
 import SwiftUI
 import VowriteKit
-import os
 
 // MARK: - BGServiceDuration
 
@@ -59,60 +58,57 @@ final class BackgroundRecordingService: ObservableObject {
     @Published var remainingTime: TimeInterval? = nil
 
     private let ipc = BackgroundRecordingIPC.shared
+    private static let mailbox: RecordingMailbox? = {
+        let endpoint = RecordingMailbox(role: .service)
+        // No recorder or processing task survives a service process restart.
+        // publish only transitions an existing recording, never a completed slot.
+        if let interrupted = RecordingRequest.latest(in: VowriteStorage.defaults) {
+            _ = endpoint?.publish(.cancelled, from: interrupted.source)
+        }
+        return endpoint
+    }()
     private let whisperService = WhisperService()
-    private let aiPolishService = AIPolishService()
-    private let speculativePolish = SpeculativePolish()
-    private let logger = Logger(subsystem: "com.vowrite.app", category: "background") // BUG-017: was print-only
+    private struct Session {
+        let request: RecordingRequest
+        let polish = SpeculativePolish()
+        let context: PromptContext?
+        let started = Date()
+        var source: RecordingMailbox.Source { request.source }
+        var trimmedURL: URL { url.appendingPathExtension("prefix.wav") }
+        var url: URL {
+            FileManager.default.temporaryDirectory.appendingPathComponent("vowrite_\(source.id.uuidString).wav")
+        }
+    }
+    private var active: Session?
+    private var processing: Task<Void, Never>?
+    private var accountTimer: Timer?
+    private let ledger = RecordingLedger()
 
     // MARK: - Audio Engine (replaces AVAudioRecorder)
     // AVAudioEngine with input tap keeps microphone active continuously.
     // iOS allows this in background because the engine was started in foreground.
     // "Recording" = opening a file and writing tap data (not starting new input).
     private var audioEngine: AVAudioEngine?
-    private var audioFile: AVAudioFile?     // non-nil = actively writing audio to file
+    private nonisolated(unsafe) var audioFile: AVAudioFile?     // guarded by fileLock
+    private var routeObserver: NSObjectProtocol?
     private var inputFormat: AVAudioFormat?
     private nonisolated(unsafe) var lastRMSLevel: Float = 0
-    /// Peak RMS observed during current recording session — for silence detection.
-    private nonisolated(unsafe) var peakRMS: Float = 0
+    private nonisolated(unsafe) var boundary = RecordingBoundary()
     private let fileLock = NSLock()         // protects audioFile across audio render + main threads
 
     private var recordingTimer: Timer?
     private var levelTimer: Timer?
     private var heartbeatTimer: Timer?
-    private var recordingStartTime: Date?
-    private var recordingURL: URL?
     private var interruptionObserver: NSObjectProtocol?
-    private var promptContext: PromptContext?
-
-    /// F-064: One-shot Mode override resolved at recording start. When set,
-    /// `effectiveModeConfig` returns this Mode's config instead of the user's
-    /// persisted current Mode. Cleared at the end of every recording lifecycle.
-    private var sessionMode: Mode?
-
-    /// F-064: Read ModeManager.currentModeConfig unless a session override was
-    /// installed at recording start, in which case use that. Mirrors the
-    /// macOS DictationEngine.effectiveModeConfig pattern from F-063.
-    private var effectiveModeConfig: ModeConfig {
-        if let mode = sessionMode {
-            return ModeConfig(from: mode)
-        }
-        return ModeManager.currentModeConfig
-    }
-
-    /// F-064: Clear the one-shot override at the end of a session and tell the
-    /// keyboard so the next recording falls back to the user's persisted Mode.
-    private func clearSessionMode() {
-        sessionMode = nil
-        ipc.clearSessionModeOverride()
-    }
+    private var interruptionGeneration = UUID()
 
     // MARK: - Auto-deactivation timer
     private var countdownTimer: Timer?
     private var activatedAt: Date?
     private var activeDuration: BGServiceDuration = .always
-    private var pendingAutoDeactivation = false
+    private var pendingAutoDeactivation: UUID?
 
-    init() {}
+    init() { account() }
 
     // MARK: - Activate / Deactivate
 
@@ -188,26 +184,17 @@ final class BackgroundRecordingService: ObservableObject {
             let inputNode = engine.inputNode
             let format = inputNode.outputFormat(forBus: 0)
 
-            inputNode.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
+            inputNode.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, when in
                 guard let self else { return }
 
-                // Read audioFile under the lock (also the recording-active signal here — avoids racing @MainActor isRecording).
+                let arrival = DispatchTime.now().uptimeNanoseconds
                 self.fileLock.lock()
-                let file = self.audioFile
-                self.fileLock.unlock()
-
-                // Calculate RMS for waveform display + silence detection (only when recording)
-                if file != nil {
-                    let rms = self.calculateRMS(buffer: buffer)
-                    self.lastRMSLevel = rms
-                    // Track peak RMS across session for silence detection
-                    if rms > self.peakRMS { self.peakRMS = rms }
-                }
-
-                // Write to file only when audioFile is set (= recording active)
-                if let file {
-                    try? file.write(from: buffer)
-                }
+                defer { self.fileLock.unlock() }
+                guard let file = self.audioFile, arrival >= self.boundary.attached else { return }
+                let written = self.boundary.writtenFrames
+                self.boundary.append(buffer, when: when, arrival: arrival, to: file)
+                guard self.boundary.writtenFrames != written else { return }
+                self.lastRMSLevel = self.calculateRMS(buffer: buffer)
             }
 
             try engine.start()
@@ -229,23 +216,27 @@ final class BackgroundRecordingService: ObservableObject {
             forName: AVAudioSession.interruptionNotification,
             object: nil, queue: .main
         ) { [weak self] notification in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 self?.handleInterruption(notification)
             }
         }
         #endif
 
-        // Reset IPC state
-        ipc.clearResult()
+        account()
         ipc.serviceActive = true
         ipc.serviceHeartbeat = Date()
 
         // Start heartbeat timer (2s interval, keyboard checks within 5s window)
-        heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.ipc.serviceHeartbeat = Date()
+        let heartbeat = Timer(timeInterval: 2.0, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, self.heartbeatTimer === timer else { return }
+                self.ipc.serviceHeartbeat = Date()
+                self.reconcile(nil)
             }
         }
+
+        heartbeatTimer = heartbeat
+        RunLoop.main.add(heartbeat, forMode: .common)
 
         // Listen for keyboard commands via Darwin Notifications
         ipc.observeCommands { [weak self] command in
@@ -253,7 +244,7 @@ final class BackgroundRecordingService: ObservableObject {
                 #if DEBUG
                 print("[Vowrite BG] Received command from keyboard: \(command)")
                 #endif
-                self?.handleCommand(command)
+                self?.reconcile(command)
             }
         }
 
@@ -268,16 +259,16 @@ final class BackgroundRecordingService: ObservableObject {
     func deactivate() {
         guard isActive else { return }
 
-        if isRecording {
-            cancelRecording()
-        }
+        interruptionGeneration = UUID()
+        pendingAutoDeactivation = nil
+        if let active { finish(active, .cancelled) }
+        account()
 
         // Clean up auto-deactivation timers
         countdownTimer?.invalidate()
         countdownTimer = nil
         remainingTime = nil
         activatedAt = nil
-        pendingAutoDeactivation = false
 
         heartbeatTimer?.invalidate()
         heartbeatTimer = nil
@@ -295,8 +286,6 @@ final class BackgroundRecordingService: ObservableObject {
 
         ipc.stopObserving()
         ipc.serviceActive = false
-        ipc.clearResult()
-        ipc.clearSessionModeOverride()
 
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -313,6 +302,7 @@ final class BackgroundRecordingService: ObservableObject {
     private func setupAutoDeactivation(duration: BGServiceDuration) {
         countdownTimer?.invalidate()
         countdownTimer = nil
+        pendingAutoDeactivation = nil
 
         if let seconds = duration.seconds {
             // Check if resuming from a persisted activation timestamp
@@ -322,7 +312,7 @@ final class BackgroundRecordingService: ObservableObject {
                 let remaining = seconds - elapsed
                 if remaining <= 0 {
                     // Timer already expired (e.g. app was killed)
-                    performAutoDeactivation()
+                    autoDeactivate()
                     return
                 }
                 activatedAt = Date(timeIntervalSince1970: persistedAt)
@@ -340,9 +330,9 @@ final class BackgroundRecordingService: ObservableObject {
     }
 
     private func startCountdown(totalSeconds: TimeInterval) {
-        countdownTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, let activated = self.activatedAt else { return }
+        countdownTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, self.countdownTimer === timer, let activated = self.activatedAt else { return }
                 let elapsed = Date().timeIntervalSince(activated)
                 let remaining = totalSeconds - elapsed
                 if remaining <= 0 {
@@ -365,23 +355,30 @@ final class BackgroundRecordingService: ObservableObject {
         countdownTimer = nil
         remainingTime = 0
 
-        if isRecording {
-            pendingAutoDeactivation = true
-            #if DEBUG
-            print("[Vowrite BG] Timer expired during recording, will deactivate after recording completes")
-            #endif
+        if let active {
+            pendingAutoDeactivation = active.source.id
+            // Reconcile an expired lease or a stop that is already in transit.
+            reconcile(nil)
         } else {
-            performAutoDeactivation()
+            resolveAutoDeactivation()
         }
     }
 
-    private func performAutoDeactivation() {
-        #if DEBUG
-        print("[Vowrite BG] Auto-deactivated (timer expired)")
-        #endif
+    /// Only the automatic timer enters here. Explicit deactivation still
+    /// cancels immediately, regardless of any outstanding keyboard request.
+    @discardableResult
+    private func resolveAutoDeactivation() -> RecordingRequest? {
+        if let request = ledger.graceRequest(in: VowriteStorage.defaults) {
+            pendingAutoDeactivation = request.source.id
+            return request
+        }
         deactivate()
         VowriteStorage.defaults.set(false, forKey: "bgServiceEnabled")
         VowriteStorage.defaults.removeObject(forKey: "bgServiceActivatedAt")
+        #if DEBUG
+        print("[Vowrite BG] Auto-deactivated (timer expired)")
+        #endif
+        return nil
     }
 
     // MARK: - Audio Interruption Handling
@@ -391,18 +388,14 @@ final class BackgroundRecordingService: ObservableObject {
               let typeValue = info[AVAudioSessionInterruptionTypeKey] as? UInt,
               let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
 
+        guard isActive, let engine = audioEngine else { return }
+        interruptionGeneration = UUID()
         switch type {
         case .began:
             #if DEBUG
             print("[Vowrite BG] Audio interruption began")
             #endif
-            if isRecording {
-                let sessionId = ipc.activeSessionId // cancelRecording() clears it; re-stamp after
-                cancelRecording()
-                ipc.activeSessionId = sessionId
-                ipc.state = .error
-                ipc.errorMessage = "Recording interrupted (phone call or other audio)"
-            }
+            if let active { reconcileSession(active, interrupted: true) }
             audioEngine?.pause()
 
         case .ended:
@@ -416,7 +409,8 @@ final class BackgroundRecordingService: ObservableObject {
             if shouldResume {
                 do {
                     try AVAudioSession.sharedInstance().setActive(true)
-                    try audioEngine?.start()
+                    try engine.start()
+                    guard engine.isRunning else { throw CancellationError() }
                     #if DEBUG
                     print("[Vowrite BG] Session + engine reactivated after interruption")
                     #endif
@@ -424,10 +418,15 @@ final class BackgroundRecordingService: ObservableObject {
                     #if DEBUG
                     print("[Vowrite BG] Reactivation failed, retrying in 0.5s: \(error)")
                     #endif
-                    Task { @MainActor in
+                    let recovery = EngineRecovery(generation: interruptionGeneration, engine: ObjectIdentifier(engine))
+                    Task { @MainActor [weak engine] in
                         try? await Task.sleep(nanoseconds: 500_000_000)
-                        try? AVAudioSession.sharedInstance().setActive(true)
-                        try? self.audioEngine?.start()
+                        guard let engine, recovery.canRetry(generation: self.interruptionGeneration,
+                                                            engine: self.audioEngine, active: self.isActive) else { return }
+                        do {
+                            try AVAudioSession.sharedInstance().setActive(true)
+                            try engine.start()
+                        } catch { return }
                     }
                 }
             } else {
@@ -441,209 +440,235 @@ final class BackgroundRecordingService: ObservableObject {
         }
     }
 
-    // MARK: - Command handling
+    // MARK: - Recording ownership
 
-    private func handleCommand(_ command: RecordingCommand) {
-        switch command {
-        case .start:
-            startRecording()
-        case .stop:
-            stopRecording()
-        case .cancel:
-            cancelRecording()
-        }
+    private var latest: RecordingRequest? { RecordingRequest.live(in: VowriteStorage.defaults) }
+
+    private func owns(_ session: Session) -> Bool {
+        isActive && active?.source == session.source && latest?.source == session.source && !Task.isCancelled
     }
 
-    // MARK: - Recording (via AVAudioEngine input tap → file)
+    private func reconcileSession(_ session: Session, interrupted: Bool = false) {
+        session.request.reconcile(
+            in: VowriteStorage.defaults, recording: isRecording, interrupted: interrupted,
+            stop: { stopRecording(session, at: $0) },
+            finish: { finish(session, $0) }
+        )
+    }
 
-    private func startRecording() {
-        guard !isRecording else {
-            #if DEBUG
-            print("[Vowrite BG] startRecording() called but already recording, ignoring")
-            #endif
+    private func reconcile(_ command: RecordingCommand?) {
+        guard isActive else { return }
+        defer { if command != nil { account() } }
+        if let active { reconcileSession(active) }
+        guard isActive, active == nil else { return }
+
+        // Cleanup may have passed the grace period to a different request.
+        // Never decide whether to stop or start from a pre-cleanup snapshot.
+        guard pendingAutoDeactivation != nil || command == .start else { return }
+        let request = pendingAutoDeactivation == nil ? latest : resolveAutoDeactivation()
+        if command == .start, let request { startRecording(request) }
+    }
+
+    private func usable(_ endpoint: APIEndpointConfiguration, model: String?) -> Bool {
+        guard let url = URL(string: endpoint.resolvedBaseURL), url.host != nil,
+              (endpoint.provider == .iflytek ? ["wss"] : ["https", "http"]).contains(url.scheme ?? ""),
+              !(model ?? endpoint.resolvedModel).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        return !endpoint.requiresAPIKey || endpoint.hasKey
+    }
+
+    private func canPolish(_ request: RecordingRequest) -> Bool {
+        let endpoint = APIConfig.polish
+        return request.useAI && APIProvider.availablePolishCases.contains(endpoint.provider) &&
+            usable(endpoint, model: request.mode.polishModel)
+    }
+
+    private func configured(_ request: RecordingRequest, warmUp: () -> Void = {}) -> Bool {
+        let stt = APIConfig.stt
+        return request.ready(
+            stt: APIProvider.availableSTTCases.contains(stt.provider) && usable(stt, model: request.mode.sttModel),
+            polish: canPolish(request), warmUp: warmUp
+        )
+    }
+
+    private func startRecording(_ request: RecordingRequest) {
+        guard latest?.source == request.source, Self.mailbox?.begin(request.source) == true else { return }
+        let session = Session(request: request, context: request.mode.isTranslation ? nil : PromptContext.capture())
+        active = session
+        guard request.control(current: latest, recording: true) == .wait else { finish(session, .cancelled); return }
+        guard let format = inputFormat, audioEngine?.isRunning == true else {
+            finish(session, .failure("Audio engine not initialized"))
             return
         }
-
-        ipc.activeSessionId = ipc.requestedSessionId // attribute writes below to this session (IPCReconciler)
-        ipc.polishWarning = nil // BUG-017: don't let a prior session's warning linger
-
-        guard let format = inputFormat else {
-            ipc.state = .error
-            ipc.errorMessage = "Audio engine not initialized"
-            #if DEBUG
-            print("[Vowrite BG] startRecording() failed: no inputFormat (engine not started)")
-            #endif
-            // Drop any stale override the keyboard may have written before the failure.
-            clearSessionMode()
-            return
-        }
-
-        // F-064: Resolve one-shot Mode override (e.g., translate from keyboard arc).
-        // Read once at start so a Mode change mid-session can't leak in.
-        if let overrideId = ipc.sessionModeOverrideId,
-           let uuid = UUID(uuidString: overrideId),
-           let mode = ModeManager.shared.modes.first(where: { $0.id == uuid }) {
-            sessionMode = mode
-            #if DEBUG
-            print("[Vowrite BG] Session mode override: \(mode.name) (isTranslation=\(mode.isTranslation), target=\(mode.targetLanguage ?? "—"))")
-            #endif
-        } else {
-            sessionMode = nil
-        }
-
-        let tempDir = FileManager.default.temporaryDirectory
-        let url = tempDir.appendingPathComponent("vowrite_\(UUID().uuidString).wav")
+        guard configured(request, warmUp: {
+            if request.canAttach(current: latest, running: audioEngine?.isRunning == true) { session.polish.warmUpConnection() }
+        }) else { finish(session, .missingConfiguration); return }
 
         do {
-            // Write in input node's native format (usually 48kHz Float32).
-            // Whisper API accepts various audio formats — no need to downsample.
-            let file = try AVAudioFile(forWriting: url, settings: format.settings)
+            let file = try AVAudioFile(forWriting: session.url, settings: format.settings)
+            #if os(iOS)
+            let route = RecordingBoundary.Route {
+                let session = AVAudioSession.sharedInstance()
+                return (session.currentRoute.inputs.first?.uid, session.sampleRate)
+            }
+            routeObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil
+            ) { [weak self, weak file] note in
+                guard let self else { return }
+                let old = note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
+                guard route.notice(previous: old?.inputs.first?.uid) else { return }
+                self.fileLock.withLock {
+                    guard let file, self.audioFile === file else { return }
+                    self.boundary.invalidate()
+                }
+            }
+            #endif
+            guard request.canAttach(current: latest, running: audioEngine?.isRunning == true) else {
+                closeRecording()
+                finish(session, .cancelled)
+                return
+            }
             fileLock.lock()
-            self.audioFile = file  // tap callback detects non-nil → starts writing
+            lastRMSLevel = 0
+            audioFile = file
+            boundary.reset(at: DispatchTime.now().uptimeNanoseconds)
+            #if os(iOS)
+            boundary.route = route
+            #endif
             fileLock.unlock()
-            self.recordingURL = url
-            #if DEBUG
-            print("[Vowrite BG] Recording file created: \(url.lastPathComponent), format: \(format.sampleRate)Hz")
-            #endif
         } catch {
-            #if DEBUG
-            print("[Vowrite BG] File creation failed: \(error)")
-            #endif
-            ipc.state = .error
-            ipc.errorMessage = "Recording failed: \(error.localizedDescription)"
-            // Clear the override so it doesn't leak into the next dictation.
-            clearSessionMode()
+            finish(session, .failure("Unknown error"))
             return
         }
 
         isRecording = true
-        peakRMS = 0
-        recordingStartTime = Date()
-        promptContext = PromptContext.capture()
-        speculativePolish.warmUpConnection()
-        ipc.state = .recording
         ipc.recordingDuration = 0
         ipc.audioLevel = 0
-
-        // Duration timer
-        recordingTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, let start = self.recordingStartTime else { return }
-                self.ipc.recordingDuration = Date().timeIntervalSince(start)
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isRecording, self.active?.source == session.source else { return }
+                self.reconcile(nil)
+                guard self.isRecording, self.active?.source == session.source else { return }
+                self.ipc.recordingDuration = Date().timeIntervalSince(session.started)
             }
         }
-
-        // Level timer — reads RMS calculated in the tap callback
+        recordingTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
         levelTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.isRecording else { return }
-                self.ipc.audioLevel = self.lastRMSLevel
+                guard let self, self.isRecording, self.active?.source == session.source else { return }
+                self.ipc.audioLevel = self.fileLock.withLock { self.lastRMSLevel }
             }
         }
-
-        #if DEBUG
-        print("[Vowrite BG] Recording STARTED (engine input tap routing to file)")
-        #endif
     }
 
-    private func stopRecording() {
-        guard isRecording else { return }
-
+    private func closeRecording() {
         recordingTimer?.invalidate()
+        recordingTimer = nil
         levelTimer?.invalidate()
-
-        let duration = ipc.recordingDuration
-        let wasSilent = peakRMS < 0.01
-
+        levelTimer = nil
+        fileLock.withLock { audioFile = nil }
+        if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
+        routeObserver = nil
         isRecording = false
-
-        // Close audio file (stop writing, flush data)
-        fileLock.lock()
-        audioFile = nil
-        fileLock.unlock()
-
-        guard let audioURL = recordingURL else {
-            // No audio file ever materialized. Treat as a silent tap and
-            // silently bounce the keyboard back to standby instead of
-            // showing the red-triangle error UI.
-            ipc.clearResult()
-            clearSessionMode()
-            return
-        }
-
-        // Layer 2: Minimum duration check — block accidental taps.
-        // Silent reset: user likely tapped twice by mistake.
-        guard duration >= 0.5 else {
-            try? FileManager.default.removeItem(at: audioURL)
-            recordingURL = nil
-            ipc.clearResult()
-            #if DEBUG
-            print("[Vowrite BG] Recording too short (\(String(format: "%.1f", duration))s), skipping")
-            #endif
-            clearSessionMode()
-            return
-        }
-
-        // Layer 1: Pre-API silence detection — skip Whisper if no speech detected.
-        // Silent reset: user said nothing, just return to standby.
-        guard !wasSilent else {
-            try? FileManager.default.removeItem(at: audioURL)
-            recordingURL = nil
-            ipc.clearResult()
-            #if DEBUG
-            print("[Vowrite BG] Silent recording (peakRMS=\(peakRMS)), skipping Whisper")
-            #endif
-            clearSessionMode()
-            return
-        }
-
-        ipc.state = .processing
-
-        // F-033: Pre-build Polish request during STT (runs in parallel)
-        let modeConfig = effectiveModeConfig
-        let effectivePolishEnabled = ipc.requestedAIEnabled && modeConfig.polishEnabled
-        if effectivePolishEnabled {
-            // F-079: resolve mode.language == nil to the global default
-            // (same cascade the STT step in processAudio uses) before
-            // building the polish system prompt, so a global default region
-            // variant (e.g. zh-TW) gets the polish-output region instruction
-            // even when the mode itself has no language override.
-            let resolvedLanguage = LanguageConfig.resolvedLanguageTag(modeLanguage: modeConfig.language, globalLanguage: LanguageConfig.globalLanguage)
-            speculativePolish.prepare(modeConfig: modeConfig.withResolvedLanguage(resolvedLanguage), promptContext: promptContext)
-        }
-
-        #if DEBUG
-        print("[Vowrite BG] Recording stopped (\(String(format: "%.1f", duration))s, peakRMS=\(peakRMS)), processing...")
-        #endif
-
-        processAudio(url: audioURL, duration: duration)
     }
 
-    private func cancelRecording() {
-        recordingTimer?.invalidate()
-        levelTimer?.invalidate()
+    private func stopRecording(_ session: Session, at stop: UInt64) {
+        guard processing == nil else { return }
+        let initial = fileLock.withLock { boundary.seal(before: stop, now: DispatchTime.now().uptimeNanoseconds) }
+        guard initial != .cancelled else { finish(session, .cancelled); return }
+        let request = session.request
+        let mode = ModeConfig(from: request.mode)
+        processing = Task {
+            // Cancellation can race execute on its executor. Only this task
+            // releases its prepared prompt, after the last await has returned.
+            defer { session.polish.reset() }
+            var seal = initial
+            while seal == .waiting {
+                let elapsed = DispatchTime.now().uptimeNanoseconds - stop
+                if elapsed < RecordingBoundary.tailWait {
+                    try? await Task.sleep(nanoseconds: min(RecordingBoundary.tailWait - elapsed, 5_000_000))
+                }
+                guard !Task.isCancelled, active?.source == session.source else { return }
+                seal = fileLock.withLock { boundary.seal(before: stop, now: DispatchTime.now().uptimeNanoseconds) }
+            }
+            guard owns(session) else { finish(session, .cancelled); return }
+            closeRecording()
+            request.confirmClosed(in: VowriteStorage.defaults)
+            guard case .ready(let range) = seal else { finish(session, .failure("Unknown error")); return }
+            let trimmed = session.trimmedURL
+            defer { try? FileManager.default.removeItem(at: trimmed) }
+            let duration: TimeInterval
+            do {
+                let audio = try await RecordingBoundary.audio(
+                    from: session.url, written: boundary.writtenFrames, keeping: range, trimmed: trimmed
+                )
+                guard owns(session), audio.peak >= 0.01 else { finish(session, .cancelled); return }
+                duration = audio.duration
+                try? FileManager.default.removeItem(at: session.url)
+            } catch {
+                finish(session, .failure("Unknown error"))
+                return
+            }
+            let (outcome, raw) = await request.process(
+                owns: { self.owns(session) },
+                configured: { self.configured(request) },
+                canPolish: { self.canPolish(request) },
+                transcribe: {
+                    guard self.owns(session) else { throw CancellationError() }
+                    if self.canPolish(request) {
+                        session.polish.prepare(modeConfig: mode, promptContext: session.context)
+                    }
+                    guard self.configured(request), self.owns(session) else { throw CancellationError() }
+                    return try await self.whisperService.transcribe(
+                        audioURL: trimmed, language: mode.language, prompt: VocabularyManager.whisperPrompt, model: mode.sttModel
+                    )
+                },
+                polish: { text in
+                    guard self.owns(session) else { throw CancellationError() }
+                    return try await session.polish.execute(transcript: text, modeConfig: mode, promptContext: session.context)
+                }
+            )
+            finish(session, outcome, raw: raw, duration: duration)
+        }
+    }
 
-        // Close audio file
-        fileLock.lock()
-        audioFile = nil
-        fileLock.unlock()
+    private func finish(_ session: Session, _ outcome: RecordingMailbox.Outcome, raw: String = "", duration: TimeInterval = 0) {
+        guard active?.source == session.source else { return }
+        if isRecording { closeRecording() }
+        let terminal = owns(session) ? outcome : .cancelled
+        if let mailbox = Self.mailbox {
+            let published = ledger.publish(terminal, from: session.source, mailbox: mailbox, raw: raw, duration: duration)
+            if case .done? = published { account() }
+        }
 
-        // Clean up temp file
-        if let url = recordingURL { try? FileManager.default.removeItem(at: url) }
-        recordingURL = nil
-        isRecording = false
-        promptContext = nil
-        speculativePolish.reset()
-        ipc.clearResult()
-        clearSessionMode()
+        guard active?.source == session.source else { return }
+        processing?.cancel()
+        processing = nil
+        try? FileManager.default.removeItem(at: session.url)
+        try? FileManager.default.removeItem(at: session.trimmedURL)
+        active = nil
+        if pendingAutoDeactivation == session.source.id {
+            resolveAutoDeactivation()
+        }
+    }
 
-        #if DEBUG
-        print("[Vowrite BG] Recording cancelled")
-        #endif
-
-        if pendingAutoDeactivation {
-            pendingAutoDeactivation = false
-            performAutoDeactivation()
+    func account() {
+        guard let mailbox = Self.mailbox else { return }
+        ledger.account(mailbox: mailbox) { record in
+            PendingRecordStore.save(record)
+            let store = VowriteStorage.defaults
+            let text = record.polishedText
+            let words = text.split(separator: " ").count + text.split(separator: "\u{3000}").count
+            store.set(store.double(forKey: "totalDictationTime") + record.duration, forKey: "totalDictationTime")
+            store.set(store.integer(forKey: "totalWords") + words, forKey: "totalWords")
+            store.set(store.integer(forKey: "totalDictations") + 1, forKey: "totalDictations")
+        }
+        accountTimer?.invalidate()
+        accountTimer = nil
+        guard !ledger.isEmpty else { return }
+        // Also runs after auto-deactivation if the app remains awake. No idle scans.
+        accountTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.account() }
         }
     }
 
@@ -666,147 +691,5 @@ final class BackgroundRecordingService: ObservableObject {
         let rms = sqrt(sum / Float(frameLength))
         // Amplify for UI visibility (speech RMS is typically 0.01-0.1)
         return min(rms * 5.0, 1.0)
-    }
-
-    // MARK: - Processing
-
-    private func processAudio(url: URL, duration: TimeInterval) {
-        Task {
-            defer { try? FileManager.default.removeItem(at: url) }
-            do {
-                // Read keyboard's requested config
-                let aiEnabled = ipc.requestedAIEnabled
-
-                // Load mode config (honors F-064 one-shot override),
-                // applying keyboard's style override if set.
-                // Translation modes ignore the style override — they have a
-                // dedicated prompt path that doesn't consume OutputStyle.
-                var modeConfig = effectiveModeConfig
-                if !modeConfig.isTranslation,
-                   let styleName = self.ipc.requestedStyleName,
-                   let styleId = OutputStyleManager.styleId(forName: styleName),
-                   styleId != modeConfig.outputStyleId {
-                    modeConfig = modeConfig.withStyleOverride(styleId)
-                }
-
-                // Check API setup
-                let sttConfig = APIConfig.stt
-                if !sttConfig.provider.hasSTTSupport {
-                    ipc.state = .error
-                    ipc.errorMessage = "\(sttConfig.provider.rawValue) doesn't support STT"
-                    clearSessionMode()
-                    return
-                }
-                if sttConfig.requiresAPIKey && sttConfig.key == nil {
-                    ipc.state = .error
-                    ipc.errorMessage = "Missing \(sttConfig.provider.rawValue) API Key"
-                    clearSessionMode()
-                    return
-                }
-
-                // Step 1: STT (F-079: shared with the polish-prompt resolution
-                // above via the same pure helper)
-                let whisperLanguage = LanguageConfig.resolvedLanguageTag(modeLanguage: modeConfig.language, globalLanguage: LanguageConfig.globalLanguage)
-                let vocabPrompt = VocabularyManager.whisperPrompt
-                let rawTranscript = try await whisperService.transcribe(
-                    audioURL: url,
-                    language: whisperLanguage,
-                    prompt: vocabPrompt,
-                    model: modeConfig.sttModel
-                )
-
-                guard !rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    // STT returned empty → user said nothing meaningful.
-                    // Silent reset back to standby.
-                    ipc.clearResult()
-                    clearSessionMode()
-                    return
-                }
-
-                // Layer 3: Post-transcription hallucination filter
-                guard !HallucinationFilter.isHallucination(rawTranscript) else {
-                    #if DEBUG
-                    print("[Vowrite BG] Hallucination filtered: <redacted>")
-                    #endif
-                    // Hallucination = noise/silence misinterpreted by STT.
-                    // Silent reset, same UX as raw silence.
-                    ipc.clearResult()
-                    clearSessionMode()
-                    return
-                }
-
-                // Step 1.5: F-051 — Apply text replacement rules after STT
-                let correctedTranscript = ReplacementManager.apply(to: rawTranscript)
-
-                // Step 2: AI Polish (F-033: uses speculative pre-built request)
-                var finalText = correctedTranscript
-                var polishFailureMessage: String? // BUG-017: set only if polish threw, never for "skip, use raw" below
-                let effectivePolishEnabled = aiEnabled && modeConfig.polishEnabled
-                if effectivePolishEnabled {
-                    let polishConfig = APIConfig.polish
-                    if polishConfig.requiresAPIKey && polishConfig.key == nil {
-                        // Skip polish, use raw
-                    } else {
-                        do {
-                            let polished = try await speculativePolish.execute(
-                                transcript: correctedTranscript,
-                                modeConfig: modeConfig,
-                                promptContext: promptContext
-                            )
-                            // F-051: Apply replacement rules again after LLM
-                            finalText = ReplacementManager.apply(to: polished)
-                        } catch {
-                            // BUG-017: the reported defect — was DEBUG-print-only, raw text inserted silently.
-                            logger.error("Polish failed, using corrected transcript: \(error.localizedDescription, privacy: .public)")
-                            polishFailureMessage = PolishFailureMessage.iosMessage(isTranslation: modeConfig.isTranslation)
-                        }
-                    }
-                }
-
-                ipc.polishWarning = polishFailureMessage // written before result/state — see IPC write-ordering invariant
-                ipc.result = finalText
-                ipc.state = .done
-
-                // Save pending record for history
-                let record = PendingRecord(
-                    rawTranscript: rawTranscript,
-                    polishedText: finalText,
-                    duration: duration
-                )
-                PendingRecordStore.save(record)
-
-                // Update stats
-                let wordCount = finalText.split(separator: " ").count + finalText.split(separator: "\u{3000}").count
-                let totalTime = VowriteStorage.defaults.double(forKey: "totalDictationTime") + duration
-                let totalWords = VowriteStorage.defaults.integer(forKey: "totalWords") + wordCount
-                let totalDictations = VowriteStorage.defaults.integer(forKey: "totalDictations") + 1
-                VowriteStorage.defaults.set(totalTime, forKey: "totalDictationTime")
-                VowriteStorage.defaults.set(totalWords, forKey: "totalWords")
-                VowriteStorage.defaults.set(totalDictations, forKey: "totalDictations")
-
-                // Clean up
-                speculativePolish.reset()
-                promptContext = nil
-                clearSessionMode()
-
-                #if DEBUG
-                print("[Vowrite BG] Processing complete")
-                #endif
-
-            } catch {
-                #if DEBUG
-                print("[Vowrite BG] Processing error: \(error)")
-                #endif
-                ipc.state = .error
-                let desc = error.localizedDescription
-                ipc.errorMessage = desc.count > 80 ? String(desc.prefix(80)) + "..." : desc
-                clearSessionMode()
-            }
-
-            if pendingAutoDeactivation {
-                pendingAutoDeactivation = false
-                performAutoDeactivation()
-            }
-        }
     }
 }

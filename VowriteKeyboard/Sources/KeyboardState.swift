@@ -47,15 +47,12 @@ final class KeyboardState: ObservableObject {
     private let ipc = BackgroundRecordingIPC.shared
     private var pollTimer: Timer?
     private var serviceCheckTimer: Timer?
-    /// Timestamp when the last .start command was sent, used to ignore stale .idle
-    /// IPC reads during the cross-process notification delivery window.
-    private var startCommandSentAt: Date?
-    /// The id this keyboard minted for the session it believes is currently
-    /// in flight (nil when idle). Mirrored to `ipc.keyboardSessionId` so a
-    /// recycled `KeyboardState` instance can recover it in
-    /// `reloadConfiguration()`. Compared against `ipc.activeSessionId` (the
-    /// service's echo) to detect stale/foreign reads — see `IPCReconciler`.
-    private var currentSessionId: String?
+    private static let mailbox = RecordingMailbox(role: .keyboard)
+    private static weak var owner: KeyboardState?
+    private var request: RecordingRequest?
+    private var documentID: UUID?
+    private var sentAt: Date?
+    private var stoppedAt: Date?
 
     weak var inputViewController: UIInputViewController?
 
@@ -65,13 +62,7 @@ final class KeyboardState: ObservableObject {
 
     enum ViewState: Equatable {
         case idle, recording, processing, error(String)
-        /// BUG-017: transient, non-blocking notice shown after text WAS
-        /// already inserted but AI polish/translate threw and fell back to
-        /// the raw transcript. Distinct from `.error`, which the keyboard
-        /// treats as "nothing was inserted, discard the result" — here the
-        /// insert already happened; this only explains why the text may not
-        /// be polished/translated. Auto-dismisses after ~3s, same as
-        /// `.error` (see `RecordArea.warningContent`).
+        /// Non-blocking notice after ordinary dictation fell back to the transcript.
         case warning(String)
         case noFullAccess, noAPIKey, noMicAccess, bgServiceNotRunning
     }
@@ -92,6 +83,9 @@ final class KeyboardState: ObservableObject {
     }
 
     func reloadConfiguration() {
+        // A reappearing controller cannot prove continuity of the input target.
+        // Never reconstruct a claim or insert a result left by a previous keyboard.
+        if request != nil { cancelRecording() }
         // F-071: Always reset input mode on each keyboard activation
         inputMode = .voice
         keyboardLayout = .letters
@@ -102,6 +96,12 @@ final class KeyboardState: ObservableObject {
         if !hasFullAccess {
             viewState = .noFullAccess
             return
+        }
+
+        _ = Self.mailbox
+        if Self.owner == nil, let orphan = RecordingRequest.latest(in: VowriteStorage.defaults) {
+            orphan.clear(in: VowriteStorage.defaults)
+            ipc.sendCommand(.cancel)
         }
 
         // Reload all Managers
@@ -124,69 +124,19 @@ final class KeyboardState: ObservableObject {
 
         // Check API config
         let sttConfig = APIConfig.stt
-        isConfigured = sttConfig.provider.hasSTTSupport && (sttConfig.key != nil || !sttConfig.requiresAPIKey)
+        isConfigured = sttConfig.provider.hasSTTSupport && (!sttConfig.requiresAPIKey || sttConfig.hasKey)
 
         if !isConfigured {
             viewState = .noAPIKey
             return
         }
 
-        // Check if background service is running — sets flag but doesn't block the orb
-        let serviceAlive = ipc.isServiceAlive
-        needsActivation = !serviceAlive
-
-        // Reconcile against whatever ipc.state actually is instead of
-        // defaulting straight to idle — a previous instance of this keyboard
-        // (or this same instance, reappearing after the user switched apps)
-        // may have a recording genuinely still in flight, or may have left a
-        // stale .done/.error sitting in App Group storage from a session
-        // that already ended while the keyboard was gone. See IPCReconciler.
-        currentSessionId = ipc.keyboardSessionId
-        let sessionMatches = currentSessionId != nil && ipc.activeSessionId == currentSessionId
-
-        switch IPCReconciler.action(state: ipc.state, sessionMatches: sessionMatches, serviceAlive: serviceAlive) {
-        case .adopt(.recording):
-            viewState = .recording
-            audioLevel = ipc.audioLevel
-            recordingDuration = ipc.recordingDuration
-            startCommandSentAt = nil
-            startPolling()
-
-        case .adopt(.processing):
-            viewState = .processing
-            startCommandSentAt = nil
-            startPolling()
-
-        case .adopt:
-            // .adopt only ever carries .recording/.processing (see
-            // IPCReconciler.action); unreachable in practice.
-            viewState = .idle
-
-        case .none:
-            viewState = .idle
-
-        case .insertResultAndGoIdle, .surfaceErrorAndGoIdle, .discardAndGoIdle, .serviceDied:
-            // Reload never inserts text or surfaces an error, even for a
-            // matching .done/.error — the keyboard just appeared fresh, and
-            // the host app context it would insert into may no longer be the
-            // one the user intended. Discard silently and land idle.
-            ipc.clearResult()
-            clearSessionTracking()
-            viewState = .idle
-        }
-    }
-
-    /// Clear both the in-memory and persisted keyboard-owned session id.
-    /// Called whenever the keyboard determines there is no session it should
-    /// keep tracking (normal completion, error, cancel, or a stale/foreign
-    /// read discarded at reload or during polling).
-    private func clearSessionTracking() {
-        currentSessionId = nil
-        ipc.keyboardSessionId = nil
+        needsActivation = !ipc.isServiceAlive
+        viewState = .idle
     }
 
     func updateProxy(_ proxy: UITextDocumentProxy) {
-        // Keep reference for text insertion via inputViewController
+        if let documentID, proxy.documentIdentifier != documentID { cancelRecording() }
     }
 
     func switchMode(to mode: Mode) {
@@ -198,156 +148,76 @@ final class KeyboardState: ObservableObject {
         } else {
             currentStyleName = "None"
         }
-        // Write requested mode to IPC so main app picks it up
-        ipc.requestedModeId = mode.id.uuidString
-        // Reset style override when switching mode (use mode's default style)
-        ipc.requestedStyleName = nil
     }
 
     func selectStyle(_ style: OutputStyle) {
         currentStyleName = style.name
-        ipc.requestedStyleName = style.name
     }
 
     func toggleAI() {
         aiEnabled.toggle()
-        ipc.requestedAIEnabled = aiEnabled
     }
 
     // MARK: - Recording via IPC
 
-    func startRecording() {
-        // Check if background service is alive — auto-jump to activate if not
-        if !ipc.isServiceAlive {
-            #if DEBUG
-            print("[Vowrite KB] startRecording: bg service not alive, auto-jumping to container app for activation")
-            #endif
-            openContainerApp(path: "activate")
-            return
+    func startRecording() { start(oneShot: false) }
+    func startTranslateRecording() { start(oneShot: true) }
+
+    private func start(oneShot: Bool) {
+        if let owner = Self.owner { owner.cancelRecording() }
+        guard ipc.isServiceAlive else { openContainerApp(path: "activate"); return }
+        guard let controller = inputViewController, controller.hasFullAccess,
+              let keyboard = Self.mailbox else { viewState = .noFullAccess; return }
+        let target = controller.textDocumentProxy.documentIdentifier
+        // Memory pressure may skip optional polish, never translation.
+        guard let attempt = RecordingRequest.start(
+            keyboard: keyboard, selected: currentMode, oneShot: oneShot, modes: modes,
+            aiEnabled: aiEnabled && (currentMode.isTranslation || !MemoryMonitor.isUnderPressure),
+            style: currentStyleName, globalLanguage: LanguageConfig.globalLanguage
+        ) else { viewState = .error("Translate mode not configured"); return }
+        Self.owner = self
+        request = attempt
+        documentID = target
+        guard attempt.send(to: VowriteStorage.defaults) else { cancelRecording(); return }
+        if oneShot {
+            translationTargetCode = attempt.mode.targetLanguage ?? ""
+            isInTranslateSession = true
         }
-
-        // Memory pressure check — auto-downgrade AI if keyboard is running low
-        var effectiveAI = aiEnabled
-        if MemoryMonitor.isUnderPressure {
-            effectiveAI = false
-            #if DEBUG
-            print("[Vowrite KB] Memory pressure (\(String(format: "%.1f", MemoryMonitor.residentSizeMB))MB), disabling AI polish for this recording")
-            #endif
-        }
-
-        #if DEBUG
-        print("[Vowrite KB] startRecording: service alive, sending .start command")
-        print("[Vowrite KB]   mode=\(currentMode.name), aiEnabled=\(effectiveAI), style=\(currentStyleName)")
-        #endif
-
-        // Write config for main app
-        ipc.requestedAIEnabled = effectiveAI
-        ipc.requestedModeId = currentMode.id.uuidString
-        ipc.requestedStyleName = currentStyleName
-
-        // Mint this session's identity before sending .start so the service
-        // can echo it back on every subsequent state/result write.
-        beginNewSession()
-
-        // Send start command
         ipc.sendCommand(.start)
-        startCommandSentAt = Date()
+        sentAt = Date()
         viewState = .recording
         audioLevel = 0
         recordingDuration = 0
-
-        // Start polling IPC state
         startPolling()
     }
 
     func stopRecording() {
+        let instant = DispatchTime.now().uptimeNanoseconds
+        guard stoppedAt == nil, let request else { return }
+        guard request.send(to: VowriteStorage.defaults, stop: true, now: instant) else { cancelRecording(); return }
+        stoppedAt = Date()
         ipc.sendCommand(.stop)
-        // Polling will pick up state change
     }
 
-    func cancelRecording() {
-        ipc.sendCommand(.cancel)
+    func cancelRecording() { finish(.idle, cancel: true) }
+
+    private func finish(_ state: ViewState, cancel: Bool = false) {
+        guard let request else { return }
+        request.clear(in: VowriteStorage.defaults)
+        if cancel { _ = Self.mailbox?.cancel(request.source) }
+        // Wake the service to reconcile cancellation or a newly written receipt.
+        ipc.sendCommand(cancel ? .cancel : .stop)
+        if Self.owner === self { Self.owner = nil }
+        self.request = nil
+        documentID = nil
+        sentAt = nil
+        stoppedAt = nil
         stopPolling()
-        startCommandSentAt = nil
-        viewState = .idle
         clearTranslateSession()
-        clearSessionTracking()
+        viewState = state
     }
 
-    /// Mint a fresh session id for the recording about to start, remember it
-    /// as this keyboard's own current session (in-memory + persisted so a
-    /// recycled keyboard instance can recover it), and hand it to the
-    /// service via `ipc.requestedSessionId`. See `IPCReconciler`.
-    private func beginNewSession() {
-        let sessionId = UUID().uuidString
-        currentSessionId = sessionId
-        ipc.keyboardSessionId = sessionId
-        ipc.requestedSessionId = sessionId
-    }
-
-    /// Called by `KeyboardViewController.viewWillDisappear` when the keyboard
-    /// UI is about to go away (user dismissed the keyboard, switched apps,
-    /// tapped into another field's keyboard, etc). There is no legitimate
-    /// "keep recording while the keyboard UI is gone" flow — the controlling
-    /// UI just disappeared — so an in-flight recording is cancelled here
-    /// rather than left to keep the mic hot indefinitely.
-    func viewWillDisappear() {
-        guard viewState == .recording else { return }
-        cancelRecording()
-    }
-
-    // MARK: - F-064 Translate Recording
-
-    /// Start a one-shot translate-mode recording without changing the user's
-    /// persisted Mode. Mirrors `startRecording()` but writes
-    /// `ipc.sessionModeOverrideId` so the BG service swaps in the builtin
-    /// Translate mode for this session only.
-    func startTranslateRecording() {
-        if !ipc.isServiceAlive {
-            #if DEBUG
-            print("[Vowrite KB] startTranslateRecording: bg service not alive, jumping to activate")
-            #endif
-            openContainerApp(path: "activate")
-            return
-        }
-
-        guard let translateMode = modes.first(where: { $0.isTranslation }) else {
-            #if DEBUG
-            print("[Vowrite KB] startTranslateRecording: no translation Mode found")
-            #endif
-            viewState = .error("Translate mode not configured")
-            return
-        }
-
-        let targetCode = translateMode.targetLanguage ?? "en"
-
-        // Translation always needs LLM polish — force-enable for this session
-        // even if the keyboard's currentMode has AI off, since memory pressure
-        // affects the keyboard process only and polish runs in the main app.
-        ipc.requestedAIEnabled = true
-        ipc.requestedModeId = translateMode.id.uuidString
-        ipc.requestedStyleName = nil
-        ipc.sessionModeOverrideId = translateMode.id.uuidString
-
-        translationTargetCode = targetCode
-        isInTranslateSession = true
-
-        // Mint this session's identity before sending .start so the service
-        // can echo it back on every subsequent state/result write.
-        beginNewSession()
-
-        ipc.sendCommand(.start)
-        startCommandSentAt = Date()
-        viewState = .recording
-        audioLevel = 0
-        recordingDuration = 0
-
-        startPolling()
-
-        #if DEBUG
-        print("[Vowrite KB] startTranslateRecording: target=\(targetCode), mode=\(translateMode.name)")
-        #endif
-    }
+    func viewWillDisappear() { cancelRecording() }
 
     private func clearTranslateSession() {
         if isInTranslateSession {
@@ -384,11 +254,11 @@ final class KeyboardState: ObservableObject {
 
     private func startPolling() {
         stopPolling()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.pollIPCState()
-            }
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pollIPCState() }
         }
+        pollTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     private func stopPolling() {
@@ -397,104 +267,43 @@ final class KeyboardState: ObservableObject {
     }
 
     private func pollIPCState() {
-        let ipcState = ipc.state
-
-        if ipcState == .idle {
-            // After sending .start, ignore .idle for up to 1s — the Darwin notification
-            // needs time to reach the main app (especially on first cross-process delivery).
-            if let sentAt = startCommandSentAt,
-               Date().timeIntervalSince(sentAt) < 1.0,
-               viewState == .recording {
-                return
-            }
-            // If we were recording/processing and now idle, it was cancelled
-            if viewState == .recording || viewState == .processing {
-                viewState = .idle
-                stopPolling()
-                startCommandSentAt = nil
-                clearTranslateSession()
-                clearSessionTracking()
-            }
+        guard let request, let keyboard = Self.mailbox, let controller = inputViewController,
+              Self.owner === self, controller.hasFullAccess,
+              RecordingRequest.live(in: VowriteStorage.defaults, renewing: request.source)?.source == request.source else {
+            cancelRecording()
             return
         }
-
-        // Any non-idle read is only ours if the service echoed back the
-        // session id this keyboard minted at .start — otherwise it's a
-        // stale/foreign session (e.g. a .done left over from a session that
-        // finished while the keyboard was dismissed) and must be discarded,
-        // never inserted. See IPCReconciler.
-        let sessionMatches = currentSessionId != nil && ipc.activeSessionId == currentSessionId
-        let action = IPCReconciler.action(
-            state: ipcState,
-            sessionMatches: sessionMatches,
-            serviceAlive: ipc.isServiceAlive
-        )
-
-        switch action {
-        case .adopt(.recording):
-            startCommandSentAt = nil
-            viewState = .recording
-            audioLevel = ipc.audioLevel
-            recordingDuration = ipc.recordingDuration
-
-        case .adopt(.processing):
-            viewState = .processing
-
-        case .adopt:
-            // .adopt only ever carries .recording/.processing (see
-            // IPCReconciler.action); unreachable in practice.
-            break
-
-        case .insertResultAndGoIdle:
-            if let result = ipc.result, !result.isEmpty {
-                inputViewController?.textDocumentProxy.insertText(result)
+        let proxy = controller.textDocumentProxy
+        let result = request.poll(keyboard: keyboard, targetMatches: documentID == proxy.documentIdentifier) {
+            proxy.insertText($0)
+        }
+        guard self.request?.source == request.source else { return }
+        switch result {
+        case .done(_, let warning):
+            finish(warning.map(ViewState.warning) ?? .idle)
+        case .error(let message):
+            finish(.error(message))
+        case .cancelled:
+            cancelRecording()
+        case .recording, nil:
+            let timedOut = stoppedAt.map { Date().timeIntervalSince($0) >= 300 } ?? false
+            guard ipc.isServiceAlive, !timedOut else {
+                finish(.error("Vowrite stopped in background"), cancel: true)
+                return
             }
-            // BUG-017: read before `clearResult()`, which nils it out.
-            let polishWarning = ipc.polishWarning
-            ipc.clearResult()
-            stopPolling()
-            clearTranslateSession()
-            clearSessionTracking()
-            if let polishWarning, !polishWarning.isEmpty {
-                viewState = .warning(polishWarning)
+            guard result != nil else {
+                if let sentAt, Date().timeIntervalSince(sentAt) >= 5 {
+                    finish(.error("Vowrite stopped in background"), cancel: true)
+                }
+                return
+            }
+            sentAt = nil
+            if stoppedAt != nil, request.isClosed(in: VowriteStorage.defaults) {
+                viewState = .processing
             } else {
-                viewState = .idle
+                audioLevel = ipc.audioLevel
+                recordingDuration = ipc.recordingDuration
             }
-
-        case .surfaceErrorAndGoIdle:
-            let message = ipc.errorMessage ?? "Unknown error"
-            viewState = .error(message)
-            ipc.clearResult()
-            stopPolling()
-            clearTranslateSession()
-            clearSessionTracking()
-
-        case .serviceDied:
-            // Watchdog: if the main app process died mid-recording, the IPC
-            // state sticks on .recording/.processing forever (it was written
-            // by a process that no longer exists to move it forward).
-            // Detect via the same heartbeat liveness check used elsewhere
-            // instead of hanging indefinitely.
-            stopPolling()
-            startCommandSentAt = nil
-            ipc.clearResult()
-            viewState = .error("Vowrite stopped in background")
-            clearTranslateSession()
-            clearSessionTracking()
-
-        case .discardAndGoIdle:
-            // Stale/foreign state (mismatched session) — discard silently,
-            // never insert, and stop tracking a session that was never ours.
-            ipc.clearResult()
-            stopPolling()
-            startCommandSentAt = nil
-            viewState = .idle
-            clearTranslateSession()
-            clearSessionTracking()
-
-        case .none:
-            // ipcState != .idle here, so unreachable in practice.
-            break
         }
     }
 
