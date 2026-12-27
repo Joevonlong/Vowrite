@@ -598,18 +598,21 @@ final class BackgroundRecordingService: ObservableObject {
             let trimmed = session.trimmedURL
             defer { try? FileManager.default.removeItem(at: trimmed) }
             let duration: TimeInterval
+            let voiced: TimeInterval?
             do {
                 let audio = try await RecordingBoundary.audio(
                     from: session.url, written: boundary.writtenFrames, keeping: range, trimmed: trimmed
                 )
                 guard owns(session), audio.peak >= 0.01 else { finish(session, .cancelled); return }
                 duration = audio.duration
+                voiced = audio.voiced
                 try? FileManager.default.removeItem(at: session.url)
             } catch {
                 finish(session, .failure("Unknown error"))
                 return
             }
             let (outcome, raw) = await request.process(
+                voicedDuration: voiced,
                 owns: { self.owns(session) },
                 configured: { self.configured(request) },
                 canPolish: { self.canPolish(request) },

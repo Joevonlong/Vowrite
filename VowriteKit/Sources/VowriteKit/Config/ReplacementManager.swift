@@ -220,14 +220,30 @@ public final class ReplacementManager: ObservableObject {
         for rule in sorted {
             let pattern = buildFlexPattern(rule.trigger)
             if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
-                result = regex.stringByReplacingMatches(
-                    in: result,
-                    range: NSRange(result.startIndex..., in: result),
-                    withTemplate: NSRegularExpression.escapedTemplate(for: rule.replacement)
-                )
+                let expanded = occurrences(of: rule.replacement, in: result)
+                let updated = NSMutableString(string: result)
+                // Back to front, so earlier ranges stay valid.
+                for match in regex.matches(in: result, range: NSRange(result.startIndex..., in: result)).reversed() {
+                    // Already part of this rule's longer replacement ("AI" inside "AI 助手").
+                    let done = expanded.contains {
+                        $0.length > match.range.length && NSIntersectionRange($0, match.range).length == match.range.length
+                    }
+                    if !done { updated.replaceCharacters(in: match.range, with: rule.replacement) }
+                }
+                result = updated as String
             }
         }
         return result
+    }
+
+    /// Where `replacement` already stands in `text`, ignoring case and spacing.
+    nonisolated private static func occurrences(of replacement: String, in text: String) -> [NSRange] {
+        let pattern = replacement.filter { !$0.isWhitespace }
+            .map { NSRegularExpression.escapedPattern(for: String($0)) }
+            .joined(separator: "\\s*")
+        guard !pattern.isEmpty,
+              let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return [] }
+        return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).map(\.range)
     }
 
     /// Build a vocabulary list for LLM prompt injection.
@@ -235,11 +251,19 @@ public final class ReplacementManager: ObservableObject {
     /// Only includes the *correct* spellings — the LLM doesn't need the full mapping table.
     nonisolated public static var llmVocabularyHint: String? {
         let rules = loadFromDefaults()
-        let replacementTerms = Set(rules.map(\.replacement))
+        let replacementTerms = Set(rules.map(\.replacement).filter(isSafeForPrompt))
         let vocabWords = Set(VocabularyManager.storedWords)
         let combined = replacementTerms.union(vocabWords)
         guard !combined.isEmpty else { return nil }
         return combined.sorted().joined(separator: ", ")
+    }
+
+    /// Snippet expansions (addresses, links, account numbers, long text) stay on
+    /// the device; only short terms are sent to the model as vocabulary.
+    nonisolated private static func isSafeForPrompt(_ term: String) -> Bool {
+        // A bare "word.suffix" (ASP.NET, Booking.com) is a product name, not a link.
+        let personal = #"@|://|www\.|[A-Za-z0-9-]\.[A-Za-z]{2,}/|(\d[ \-]?){6,}"#
+        return term.count <= 30 && term.range(of: personal, options: [.regularExpression, .caseInsensitive]) == nil
     }
 
     // MARK: - Flex Pattern Engine

@@ -1,5 +1,41 @@
 import Foundation
 
+/// Adds up how long a recording actually carries sound, frame by frame, so a
+/// single knock or a long stretch of background noise does not count as speech.
+public struct VoiceMeter {
+    /// Short enough to isolate a click, long enough for a stable RMS.
+    static let frameDuration: TimeInterval = 0.025
+    /// -40 dBFS, the level `AudioEngine.wasSilent` already treats as silence;
+    /// here it applies to every frame instead of the loudest moment.
+    static let voicedRMS: Float = 0.01
+
+    private let sampleRate: Double
+    private let frameSize: Int
+    private var energy: Float = 0
+    private var count = 0
+    private var voicedFrames = 0
+
+    public init(sampleRate: Double) {
+        self.sampleRate = sampleRate
+        frameSize = Int(sampleRate * Self.frameDuration)
+    }
+
+    public mutating func add(_ sample: Float) {
+        guard frameSize > 0 else { return }
+        energy += sample * sample
+        count += 1
+        guard count == frameSize else { return }
+        if (energy / Float(frameSize)).squareRoot() >= Self.voicedRMS { voicedFrames += 1 }
+        energy = 0
+        count = 0
+    }
+
+    /// `nil` when the sample rate makes measuring impossible.
+    public var voicedDuration: TimeInterval? {
+        frameSize > 0 ? Double(voicedFrames * frameSize) / sampleRate : nil
+    }
+}
+
 public enum HallucinationFilter {
     /// Known Whisper hallucination phrases (lowercased, trimmed).
     /// Sources: OpenAI community reports, openai/whisper#1057, production blocklists.
@@ -40,11 +76,28 @@ public enum HallucinationFilter {
         "...", "…",
     ]
 
+    /// Short replies people really say, though silence also produces them.
+    private static let spokenReplies: Set<String> = ["谢谢", "不要", "ok", "okay", "no"]
+    /// A short word such as "OK" or "谢谢" is voiced for about 0.3–0.6 s, while
+    /// a knock or tap rings for well under 0.2 s.
+    private static let minimumVoicedDuration: TimeInterval = 0.3
+
     /// Returns true if the transcript appears to be a Whisper hallucination
     /// rather than genuine speech.
-    public static func isHallucination(_ text: String) -> Bool {
+    /// - Parameter voicedDuration: Time the recording carries sound (`VoiceMeter`).
+    ///   Enough of it lets a short reply through (said once or twice). `nil`
+    ///   keeps the strict filter.
+    public static func isHallucination(_ text: String, voicedDuration: TimeInterval? = nil) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let lowered = trimmed.lowercased()
+
+        if let voicedDuration, voicedDuration >= minimumVoicedDuration {
+            let parts = lowered.split(whereSeparator: { "。.！!，, ".contains($0) }).map(String.init)
+            if let first = parts.first, spokenReplies.contains(first),
+               parts.count <= 2, parts.allSatisfy({ $0 == first }) {
+                return false
+            }
+        }
 
         // 1. Exact match against known hallucination phrases
         if blocklist.contains(lowered) {

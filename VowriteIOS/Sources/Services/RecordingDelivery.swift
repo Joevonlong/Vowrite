@@ -258,7 +258,7 @@ struct RecordingRequest: Codable {
 
     /// Recheck configuration immediately before STT and again before polish.
     @MainActor func process(
-        owns: () -> Bool, configured: () -> Bool, canPolish: () -> Bool,
+        voicedDuration: TimeInterval? = nil, owns: () -> Bool, configured: () -> Bool, canPolish: () -> Bool,
         transcribe: @MainActor () async throws -> String, polish: @MainActor (String) async throws -> String
     ) async -> (RecordingMailbox.Outcome, String) {
         let cancelled = (RecordingMailbox.Outcome.cancelled, "")
@@ -274,7 +274,7 @@ struct RecordingRequest: Codable {
         let text = ReplacementManager.apply(to: raw)
         guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !HallucinationFilter.isHallucination(raw) else { return mode.isTranslation ? (.empty, "") : cancelled }
+              !HallucinationFilter.isHallucination(raw, voicedDuration: voicedDuration) else { return mode.isTranslation ? (.empty, "") : cancelled }
         let fallback: RecordingMailbox.Outcome = mode.isTranslation ? .failure("Unknown error") :
             .fallback(text, warning: PolishFailureMessage.iosMessage(isTranslation: false))
         guard useAI else { return mode.isTranslation ? (.missingConfiguration, "") : (.transcript(text), raw) }
@@ -446,7 +446,7 @@ struct RecordingBoundary {
 
     /// The caller owns both paths and cleans up even on cancellation or a short read.
     static func audio(from url: URL, written: Int64, keeping range: Range<Int64>,
-                      trimmed: URL) async throws -> (peak: Float, duration: TimeInterval) {
+                      trimmed: URL) async throws -> (peak: Float, duration: TimeInterval, voiced: TimeInterval?) {
         let input = try AVAudioFile(forReading: url)
         guard !range.isEmpty, input.length == written, range.lowerBound >= 0,
               range.upperBound <= written else { throw CancellationError() }
@@ -458,6 +458,7 @@ struct RecordingBoundary {
         let output = try AVAudioFile(forWriting: trimmed, settings: input.fileFormat.settings)
         var remaining = Int64(range.count)
         var peak: Float = 0
+        var meter = VoiceMeter(sampleRate: input.processingFormat.sampleRate)
         while remaining > 0 {
             try Task.checkCancellation()
             let size = AVAudioFrameCount(min(remaining, Int64(buffer.frameCapacity)))
@@ -468,11 +469,12 @@ struct RecordingBoundary {
             for channel in 0..<Int(buffer.format.channelCount) {
                 for i in 0..<Int(actual) { peak = max(peak, abs(data[channel][i])) }
             }
+            for i in 0..<Int(actual) { meter.add(data[0][i]) }
             try output.write(from: buffer)
             remaining -= Int64(actual)
         }
         guard output.framePosition == Int64(range.count) else { throw CancellationError() }
-        return (peak, Double(range.count) / input.processingFormat.sampleRate)
+        return (peak, Double(range.count) / input.processingFormat.sampleRate, meter.voicedDuration)
     }
 }
 

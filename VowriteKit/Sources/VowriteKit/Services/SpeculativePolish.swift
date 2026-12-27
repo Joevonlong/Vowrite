@@ -256,6 +256,7 @@ public final class SpeculativePolish {
                 config: config,
                 expandedSystemPrompt: expandedSystemPrompt,
                 wrappedText: wrappedText,
+                source: transcript,
                 onPartial: onPartial!
             )
         }
@@ -294,7 +295,8 @@ public final class SpeculativePolish {
             throw VowriteError.apiError("Failed to parse polish response")
         }
 
-        return content.trimmingCharacters(in: .whitespacesAndNewlines).strippingThinkTags()
+        try PolishOutputCleaner.checkComplete(first["finish_reason"])
+        return try PolishOutputCleaner.finalize(content, source: transcript)
     }
 
     // MARK: - Streaming SSE (F-055)
@@ -303,6 +305,7 @@ public final class SpeculativePolish {
         config: PreparedConfig,
         expandedSystemPrompt: String,
         wrappedText: String,
+        source: String,
         onPartial: (String) -> Void
     ) async throws -> String {
         let streamPayload = makeOpenAICompatiblePolishPayload(
@@ -338,8 +341,9 @@ public final class SpeculativePolish {
             guard jsonString != "[DONE]",
                   let data = jsonString.data(using: .utf8),
                   let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let choices = event["choices"] as? [[String: Any]],
-                  let delta = choices.first?["delta"] as? [String: Any],
+                  let choices = event["choices"] as? [[String: Any]] else { continue }
+            try PolishOutputCleaner.checkComplete(choices.first?["finish_reason"])
+            guard let delta = choices.first?["delta"] as? [String: Any],
                   let token = delta["content"] as? String,
                   !token.isEmpty else { continue }
 
@@ -350,7 +354,7 @@ public final class SpeculativePolish {
         guard !result.isEmpty else {
             throw VowriteError.apiError("Empty streaming response from polish API")
         }
-        return result.trimmingCharacters(in: .whitespacesAndNewlines).strippingThinkTags()
+        return try PolishOutputCleaner.finalize(result, source: source)
     }
 
     /// Reset prepared state (call after completion or cancellation).

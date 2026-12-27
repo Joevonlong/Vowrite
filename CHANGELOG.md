@@ -23,6 +23,8 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 
 ### Fixed
 
+- **Cleaner polish output**: Echoed transcript markers, stock opening lines and quotes or code fences wrapped around the whole answer are removed. An answer cut off at the model's output limit, or left empty, now falls back with the usual failure notice instead of being pasted.
+- A replacement whose new text contains its trigger (such as "AI" → "AI assistant") no longer stacks. Snippets holding addresses, links, long numbers or long text are no longer sent to the model as vocabulary.
 - **Accessibility-aware text delivery**: When macOS Accessibility permission is missing for the running Vowrite build, dictation now stays recoverable in History and reports paste failure instead of silently claiming that a blocked Cmd+V succeeded.
 
 ## [0.2.3.0] — 2026-09-19

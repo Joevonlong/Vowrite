@@ -97,7 +97,7 @@ public final class AIPolishService {
                 temperature: config.temperature,
                 overrides: resolvedOverrides
             )
-            return result.strippingThinkTags()
+            return try PolishOutputCleaner.finalize(result, source: text)
         }
 
         // OpenAI-compatible path
@@ -154,7 +154,8 @@ public final class AIPolishService {
             throw VowriteError.apiError("Failed to parse polish response")
         }
 
-        return content.strippingThinkTags()
+        try PolishOutputCleaner.checkComplete(first["finish_reason"])
+        return try PolishOutputCleaner.finalize(content, source: text)
     }
 }
 

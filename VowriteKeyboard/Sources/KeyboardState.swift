@@ -221,10 +221,10 @@ final class KeyboardState: ObservableObject {
               let keyboard = Self.mailbox else { viewState = .noFullAccess; return }
         let proxy = controller.textDocumentProxy
         let field = RecordingTarget(id: Self.documentID(proxy), context: Self.fieldHash(proxy))
-        // Memory pressure may skip optional polish, never translation.
+        // Polish runs in the containing app, so keyboard memory never turns it off.
         guard let attempt = RecordingRequest.start(
             keyboard: keyboard, selected: currentMode, oneShot: oneShot, modes: modes,
-            aiEnabled: aiEnabled && (currentMode.isTranslation || !MemoryMonitor.isUnderPressure),
+            aiEnabled: aiEnabled,
             style: currentStyleName, globalLanguage: LanguageConfig.globalLanguage
         ) else { viewState = .error("Translate mode not configured"); return }
         Self.owner = self

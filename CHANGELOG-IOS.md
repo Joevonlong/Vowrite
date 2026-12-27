@@ -21,6 +21,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com).
 
 ### Reliability
 
+- The keyboard no longer skips polish silently when its own memory is high.
+- Short replies such as "OK" or "谢谢" are kept when the recording carries at least 0.3 seconds of sound.
+- Polish output is cleaned of echoed markers, stock opening lines and wrapping quotes; cut-off or empty answers fall back with a notice. Replacements no longer stack, and private snippets are not sent to the model as vocabulary.
+
 - Keyboard translations use the selected target and never substitute the original transcript on failure. Retries and input changes discard stale results. History and totals update only after the keyboard requests insertion, which does not guarantee that the host kept the text.
 - The keyboard always shows its own next-keyboard key, so you can switch away on devices without a system one. Recording no longer stops because an app changes a field's identifier or a storage call misreports a failure, and any recording you did not cancel yourself now ends with a short reason and code. The reason stays until you dismiss it, and shows again if the keyboard was closed in the meantime.
 - When the keyboard cannot tell whether an empty text field is still the one you started in, it keeps the finished text and shows "Tap to insert" instead of inserting it. Closing the keyboard, discarding, starting a new recording or waiting four minutes drops the text.

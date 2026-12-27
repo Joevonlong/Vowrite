@@ -169,6 +169,20 @@ final class RecordingDeliveryTests: XCTestCase {
         XCTAssertEqual(pair.inserts, ["original"])
     }
 
+    @MainActor func testShortReplyWithEnoughAudioIsDelivered() async throws {
+        let pair = try Pair()
+        defer { pair.clean() }
+        let request = try pair.start(Mode.builtinModes[1])
+        for (voiced, delivered) in [(0.4, true), (0.2, false)] {
+            let (outcome, raw) = await request.process(
+                voicedDuration: voiced, owns: { true }, configured: { true }, canPolish: { true },
+                transcribe: { "谢谢" }, polish: { $0 }
+            )
+            XCTAssertEqual(raw, delivered ? "谢谢" : "")
+            if case .transcript = outcome { XCTAssertTrue(delivered) } else { XCTAssertFalse(delivered) }
+        }
+    }
+
     @MainActor func testRetryWhileTranslationIsReturning() async throws {
         let pair = try Pair()
         defer { pair.clean() }

@@ -81,6 +81,8 @@ public actor ClaudePolishService {
                let delta = event["delta"] as? [String: Any],
                let text = delta["text"] as? String {
                 result += text
+            } else if type == "message_delta" {
+                try PolishOutputCleaner.checkComplete((event["delta"] as? [String: Any])?["stop_reason"])
             } else if type == "message_stop" {
                 break
             }
