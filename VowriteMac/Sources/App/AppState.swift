@@ -12,6 +12,9 @@ final class AppState: ObservableObject {
     @Published var lastRawTranscript: String?
     @Published var historyUnavailable: Bool = false
 
+    @Published var wait: DictationWait?
+    private let output = ProcessingOutput()
+    private var waitMonitors: [Any] = []
     let modelContainer: ModelContainer
     let engine: DictationEngine
     let hotkeyManager = MacHotkeyManager()
@@ -47,7 +50,7 @@ final class AppState: ObservableObject {
 
         let overlay = MacOverlayController.shared
         engine = DictationEngine(
-            textOutput: MacTextInjector(),
+            textOutput: output,
             permissions: MacPermissionProvider(),
             overlay: overlay,
             feedback: MacFeedback()
@@ -81,18 +84,18 @@ final class AppState: ObservableObject {
             }
             .store(in: &cancellables)
 
+        engine.onWaitChange = { [weak self] wait in self?.updateWait(wait) }
+        NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
+            .sink { [weak self] _ in self?.engine.discardAudio() }.store(in: &cancellables)
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
+            .sink { [weak self] _ in self?.engine.yieldEscape() }.store(in: &cancellables)
+
         // Wire history save callback
-        engine.onRecordComplete = { [weak self] rawTranscript, finalText, duration, wasTranslation in
-            guard let self = self else { return }
-            let record = DictationRecord(
-                rawTranscript: rawTranscript,
-                polishedText: finalText,
-                duration: duration,
-                detectedLanguage: nil,
-                wasTranslation: wasTranslation ? true : nil
-            )
+        engine.onSessionRecord = { [weak self] record in
+            guard let self else { return }
             let context = self.modelContainer.mainContext
-            context.insert(record)
+            if self.wait?.phase == .cancelled { record.cancelledOnMac = true }
+            if record.modelContext == nil { context.insert(record) }
             do {
                 try context.save()
             } catch {
@@ -115,11 +118,9 @@ final class AppState: ObservableObject {
     }
 
     private func setupHotkey() {
-        hotkeyManager.onToggle = { [weak self] in
-            Task { @MainActor in
-                self?.toggleRecording()
-            }
-        }
+        // Carbon dispatches on the main event target. Resolve this press now,
+        // before any queued result can change the active recording.
+        hotkeyManager.onToggle = { [weak self] in self?.toggleRecording() }
         // F-018: Push to Talk — release stops recording
         hotkeyManager.onPushToTalkRelease = { [weak self] in
             Task { @MainActor in
@@ -159,8 +160,10 @@ final class AppState: ObservableObject {
         switch engine.state {
         case .idle, .error:
             applyPerAppModeOverrideIfNeeded()
-        case .recording, .processing:
-            break
+        case .processing:
+            if let wait { engine.act(.original, id: wait.id) }
+            return
+        case .recording: break
         }
         engine.toggleRecording()
     }
@@ -180,6 +183,58 @@ final class AppState: ObservableObject {
         guard let modeId = PerAppModeManager.shared.resolveSessionOverride(isTranslateSession: false),
               let mode = ModeManager.shared.modes.first(where: { $0.id == modeId }) else { return }
         engine.setSessionModeOverride(mode)
+    }
+
+    private func updateWait(_ next: DictationWait?) {
+        let previous = wait
+        wait = next
+        if previous?.busy != next?.busy || previous?.ownsEscape != next?.ownsEscape {
+            updateCancelKeys(next)
+        }
+        if let next, previous?.phase != next.phase, next.phase != .retained {
+            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                                 userInfo: [.announcement: next.title, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        }
+        let overlay = MacOverlayController.shared
+        overlay.waitSize = next?.phase == .retained ? nil : next?.panelSize
+        if next != nil { overlay.showProcessing() }
+    }
+
+    private func updateCancelKeys(_ next: DictationWait?) {
+        waitMonitors.forEach(NSEvent.removeMonitor)
+        waitMonitors.removeAll()
+        guard let next, next.busy else {
+            _ = hotkeyManager.setCancellation(escape: false, handler: nil)
+            return
+        }
+        let bound = hotkeyManager.setCancellation(escape: next.ownsEscape && AXIsProcessTrusted()) { [weak self] in
+            guard let self, let wait = self.wait else { return }
+            self.engine.act(.cancel, id: wait.id)
+        }
+        let mask: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let observe: (NSEvent) -> Void = { [weak self] event in
+            guard let self, let wait = self.wait, wait.busy else { return }
+            if event.type != .keyDown || event.keyCode != 53 {
+                if event.type != .keyDown || event.keyCode == 48 { self.output.navigated = true }
+                self.engine.yieldEscape()
+            } else if !self.hotkeyManager.chordRegistered,
+                      event.modifierFlags.intersection([.command, .option, .control, .shift]) == [.control, .shift] {
+                self.engine.act(.cancel, id: wait.id)
+            }
+        }
+        let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: observe)
+        if let global { waitMonitors.append(global) }
+        let local = NSEvent.addLocalMonitorForEvents(matching: mask) { event in
+            if !(event.window is NonActivatingPanel) { observe(event) }
+            return event
+        }
+        if let local { waitMonitors.append(local) }
+        if next.ownsEscape && (!bound || global == nil || local == nil) {
+            // Avoid re-entering the engine's property observer during registration.
+            Task { @MainActor [weak self] in
+                if self?.wait?.id == next.id { self?.engine.yieldEscape() }
+            }
+        }
     }
 
     // MARK: - ESC monitors

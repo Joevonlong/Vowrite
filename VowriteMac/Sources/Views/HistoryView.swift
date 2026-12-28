@@ -221,6 +221,7 @@ struct HistoryView: View {
 
     private func deleteRecord(_ record: DictationRecord) {
         withAnimation {
+            record.cancelledOnMac = false
             modelContext.delete(record)
             do {
                 try modelContext.save()
@@ -233,6 +234,7 @@ struct HistoryView: View {
     private func batchDelete() {
         withAnimation {
             for record in records where selectedRecords.contains(record.id) {
+                record.cancelledOnMac = false
                 modelContext.delete(record)
             }
             do {
@@ -246,6 +248,17 @@ struct HistoryView: View {
 }
 
 // MARK: - History Row (enhanced)
+
+extension DictationRecord {
+    // Mac-only metadata, without changing the shared SwiftData schema.
+    var cancelledOnMac: Bool {
+        get { UserDefaults.standard.bool(forKey: "cancelled.\(id)") }
+        set {
+            if newValue { UserDefaults.standard.set(true, forKey: "cancelled.\(id)") }
+            else { UserDefaults.standard.removeObject(forKey: "cancelled.\(id)") }
+        }
+    }
+}
 
 struct HistoryRow: View {
     let record: DictationRecord
@@ -298,6 +311,7 @@ struct HistoryRow: View {
                     Text(timeString)
                     Text("·")
                     Text(durationString)
+                    if record.cancelledOnMac { Text(waitLabel("已取消", "Cancelled")) }
                     if record.wasTranslation == true {
                         Label("Translation", systemImage: "globe")
                     }

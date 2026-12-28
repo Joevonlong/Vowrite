@@ -1,5 +1,6 @@
 import Carbon.HIToolbox
-import Foundation
+import AppKit
+import Combine
 import VowriteKit
 
 final class MacHotkeyManager: HotkeyProvider {
@@ -101,6 +102,59 @@ final class MacHotkeyManager: HotkeyProvider {
         return self.translateKeyCode == keyCode && self.translateModifiers == modifiers
     }
 
+    private var escapeRef: EventHotKeyRef?
+    private var chordRef: EventHotKeyRef?
+    private var cancelID: UInt32 = 200
+    private var dictateHeld = false
+    var chordRegistered: Bool { chordRef != nil }
+    private var heldCancel: UInt32?
+    private var requestedEscape = false
+    private var suspended = Set<Notification.Name>()
+    private var observers = Set<AnyCancellable>()
+    private var cancelWait: (() -> Void)?
+
+    init() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        func watch(_ center: NotificationCenter, _ off: Notification.Name, _ on: Notification.Name) {
+            for name in [off, on] {
+                center.publisher(for: name).receive(on: DispatchQueue.main).sink { [weak self] _ in
+                    guard let self else { return }
+                    if name == off {
+                        self.suspended.insert(off)
+                        self.heldCancel = nil // key-up can be lost when the session changes
+                    } else { self.suspended.remove(off) }
+                    self.refreshCancellation()
+                }.store(in: &observers)
+            }
+        }
+        watch(workspace, NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification)
+        watch(workspace, NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification)
+        watch(DistributedNotificationCenter.default(), .init("com.apple.screenIsLocked"), .init("com.apple.screenIsUnlocked"))
+    }
+
+    func setCancellation(escape: Bool, handler: (() -> Void)?) -> Bool {
+        requestedEscape = escape
+        cancelWait = handler
+        if heldCancel == nil { refreshCancellation() }
+        return escapeRef != nil
+    }
+
+    /// Generation-specific Carbon IDs reject queued events from a previous wait.
+    private func refreshCancellation() {
+        if let escapeRef { UnregisterEventHotKey(escapeRef); self.escapeRef = nil }
+        if let chordRef { UnregisterEventHotKey(chordRef); self.chordRef = nil }
+        cancelID &+= 2
+        guard suspended.isEmpty, cancelWait != nil else { return }
+        func bind(_ modifiers: UInt32, _ id: UInt32, _ ref: inout EventHotKeyRef?) -> Bool {
+            let key = EventHotKeyID(signature: 0x564F5841, id: id)
+            return RegisterEventHotKey(UInt32(kVK_Escape), modifiers, key, GetApplicationEventTarget(), 0, &ref) == noErr
+        }
+        if !bind(UInt32(controlKey | shiftKey), cancelID, &chordRef) {
+            Log.hotkey.error("Unable to register processing cancellation shortcut")
+        }
+        if requestedEscape { _ = bind(0, cancelID + 1, &escapeRef) }
+    }
+
     func register() {
         MacHotkeyManager.shared = self
 
@@ -120,11 +174,23 @@ final class MacHotkeyManager: HotkeyProvider {
 
                     let kind = Int(GetEventKind(event))
 
-                    if hotkeyID.id == 1 {
+                    if let manager = MacHotkeyManager.shared, hotkeyID.signature == 0x564F5841,
+                       hotkeyID.id == manager.cancelID || hotkeyID.id == manager.cancelID + 1 {
+                        if kind == kEventHotKeyPressed, manager.heldCancel == nil {
+                            manager.heldCancel = hotkeyID.id
+                            manager.cancelWait?()
+                        } else if kind == kEventHotKeyReleased, manager.heldCancel == hotkeyID.id {
+                            manager.heldCancel = nil
+                            manager.refreshCancellation()
+                        }
+                    } else if hotkeyID.id == 1 {
                         // Main recording hotkey
                         if kind == kEventHotKeyPressed {
-                            MacHotkeyManager.shared?.onToggle?()
+                            guard let manager = MacHotkeyManager.shared, !manager.dictateHeld else { return noErr }
+                            manager.dictateHeld = true
+                            manager.onToggle?()
                         } else if kind == kEventHotKeyReleased {
+                            MacHotkeyManager.shared?.dictateHeld = false
                             // Push to Talk: release stops recording
                             if MacHotkeyManager.shared?.pushToTalkEnabled == true {
                                 MacHotkeyManager.shared?.onPushToTalkRelease?()
@@ -179,6 +245,7 @@ final class MacHotkeyManager: HotkeyProvider {
     }
 
     private func unregisterHotKey() {
+        dictateHeld = false
         if let ref = hotkeyRef {
             UnregisterEventHotKey(ref)
             hotkeyRef = nil
@@ -232,6 +299,8 @@ final class MacHotkeyManager: HotkeyProvider {
     }
 
     func unregister() {
+        heldCancel = nil
+        _ = setCancellation(escape: false, handler: nil)
         unregisterHotKey()
         unregisterTranslateHotKey()
         unregisterModeHotkeys()

@@ -76,7 +76,7 @@ public final class DictationEngine: ObservableObject {
     public let audioEngine = AudioEngine()
     public let whisperService = WhisperService()
     public let aiPolishService = AIPolishService()
-    private let speculativePolish = SpeculativePolish()
+    private var speculativePolish = SpeculativePolish()
 
     private let textOutput: TextOutputProvider
     private let permissions: PermissionProvider
@@ -229,6 +229,7 @@ public final class DictationEngine: ObservableObject {
     }
 
     public func startRecording() {
+        guard interactive == nil || (state != .recording && state != .processing) else { return }
         guard permissions.hasMicrophoneAccess() else {
             Task {
                 let granted = await permissions.requestMicrophoneAccess()
@@ -240,13 +241,22 @@ public final class DictationEngine: ObservableObject {
         }
 
         // Remember which app has focus BEFORE we start (so we can paste back into it)
-        textOutput.prepareForOutput()
+        if interactive == nil { textOutput.prepareForOutput() }
 
         // F-045: Capture selected text and clipboard before overlay changes focus
-        promptContext = PromptContext.capture()
+        let context = PromptContext.capture()
 
         do {
             try audioEngine.startRecording()
+            if interactive != nil {
+                discardAudio()
+                wait = nil
+                retryJob = nil
+                sessionRecord = nil
+                overlay.hide()
+                textOutput.prepareForOutput()
+            }
+            promptContext = context
             state = .recording
             recordingDuration = 0
             audioLevel = 0
@@ -286,6 +296,7 @@ public final class DictationEngine: ObservableObject {
     }
 
     public func stopRecording() {
+        guard interactive == nil || state == .recording else { return }
         recordingTimer?.invalidate()
         levelTimer?.invalidate()
 
@@ -329,14 +340,27 @@ public final class DictationEngine: ObservableObject {
             return
         }
 
-        state = .processing
-        // Overlay stays visible but shows "Thinking"
-        overlay.showProcessing()
+        processAudio(.audio(audioURL), modeConfig: effectiveModeConfig)
+    }
 
-        // F-033: Pre-build Polish request during STT (runs in parallel)
-        // F-063: Use effectiveModeConfig so a translate session uses the override
-        // mode for prompt building instead of whatever ModeManager has selected.
-        let modeConfig = effectiveModeConfig
+    private enum Input { case audio(URL), translation(String) }
+
+    private func processAudio(_ input: Input, modeConfig: ModeConfig) {
+        state = .processing
+        if interactive != nil {
+            autoPasteOnTimeout = modeConfig.autoPaste
+            var next = DictationWait(translation: modeConfig.isTranslation, duration: recordingDuration)
+            switch input {
+            case .audio(let url): audioFile = url
+            case .translation(let text): next.recognized(text)
+            }
+            beginWait(next) { [weak self] text in
+                guard let self else { return }
+                let input = self.audioFile.map(Input.audio) ?? .translation(text)
+                self.processAudio(input, modeConfig: modeConfig)
+            }
+        }
+        if interactive == nil { overlay.showProcessing() }
         let effectivePolishEnabled = polishEnabledOverride ?? modeConfig.polishEnabled
         if effectivePolishEnabled {
             // F-079: resolve mode.language == nil to the global default
@@ -348,74 +372,51 @@ public final class DictationEngine: ObservableObject {
             speculativePolish.prepare(modeConfig: modeConfig.withResolvedLanguage(resolvedLanguage), promptContext: promptContext)
         }
 
-        processAudio(url: audioURL)
-    }
-
-    public func cancelRecording() {
-        recordingTimer?.invalidate()
-        levelTimer?.invalidate()
-        _ = audioEngine.stopRecording()
-        speculativePolish.reset()
-        promptContext = nil
-        sessionModeOverride = nil   // F-063: clear oneshot translate override on cancel
-        state = .idle
-        overlay.hide()
-        feedback.playErrorSound()
-    }
-
-    /// Callback for saving to history — set by platform AppState.
-    /// F-063: 4th argument indicates whether the record came from translate mode,
-    /// so the platform layer can persist `wasTranslation` for History filtering.
-    public var onRecordComplete: ((String, String, TimeInterval, Bool) -> Void)?
-
-    private func processAudio(url: URL) {
-        Task {
-            defer { try? FileManager.default.removeItem(at: url) }
+        var token = wait?.id
+        pipeline = Task {
+            defer {
+                if interactive == nil, case .audio(let url) = input { try? FileManager.default.removeItem(at: url) }
+            }
+            guard current(token) else { return }
             do {
                 // Refresh OAuth tokens before API calls (3s timeout, silent on failure)
                 await CredentialManager.prepareCredentials(for: APIConfig.current)
 
-                // Load current mode config — F-063: read through effectiveModeConfig
-                // so a translate session uses the override mode regardless of what
-                // ModeManager.currentModeId may have been switched to mid-recording.
-                let modeConfig = effectiveModeConfig
-
+                guard current(token) else { return }
                 if let setupError = setupErrorMessage(for: modeConfig) {
+                    if interactive != nil { failStage(setupError); return }
                     sessionModeOverride = nil   // F-063
                     state = .error(setupError)
                     overlay.hide()
                     return
                 }
 
-                // Step 1: Whisper STT
-                logger.debug("Starting STT transcription (mode: \(modeConfig.modeName, privacy: .public))...")
-                // Mode language override > global language setting (F-079: shared
-                // with the polish-prompt resolution above via the same pure helper).
-                let whisperLanguage = LanguageConfig.resolvedLanguageTag(modeLanguage: modeConfig.language, globalLanguage: LanguageConfig.globalLanguage)
-                let vocabPrompt = VocabularyManager.whisperPrompt
-                let rawTranscript = try await whisperService.transcribe(
-                    audioURL: url,
-                    language: whisperLanguage,
-                    prompt: vocabPrompt,
-                    model: modeConfig.sttModel
-                )
-                lastRawTranscript = rawTranscript
-                logger.debug("STT result: '\(rawTranscript, privacy: .private)'")
-
-                guard !rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    sessionModeOverride = nil   // F-063
-                    state = .error("未检测到语音，请重试")
-                    overlay.hide()
-                    return
-                }
-
-                // Layer 3: Post-transcription hallucination filter
-                guard await !HallucinationFilter.isHallucination(rawTranscript, recording: url) else {
-                    logger.debug("Hallucination filtered: '\(rawTranscript, privacy: .private)'")
-                    sessionModeOverride = nil   // F-063
-                    state = .error("未检测到语音，请重试")
-                    overlay.hide()
-                    return
+                let rawTranscript: String
+                switch input {
+                case .translation(let text): rawTranscript = text
+                case .audio(let url):
+                    let language = LanguageConfig.resolvedLanguageTag(modeLanguage: modeConfig.language, globalLanguage: LanguageConfig.globalLanguage)
+                    rawTranscript = try await whisperService.transcribe(
+                        audioURL: url, language: language, prompt: VocabularyManager.whisperPrompt, model: modeConfig.sttModel
+                    )
+                    guard current(token) else { return }
+                    lastRawTranscript = rawTranscript
+                    let empty = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    let filtered = empty ? true : await HallucinationFilter.isHallucination(rawTranscript, recording: url)
+                    guard current(token) else { return }
+                    if filtered {
+                        discardAudio()
+                        wait = nil
+                        sessionModeOverride = nil
+                        state = .error("未检测到语音，请重试")
+                        overlay.hide()
+                        return
+                    }
+                    discardAudio()
+                    if effectivePolishEnabled {
+                        wait?.recognized(rawTranscript)
+                        token = wait?.id
+                    }
                 }
 
                 // Step 1.5: F-051 — Apply text replacement rules after STT
@@ -427,7 +428,6 @@ public final class DictationEngine: ObservableObject {
                 // Step 2: AI Polish (skip if mode has polishEnabled=false)
                 // F-033: Uses speculative pre-built request for near-instant LLM fire
                 var output = DictationOutput(text: correctedTranscript, translation: modeConfig.isTranslation)
-                let effectivePolishEnabled = polishEnabledOverride ?? modeConfig.polishEnabled
                 if effectivePolishEnabled {
                     var acceptingPartials = true
                     defer { acceptingPartials = false }
@@ -437,13 +437,17 @@ public final class DictationEngine: ObservableObject {
                             transcript: correctedTranscript,
                             modeConfig: modeConfig,
                             promptContext: promptContext,
-                            onPartial: { [weak self] partial in
-                                Task { @MainActor in
-                                    guard acceptingPartials else { return }
-                                    self?.lastResult = partial
+                            onPartial: { [token] partial in
+                                Task { @MainActor [weak engine = self] in
+                                    guard acceptingPartials, engine?.current(token) == true else { return }
+                                    engine?.lastResult = partial
                                 }
                             }
                         )
+                        guard current(token) else { return }
+                        if interactive != nil, modeConfig.isTranslation, polished.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            failStage(); return
+                        }
                         // F-051: fix re-introduced terms only in the source language.
                         output.text = DictationOutput.finish(polished, translation: modeConfig.isTranslation)
                         logger.debug("Polish result: '\(polished, privacy: .private)'")
@@ -451,9 +455,12 @@ public final class DictationEngine: ObservableObject {
                             logger.debug("Post-polish replacement: '\(polished, privacy: .private)' → '\(output.text, privacy: .private)'")
                         }
                     } catch {
+                        guard current(token) else { return }
+                        if interactive != nil, modeConfig.isTranslation { failStage(); return }
                         guard let fallback = DictationOutput.fallback(
                             correctedTranscript, translation: modeConfig.isTranslation, error: error
                         ) else {
+                            wait = nil
                             lastResult = nil
                             speculativePolish.reset()
                             promptContext = nil
@@ -474,24 +481,24 @@ public final class DictationEngine: ObservableObject {
                 let finalText = output.text
                 lastResult = finalText
 
-                // Step 3: Hide overlay
-                overlay.hide()
-
-                // Step 4: Output text (inject or copy)
-                // E-5: `output` reports whether delivery actually happened — macOS
-                // aborts (returns false) if it couldn't confirm the target app
-                // activated, to avoid pasting into the wrong window. That must not
-                // be silently swallowed: the pipeline already did the expensive
-                // work (STT + polish), so we still save to history/stats below
-                // (the user can recover the text from there) but report failure
-                // instead of success.
+                let shouldPaste = forceAutoPaste || modeConfig.autoPaste
                 var outputDelivered = true
-                if forceAutoPaste || modeConfig.autoPaste {
-                    outputDelivered = await textOutput.output(text: finalText)
+                if let interactive {
+                    var result = wait
+                    wait = nil // release keys and invalidate callbacks before synchronous AX work
+                    if shouldPaste { outputDelivered = interactive.insert(finalText, atCursor: false) }
+                    if outputDelivered { overlay.hide() }
+                    else {
+                        result?.change(interactive.permissionMissing ? .permission : .moved, text: finalText)
+                        wait = result
+                    }
+                } else {
+                    overlay.hide()
+                    if shouldPaste { outputDelivered = await textOutput.output(text: finalText) }
                 }
 
                 // Step 5: Save to history via callback
-                output.record(raw: rawTranscript, duration: recordingDuration, save: onRecordComplete)
+                saveRecord(rawTranscript, finalText, output.translation)
 
                 // Step 6: Update stats
                 updateStats(duration: recordingDuration, text: finalText)
@@ -503,7 +510,7 @@ public final class DictationEngine: ObservableObject {
                 if !outputDelivered {
                     feedback.playErrorSound()
                     polishWarning = nil
-                    state = .error("粘贴失败，请手动复制文本")
+                    state = interactive == nil ? .error("粘贴失败，请手动复制文本") : .idle
                 } else if let message = output.warning {
                     // BUG-017: any attempted-and-failed polish/translate must be
                     // visibly surfaced — was previously silent (success sound +
@@ -521,6 +528,7 @@ public final class DictationEngine: ObservableObject {
                 }
 
             } catch {
+                guard current(token) else { return }
                 let message: String
                 let desc = error.localizedDescription
                 logger.error("processAudio error: \(desc, privacy: .public)")
@@ -543,12 +551,147 @@ public final class DictationEngine: ObservableObject {
                     let truncated = desc.count > 80 ? String(desc.prefix(80)) + "..." : desc
                     message = truncated
                 }
+                if interactive != nil { failStage(message); return }
                 speculativePolish.reset()
                 sessionModeOverride = nil   // F-063: clear oneshot translate override on hard failure
                 state = .error(message)
                 overlay.hide()
                 feedback.playErrorSound()
             }
+        }
+    }
+
+    public func cancelRecording() {
+        guard interactive == nil || state == .recording else { return }
+        recordingTimer?.invalidate()
+        levelTimer?.invalidate()
+        if let file = audioEngine.stopRecording(), interactive != nil { try? FileManager.default.removeItem(at: file) }
+        speculativePolish.reset()
+        promptContext = nil
+        sessionModeOverride = nil   // F-063: clear oneshot translate override on cancel
+        state = .idle
+        overlay.hide()
+        feedback.playErrorSound()
+    }
+
+    /// Callback for saving to history — set by platform AppState.
+    /// F-063: 4th argument indicates whether the record came from translate mode,
+    /// so the platform layer can persist `wasTranslation` for History filtering.
+    public var onRecordComplete: ((String, String, TimeInterval, Bool) -> Void)?
+
+    public var onSessionRecord: ((DictationRecord) -> Void)?
+    private var sessionRecord: DictationRecord?
+    // A failed translation is durable immediately. Retries reuse its SwiftData identity.
+    func saveRecord(_ raw: String, _ final: String, _ translation: Bool) {
+        guard let onSessionRecord else { onRecordComplete?(raw, final, recordingDuration, translation); return }
+        // SwiftData detaches a deleted row after save and clears isDeleted.
+        if let prior = sessionRecord, prior.modelContext == nil || prior.isDeleted { sessionRecord = nil }
+        let record = sessionRecord ?? DictationRecord(rawTranscript: raw, polishedText: final, duration: recordingDuration, detectedLanguage: nil)
+        record.polishedText = final
+        record.wasTranslation = translation ? true : nil
+        sessionRecord = record
+        onSessionRecord(record)
+    }
+
+    private var interactive: InteractiveOutput? { textOutput as? InteractiveOutput }
+    private var pipeline: Task<Void, Never>?
+    private var timer: Task<Void, Never>?
+    private var retryJob: ((String) -> Void)?
+    private var autoPasteOnTimeout = true
+    private var audioFile: URL?
+    public var onWaitChange: ((DictationWait?) -> Void)?
+    public private(set) var wait: DictationWait? {
+        didSet {
+            onWaitChange?(wait)
+            guard oldValue?.id != wait?.id else { return }
+            timer?.cancel()
+            guard let wait, let delay = wait.delay else { return }
+            timer = Task { [weak self] in
+                do { try await Task.sleep(until: wait.start.advanced(by: .seconds(delay)), clock: .continuous) }
+                catch { return }
+                self?.act(wait.busy ? .timeout : .close, id: wait.id)
+            }
+        }
+    }
+
+    func beginWait(_ next: DictationWait, retry: @escaping (String) -> Void) {
+        retryJob = retry
+        wait = next
+    }
+
+    public func discardAudio() {
+        if let audioFile { try? FileManager.default.removeItem(at: audioFile) }
+        audioFile = nil
+    }
+    public func yieldEscape() {
+        if wait?.ownsEscape == true { wait?.yieldEscape() }
+    }
+    private func current(_ token: UUID?) -> Bool {
+        guard let token else { return interactive == nil }
+        guard let wait, wait.accepts(token) else { return false }
+        if wait.expired() {
+            act(.timeout, id: token)
+            return false
+        }
+        return true
+    }
+    private func stopWaiting() {
+        // The cancelled worker may still be reading its prepared request.
+        // Never mutate/reuse that instance for another recording or retry.
+        if pipeline != nil { speculativePolish = SpeculativePolish() }
+        if audioFile == nil && wait?.translation != true { promptContext = nil }
+        pipeline?.cancel()
+        pipeline = nil
+        sessionModeOverride = nil
+        lastResult = nil
+        state = .idle
+    }
+    func failStage(_ message: String? = nil, timedOut: Bool = false) {
+        stopWaiting()
+        if let message { state = .error(message) }
+        wait?.change(audioFile == nil ? .translationFailed : timedOut ? .audioTimeout : .audioFailed)
+        if let wait, wait.phase == .translationFailed { saveRecord(wait.text, wait.text, false) }
+        feedback.playErrorSound()
+    }
+
+    public func act(_ action: DictationWait.Action, id: UUID) {
+        act(action, id: id, at: .now)
+    }
+    func act(_ action: DictationWait.Action, id: UUID, at time: ContinuousClock.Instant) {
+        guard let snapshot = wait, let interactive else { return }
+        let text = snapshot.text
+        switch snapshot.decision(action, id: id, at: time) {
+        case .ignore: return
+        case .retryAudio, .retryTranslation: failStage(timedOut: true)
+        case .cancel:
+            stopWaiting()
+            wait?.change(.cancelled)
+            if !text.isEmpty {
+                promptContext = nil
+                saveRecord(snapshot.text, text, false)
+            }
+        case .retry:
+            retryJob?(text)
+        case .close:
+            if audioFile != nil { wait?.change(.retained) }
+            else { retryJob = nil; promptContext = nil; wait = nil; overlay.hide() }
+        case .original, .here:
+            let text = action == .here ? snapshot.text : ReplacementManager.apply(to: snapshot.text)
+            var result = snapshot
+            wait = nil
+            stopWaiting()
+            if snapshot.phase != .cancelled && snapshot.phase != .moved {
+                saveRecord(snapshot.text, text, false)
+                updateStats(duration: recordingDuration, text: text)
+            }
+            lastResult = text
+            if action == .timeout && !forceAutoPaste && !autoPasteOnTimeout {
+                result.change(.saved)
+            } else if interactive.insert(text, atCursor: action == .here) {
+                if action == .here { overlay.hide(); return }
+                result.change(.inserted)
+            } else { result.change(interactive.permissionMissing ? .permission : .moved, text: text) }
+            wait = result
         }
     }
 
@@ -584,4 +727,91 @@ public final class DictationEngine: ObservableObject {
         guard index >= 0, index < modes.count else { return }
         ModeManager.shared.select(modes[index])
     }
+}
+
+/// Opt-in for the interactive Mac overlay. Each stage has a fresh token so a
+/// queued click, timer or provider result can only affect the stage it saw.
+public struct DictationWait {
+    public enum Phase { case recognizing, polishing, translating, cancelled, audioFailed, audioTimeout, translationFailed, permission, moved, inserted, saved, retained }
+    public enum Action { case cancel, original, retry, here, close, timeout }
+    enum Decision { case ignore, cancel, original, retry, here, close, retryAudio, retryTranslation }
+    static let slow = 10, undo = 8, stop = 60
+    public private(set) var phase: Phase = .recognizing
+    public private(set) var id = UUID()
+    public private(set) var start = ContinuousClock.now
+    public let translation: Bool
+    public private(set) var text = ""
+    private var yielded = false
+    private let duration: Double
+
+    init(translation: Bool, duration: Double = 0) {
+        self.translation = translation
+        self.duration = duration
+    }
+    public var busy: Bool { [.recognizing, .polishing, .translating].contains(phase) }
+    public var ownsEscape: Bool { handlesEscape(chord: false) }
+    public func handlesEscape(chord: Bool) -> Bool { busy && (chord || !yielded) }
+    public var card: Bool { phase == .moved || phase == .permission || phase == .translationFailed }
+    public var canRetryAudio: Bool { [.retained, .audioFailed, .audioTimeout].contains(phase) || (phase == .cancelled && text.isEmpty) }
+    // Allow half the audio duration for long recordings, up to three minutes.
+    var limit: Int { phase == .recognizing ? max(Self.stop, min(180, Int(duration / 2))) : Self.stop }
+    var delay: Int? {
+        switch phase {
+        case .cancelled: return Self.undo
+        case .inserted, .saved: return 3
+        default: return busy ? limit : nil
+        }
+    }
+    public func seconds(at time: ContinuousClock.Instant = .now) -> Int? {
+        let elapsed = Int((time - start).components.seconds)
+        return elapsed >= Self.slow ? elapsed : nil
+    }
+    mutating func yieldEscape() { yielded = true }
+    mutating func recognized(_ raw: String) {
+        text = raw
+        change(translation ? .translating : .polishing)
+    }
+    mutating func change(_ next: Phase, text: String? = nil) {
+        phase = next
+        id = UUID()
+        start = .now
+        if let text { self.text = text }
+    }
+    func expired(at time: ContinuousClock.Instant = .now) -> Bool {
+        busy && time - start >= .seconds(limit)
+    }
+    func accepts(_ token: UUID) -> Bool { busy && id == token }
+    func decision(_ action: Action, id token: UUID, at time: ContinuousClock.Instant = .now) -> Decision {
+        guard token == id else { return .ignore }
+        switch action {
+        case .cancel: return busy ? .cancel : .ignore
+        case .timeout:
+            guard expired(at: time) else { return .ignore }
+            return phase == .recognizing ? .retryAudio : translation ? .retryTranslation : .original
+        case .original:
+            switch phase {
+            case .polishing: return time - start >= .milliseconds(500) ? .original : .ignore
+            case .cancelled: return !text.isEmpty && time - start < .seconds(Self.undo) ? .original : .ignore
+            case .translationFailed: return .original
+            default: return .ignore
+            }
+        case .retry: return canRetryAudio || phase == .translationFailed ? .retry : .ignore
+        case .here: return phase == .moved ? .here : .ignore
+        case .close: return busy ? .ignore : .close
+        }
+    }
+
+    public enum Match { case field, window, app, unsafe }
+    public static func match<T: Equatable>(app: Bool, window: (T?, T?), field: (T?, T?), navigated: Bool) -> Match {
+        guard app else { return .unsafe }
+        if let a = window.0, let b = window.1, a != b { return .unsafe }
+        if let a = field.0, let b = field.1 { return a == b ? .field : .unsafe }
+        if navigated { return .unsafe }
+        return window.0 != nil && window.1 != nil ? .window : .app
+    }
+}
+
+@MainActor public protocol InteractiveOutput: TextOutputProvider {
+    var permissionMissing: Bool { get }
+    func insert(_ text: String, atCursor: Bool) -> Bool
 }

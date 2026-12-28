@@ -41,6 +41,15 @@ struct VowriteMenuView: View {
         }
         .disabled(!appState.hasAPIKey || appState.state == .processing)
 
+        if let wait = appState.wait {
+            if wait.busy {
+                Button(waitLabel("取消", "Cancel") + "  ⌃⇧esc") { appState.engine.act(.cancel, id: wait.id) }
+                Button(waitLabel("用原文", "Use original")) { appState.engine.act(.original, id: wait.id) }
+                    .disabled(wait.phase != .polishing)
+            } else if wait.canRetryAudio {
+                Button(waitLabel("重试识别", "Retry transcription")) { appState.engine.act(.retry, id: wait.id) }
+            }
+        }
         if appState.isRecording {
             Button { appState.cancelRecording() } label: { Label("Cancel Recording", systemImage: "xmark") }
         }

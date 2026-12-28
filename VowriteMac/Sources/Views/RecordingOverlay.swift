@@ -8,7 +8,9 @@ struct RecordingIndicatorView: View {
 
     var body: some View {
         Group {
-            if let effect = BuiltinVoiceEffectSelection.shared.selectedEffect {
+            if let wait = appState.wait {
+                WaitOverlay(engine: appState.engine, wait: wait).id(wait.id)
+            } else if let effect = BuiltinVoiceEffectSelection.shared.selectedEffect {
                 BuiltinVoiceEffectOverlay(appState: appState, effect: effect)
                     .padding(.top, 12)
             } else {
@@ -82,7 +84,7 @@ private struct BuiltinVoiceEffectOverlay: View {
 }
 
 /// The compact capsule exposes only the existing recording actions. Processing
-/// remains non-interactive because the engine has no processing-cancel contract.
+/// is shared across all recording presets and effects.
 struct RecordingBarView: View {
     @ObservedObject var appState: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -109,7 +111,6 @@ struct RecordingBarView: View {
         Group {
             switch appState.state {
             case .recording: recordingBar
-            case .processing: processingBar
             default: EmptyView()
             }
         }
@@ -166,18 +167,7 @@ struct RecordingBarView: View {
         .help(label)
     }
 
-    private var processingBar: some View {
-        HStack(spacing: 12) {
-            ProgressView().progressViewStyle(OverlayProcessingProgressStyle())
-            Text("Processing").font(.system(size: 12, weight: .medium))
-        }
-        .foregroundStyle(.white)
-        .frame(width: width, height: height)
-        .background(Color(white: 0.035), in: Capsule())
-        .overlay(Capsule().stroke(Color(white: 0.38), lineWidth: 1))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Processing your recording")
-    }
+
 }
 
 /// Visual amplitude is driven by the engine's measured audio level. No random
@@ -214,6 +204,7 @@ struct OverlayProcessingProgressStyle: ProgressViewStyle {
 
 private struct OverlayProcessingRing: View {
     let diameter: CGFloat
+    var translation = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -221,13 +212,172 @@ private struct OverlayProcessingRing: View {
             let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1)
             ZStack {
                 Circle().stroke(Color.white.opacity(0.3), lineWidth: 2)
-                Circle().trim(from: 0, to: 0.72)
-                    .stroke(Color.white, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                Circle().trim(from: 0, to: 0.5)
+                    .stroke(translation ? Color(red: 147/255, green: 180/255, blue: 1) : .white, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                     .rotationEffect(.degrees(reduceMotion ? -90 : phase * 360 - 90))
             }
             .frame(width: diameter, height: diameter)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Processing")
+    }
+}
+
+func waitLabel(_ zh: String, _ en: String) -> String {
+    Locale.preferredLanguages.first?.hasPrefix("zh") == true ? zh : en
+}
+
+extension DictationWait {
+    var title: String {
+        switch phase {
+        case .recognizing: return waitLabel("正在识别", "Transcribing")
+        case .polishing: return waitLabel("正在整理", "Polishing")
+        case .translating: return waitLabel("正在翻译", "Translating")
+        case .translationFailed: return waitLabel("翻译失败，没有输入", "Translation failed. Nothing inserted")
+        case .permission: return waitLabel("请开启辅助功能权限以粘贴文字", "Accessibility required to paste text into apps")
+        case .moved: return waitLabel("输入框变了，文字还没输入", "Text field changed. Nothing inserted")
+        case .audioTimeout: return waitLabel("识别超时，录音还在", "Timed out. Recording kept")
+        case .audioFailed: return waitLabel("识别失败，录音还在", "Transcription failed. Recording kept")
+        case .cancelled:
+            if text.isEmpty { return waitLabel("已取消，录音还在", "Cancelled. Recording kept") }
+            if translation { return waitLabel("已取消翻译", "Translation cancelled") }
+            return waitLabel("已取消，没有输入", "Cancelled. Nothing inserted")
+        case .saved: return waitLabel("整理超时，原文已保存", "Timed out. Original saved")
+        case .inserted: return waitLabel("已输入原文", "Original inserted")
+        case .retained: return ""
+        }
+    }
+
+    var panelSize: NSSize {
+        if card { return NSSize(width: 340, height: 156) }
+        let large = OverlayStyle.current == .normal
+        let zh = waitLabel("zh", "en") == "zh"
+        let width: Int
+        if busy { width = translation ? (zh ? 184 : 204) : (zh ? 258 : 292) }
+        else if phase == .saved { width = zh ? 168 : 210 }
+        else if phase == .inserted { width = zh ? 120 : 160 }
+        else if phase == .audioTimeout || phase == .audioFailed { width = zh ? 244 : 336 }
+        else if text.isEmpty { width = zh ? 192 : 240 }
+        else { width = translation ? (zh ? 192 : 272) : (zh ? 224 : 300) }
+        return NSSize(width: width + (large ? 40 : 0), height: large ? 48 : 40)
+    }
+}
+
+private struct WaitOverlay: View {
+    let engine: DictationEngine
+    let wait: DictationWait
+    @State private var copied = false
+    @Environment(\.colorScheme) private var scheme
+    private var large: Bool { OverlayStyle.current == .normal }
+    private var height: CGFloat { large || wait.card ? 32 : 28 }
+    private let ink = Color(red: 23/255, green: 32/255, blue: 43/255)
+    private var insert: String { waitLabel("输入原文", "Insert original") }
+    private var retry: String { waitLabel("重试", "Retry") }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: wait.card ? 16 : 24)
+        Group {
+            if wait.card { card }
+            else if wait.busy {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    processing(seconds: wait.seconds())
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Text(wait.title).padding(.leading, wait.phase == .inserted || wait.phase == .saved ? 0 : 8)
+                    if wait.phase != .inserted && wait.phase != .saved {
+                        Spacer(minLength: 0)
+                        if wait.phase == .audioTimeout || wait.phase == .audioFailed { close(false) }
+                        pill(wait.canRetryAudio ? retry : insert, wait.canRetryAudio ? .retry : .original, true)
+                    }
+                }
+            }
+        }
+        .font(.system(size: large || wait.card ? 13 : 12, weight: .medium))
+        .lineLimit(1).minimumScaleFactor(0.85)
+        .buttonStyle(.plain)
+        .padding(.horizontal, wait.card ? 12 : large ? 8 : 6)
+        .frame(width: wait.panelSize.width, height: wait.panelSize.height)
+        .foregroundStyle(.white)
+        .background(ink, in: shape)
+        .overlay(shape.strokeBorder(.white.opacity(scheme == .dark ? 0.34 : 0.26)))
+    }
+
+    private func close(_ cancel: Bool) -> some View {
+        let title = cancel ? waitLabel("取消", "Cancel") : waitLabel("关闭", "Close")
+        return Button { engine.act(cancel ? .cancel : .close, id: wait.id) } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+                if wait.ownsEscape { Text("esc").font(.system(size: large ? 12 : 11)).opacity(0.78) }
+            }
+            .frame(width: wait.ownsEscape ? (large ? 58 : 52) : height, height: height)
+            .background(.white.opacity(0.16), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .accessibilityLabel(title)
+        .help(title + (cancel ? wait.ownsEscape ? " esc" : " ⌃⇧esc" : ""))
+    }
+
+    private func pill(_ label: String, _ action: DictationWait.Action?, _ primary: Bool) -> some View {
+        Button {
+            guard engine.wait?.id == wait.id else { return }
+            if let action { engine.act(action, id: wait.id) }
+            else {
+                NSPasteboard.general.clearContents()
+                copied = NSPasteboard.general.setString(wait.text, forType: .string)
+            }
+        } label: {
+            Text(label).fontWeight(.semibold).fixedSize()
+                .padding(.horizontal, wait.card ? 14 : large ? 13 : 11).frame(height: height)
+                .foregroundStyle(primary ? ink : .white)
+                .background(.white.opacity(primary ? 1 : 0.16), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .accessibilityLabel(label)
+    }
+
+    private func processing(seconds: Int?) -> some View {
+        HStack(spacing: 8) {
+            close(true)
+            HStack(spacing: 6) {
+                OverlayProcessingRing(diameter: 14, translation: wait.translation).accessibilityHidden(true)
+                Text(wait.title)
+                if let seconds {
+                    Text(String(seconds) + waitLabel(" 秒", " s")).monospacedDigit().opacity(0.78).accessibilityHidden(true)
+                }
+            }.frame(maxWidth: .infinity)
+            if !wait.translation {
+                pill(waitLabel("用原文", "Use original"), .original, seconds != nil && wait.phase == .polishing)
+                    .disabled(wait.phase == .recognizing)
+            }
+        }
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(wait.title).fontWeight(.semibold)
+                Spacer()
+                close(false)
+            }
+            Text(wait.text).lineLimit(3).lineSpacing(3).opacity(0.78)
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                Spacer()
+                if wait.phase == .moved || wait.phase == .permission {
+                    pill(copied ? waitLabel("已复制", "Copied") : waitLabel("复制", "Copy"), nil, false)
+                    if wait.phase == .permission {
+                        Button(waitLabel("打开设置", "Open Settings")) {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"),
+                               NSWorkspace.shared.open(url) { return }
+                            DispatchQueue.global().async { MacPermissionManager.requestAccessibilityAccess() }
+                        }.buttonStyle(.borderedProminent)
+                    } else { pill(waitLabel("输入到光标处", "Insert at cursor"), .here, true) }
+                } else {
+                    pill(insert, .original, false)
+                    pill(retry, .retry, true)
+                }
+            }
+        }.padding(.vertical, 12)
     }
 }

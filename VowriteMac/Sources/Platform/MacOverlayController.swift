@@ -48,15 +48,11 @@ final class MacOverlayController: OverlayProvider {
         show(appState: appState)
     }
 
+    var waitSize: NSSize?
     func showProcessing() {
-        // No-op by design (P-6 perf fix). `RecordingIndicatorView` (installed as
-        // `hostingView.rootView` by `show()`) holds `@ObservedObject var appState`.
-        // `appState.state` is `@Published` and is already `.processing` by the time
-        // this is called (DictationEngine sets `state` before invoking
-        // `overlay.showProcessing()`), so Combine's `objectWillChange` already
-        // re-evaluates the installed view's body — reconstructing a new
-        // RecordingIndicatorView and reassigning rootView here would just force a
-        // redundant identity loss + full rebuild of the same content.
+        guard let appState else { return }
+        if waitSize == nil { hide() }
+        else { show(appState: appState) }
     }
 
     func hide() {
@@ -131,6 +127,7 @@ final class MacOverlayController: OverlayProvider {
     }
 
     private var overlaySize: NSSize {
+        if let waitSize { return waitSize }
         if BuiltinVoiceEffectSelection.shared.selectedEffect != nil {
             let barSize = OverlayStyle.current.barSize
             return NSSize(width: barSize.width, height: barSize.height + 12)
