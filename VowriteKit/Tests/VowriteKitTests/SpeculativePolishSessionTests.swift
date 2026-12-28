@@ -287,7 +287,12 @@ private final class StubURLProtocol: URLProtocol {
     static var headTimeout: TimeInterval?
 
     private let queue = DispatchQueue(label: "StubURLProtocol")
+    private let stateLock = NSLock()
     private var stopped = false
+    private var requestBehavior = Behavior.offline
+    private var requestOnStart: (() -> Void)?
+    private var requestOnStop: (() -> Void)?
+    private var requestOnToken: (() -> Void)?
 
     static func reset() {
         behavior = .offline
@@ -301,19 +306,23 @@ private final class StubURLProtocol: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
+        requestBehavior = Self.behavior
+        requestOnStart = Self.onStart
+        requestOnStop = Self.onStop
+        requestOnToken = Self.onToken
         if request.httpMethod == "HEAD" {
             Self.headTimeout = request.timeoutInterval
             // onStart reports the HEAD only when no POST behavior is under test.
-            if case .offline = Self.behavior { Self.onStart?() }
+            if case .offline = requestBehavior { requestOnStart?() }
             sendHeaders(200)
             client?.urlProtocolDidFinishLoading(self)
             return
         }
-        Self.onStart?()
-        switch Self.behavior {
+        requestOnStart?()
+        switch requestBehavior {
         case let .respond(delay, streaming):
             queue.asyncAfter(deadline: .now() + delay) {
-                guard !self.stopped else { return }
+                guard !self.isStopped else { return }
                 self.sendHeaders(200)
                 let body = streaming
                     ? Self.event("done") + "data: [DONE]\n\n"
@@ -342,8 +351,11 @@ private final class StubURLProtocol: URLProtocol {
     }
 
     override func stopLoading() {
-        queue.async { self.stopped = true }
-        Self.onStop?()
+        stateLock.lock()
+        guard !stopped else { stateLock.unlock(); return }
+        stopped = true
+        stateLock.unlock()
+        requestOnStop?()
     }
 
     private static func event(_ token: String) -> String {
@@ -353,13 +365,13 @@ private final class StubURLProtocol: URLProtocol {
     /// Sends a token every 0.1 s and finishes successfully after about 5 s.
     private func trickle(remaining: Int) {
         queue.asyncAfter(deadline: .now() + 0.1) {
-            guard !self.stopped else { return }
+            guard !self.isStopped else { return }
             guard remaining > 0 else {
                 self.client?.urlProtocolDidFinishLoading(self)
                 return
             }
             self.sendToken()
-            if remaining == 50 { Self.onToken?() }
+            if remaining == 50 { self.requestOnToken?() }
             self.trickle(remaining: remaining - 1)
         }
     }
@@ -370,6 +382,12 @@ private final class StubURLProtocol: URLProtocol {
         } else {
             send(Self.event("x"))
         }
+    }
+
+    private var isStopped: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return stopped
     }
 
     private func sendHeaders(_ status: Int) {
