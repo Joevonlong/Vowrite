@@ -215,14 +215,19 @@ public struct ModeConfig {
             mode.polishLevel = mode.polishLevel ?? (mode.id == currentID ? selected : fallback)
             mode.polishEnabled = mode.polishLevel != .raw
         }
-        usesSceneRules = mobile && !mode.isTranslation && mode.polishEnabled && mode.polishLevel != .raw
+        let desktopLevel = mobile || mode.isTranslation ? nil : mode.macPolishLevel
+        if let desktopLevel {
+            mode.polishLevel = desktopLevel
+            mode.polishEnabled = desktopLevel != .raw
+        }
+        usesSceneRules = (mobile || desktopLevel != nil) && !mode.isTranslation && mode.polishEnabled && mode.polishLevel != .raw
         let legacyTemplate = mode.polishLevel == nil || (mode.isBuiltin && mode.writingScene == nil)
-        expandsVariables = !mode.isTranslation && (!mobile || legacyTemplate)
+        expandsVariables = !mode.isTranslation && (mobile ? legacyTemplate : desktopLevel == nil)
         self.polishEnabled = mode.polishEnabled
         self.polishModel = mode.polishModel
         self.sttModel = mode.sttModel
         self.language = mode.language
-        if mobile {
+        if mobile || desktopLevel != nil {
             (self.systemPrompt, self.userPrompt) = ScenePrompt.sections(
                 for: mode, level: .smooth,
                 preferences: mode.isTranslation ? "" : store.string(forKey: StorageKeys.promptUserPrompt) ?? ""

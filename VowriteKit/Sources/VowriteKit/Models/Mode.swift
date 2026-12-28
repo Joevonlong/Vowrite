@@ -12,6 +12,38 @@ public struct Mode: Identifiable, Codable, Equatable {
 
     // Polish settings
     public var polishLevel: PolishLevel?
+    // Imported mobile levels never opt a desktop scene into new prompt rules.
+    public private(set) var macPolishLevel: PolishLevel?
+
+    public mutating func selectMacLevel(_ level: PolishLevel) {
+        guard !isTranslation else { return }
+        macPolishLevel = level
+        polishEnabled = level != .raw // Also respected by older Mac versions.
+    }
+
+    public mutating func restoreMacWritingStyle(opened: Mode) {
+        macPolishLevel = nil
+        polishEnabled = opened.macPolishLevel != nil || opened.polishEnabled
+    }
+
+    public func macCopy(name: String) -> Mode {
+        var copy = Mode(id: UUID(), name: name, icon: icon, isBuiltin: false,
+                        sttModel: sttModel, language: language, polishEnabled: polishEnabled,
+                        polishModel: polishModel, systemPrompt: systemPrompt, userPrompt: userPrompt,
+                        temperature: temperature, autoPaste: autoPaste, outputStyleId: outputStyleId,
+                        shortcutIndex: nil, isTranslation: isTranslation, targetLanguage: targetLanguage)
+        copy.polishLevel = polishLevel
+        copy.macPolishLevel = macPolishLevel
+        return copy
+    }
+
+    public var hasMacTemplateVariables: Bool {
+        guard !isTranslation else { return false }
+        return ["{clipboard}", "{text}", "{selected}"].contains {
+            systemPrompt.contains($0) || userPrompt.contains($0)
+        }
+    }
+
     public var polishEnabled: Bool   // false = pure transcription, no AI polish
     public var polishModel: String?  // nil = use global default
     public var systemPrompt: String
@@ -73,7 +105,7 @@ public struct Mode: Identifiable, Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case id, name, icon, isBuiltin
         case sttModel, language
-        case polishLevel, polishEnabled, polishModel, systemPrompt, userPrompt, temperature, autoPaste
+        case polishLevel, macPolishLevel, polishEnabled, polishModel, systemPrompt, userPrompt, temperature, autoPaste
         case outputStyleId
         case shortcutIndex
         case isTranslation, targetLanguage
@@ -88,6 +120,7 @@ public struct Mode: Identifiable, Codable, Equatable {
         self.sttModel = try c.decodeIfPresent(String.self, forKey: .sttModel)
         self.language = try c.decodeIfPresent(String.self, forKey: .language)
         polishLevel = try? c.decode(PolishLevel.self, forKey: .polishLevel)
+        macPolishLevel = try? c.decode(PolishLevel.self, forKey: .macPolishLevel)
         self.polishEnabled = try c.decode(Bool.self, forKey: .polishEnabled)
         self.polishModel = try c.decodeIfPresent(String.self, forKey: .polishModel)
         self.systemPrompt = try c.decode(String.self, forKey: .systemPrompt)

@@ -4,6 +4,17 @@ import VowriteKit
 typealias PersonalizationPageView = WritingPageView
 
 extension Mode {
+    var macDisplayedLevel: PolishLevel? {
+        polishEnabled ? macPolishLevel : .raw
+    }
+
+    var macLevelTitle: String {
+        guard let level = macDisplayedLevel else {
+            return interfaceText("沿用原来的写法", "Keep previous writing style")
+        }
+        return interfaceText(level.title, level.label(chinese: false))
+    }
+
     var macTitle: String {
         guard isBuiltin else { return name }
         let names = ["Dictation": "听写", "Clean": "通顺", "Email": "邮件", "Chat": "消息",
@@ -87,7 +98,7 @@ struct WritingPageView: View {
                     Spacer()
                     if mode.isTranslation {
                         Text(interfaceText("译成", "Into ") + (SupportedLanguage(rawValue: mode.targetLanguage ?? "") ?? .en).settingsName)
-                    } else { Text(mode.polishEnabled ? interfaceText("润色", "Polish") : interfaceText("原样", "As is")) }
+                    } else { Text(mode.macLevelTitle) }
                     if index < 9 { Text("⌃\(index + 1)").monospaced() }
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
@@ -99,23 +110,7 @@ struct WritingPageView: View {
     }
 
     private func duplicateMode(_ mode: Mode) {
-        var copy = Mode(
-            id: UUID(),
-            name: mode.macTitle + interfaceText(" 副本", " Copy"),
-            icon: mode.icon,
-            isBuiltin: false,
-            sttModel: mode.sttModel,
-            language: mode.language,
-            polishEnabled: mode.polishEnabled,
-            polishModel: mode.polishModel,
-            systemPrompt: mode.systemPrompt,
-            userPrompt: mode.userPrompt,
-            temperature: mode.temperature,
-            autoPaste: mode.autoPaste,
-            outputStyleId: mode.outputStyleId,
-            shortcutIndex: nil, isTranslation: mode.isTranslation, targetLanguage: mode.targetLanguage
-        )
-        copy.polishLevel = mode.polishLevel
+        let copy = mode.macCopy(name: mode.macTitle + interfaceText(" 副本", " Copy"))
         withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
             modeManager.addMode(copy)
         }

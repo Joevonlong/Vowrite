@@ -130,7 +130,7 @@ struct ModeEditorSheet: View {
                     if tooLong {
                         Text(interfaceText("请缩短到 12 字以内才能保存", "Shorten to 12 characters to save")).foregroundStyle(VW.Colors.Status.error)
                     }
-                    if !draft.isTranslation { ScenePolishControl(mode: $draft) }
+                    if !draft.isTranslation { ScenePolishControl(mode: $draft, opened: baseline, isNew: isNew) }
                     promptEditor(requiresPrompt ? interfaceText("想写成什么样（必填）", "How it should read (required)") : interfaceText("完整提示词", "Full prompt"), text: $draft.systemPrompt)
                     DisclosureGroup(interfaceText("高级", "Advanced")) {
                         SettingsSection(icon: "arrow.triangle.branch", title: interfaceText("场景类型", "Mode Type")) {
@@ -145,6 +145,8 @@ struct ModeEditorSheet: View {
                                         }
                                         // Translation always requires the LLM step
                                         draft.polishEnabled = true
+                                    } else if let level = draft.macPolishLevel {
+                                        draft.selectMacLevel(level)
                                     }
                                 }
                             ))
@@ -312,8 +314,53 @@ struct ModeEditorSheet: View {
 
 private struct ScenePolishControl: View {
     @Binding var mode: Mode
+    let opened: Mode
+    let isNew: Bool
+
+    private var caption: String {
+        switch mode.macDisplayedLevel {
+        case .raw: interfaceText("呃，明天下午三点，不对，四点开会", "um, meeting tomorrow at three, no, four")
+        case .light: interfaceText("明天下午四点开会。", "Meeting tomorrow at four.")
+        case .smooth: interfaceText("明天下午四点开会，请准时。", "The meeting is tomorrow at 4 pm. Please be on time.")
+        case .rewrite: interfaceText("会议定在明天下午四点，请准时参加。", "Our meeting is set for 4 pm tomorrow. Please arrive on time.")
+        case nil: isNew ? interfaceText("未选择档位时使用原有润色规则", "Without a level, the original polish rules apply.") : mode.macLevelTitle
+        }
+    }
 
     var body: some View {
-        Toggle(interfaceText("启用润色", "Enable polish"), isOn: $mode.polishEnabled)
+        VStack(alignment: .leading, spacing: VW.Spacing.sm) {
+            Text(interfaceText("改动多少", "How much to change"))
+            HStack(spacing: VW.Spacing.xs) {
+                ForEach(PolishLevel.allCases, id: \.self) { level in
+                    let selected = mode.macDisplayedLevel == level
+                    Button { mode.selectMacLevel(level) } label: {
+                        Text(interfaceText(level.title, level.label(chinese: false)))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, VW.Spacing.sm)
+                            .background(selected ? VW.Colors.Ink.fill : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: VW.Radius.control))
+                            .foregroundStyle(selected ? VW.Colors.Ink.onFill : VW.Colors.Text.primary)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            .padding(VW.Spacing.xs)
+            .background(VW.Colors.Surface.secondary, in: RoundedRectangle(cornerRadius: VW.Radius.control))
+            Text(caption).foregroundStyle(VW.Colors.Text.secondary)
+            if mode.macPolishLevel != nil {
+                Button(interfaceText("沿用原来的写法", "Keep previous writing style")) {
+                    mode.restoreMacWritingStyle(opened: opened)
+                }.buttonStyle(.link)
+            }
+            if mode.hasMacTemplateVariables {
+                Text(mode.macPolishLevel == nil
+                     ? interfaceText("选一档后，{text} 这类变量不再替换", "Choosing a level stops replacing variables like {text}.")
+                     : interfaceText("更改档位后，模板变量会当作普通文字，不再替换。",
+                                     "Changing the level will treat template variables as plain text."))
+                    .font(.callout).foregroundStyle(VW.Colors.Text.secondary)
+            }
+        }
     }
 }
