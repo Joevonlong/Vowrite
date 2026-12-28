@@ -75,6 +75,10 @@ Types:
 cd VowriteMac && swift build
 ```
 
+### Project Tracking and CI
+
+Track release progress in GitHub Projects. CI runs on GitHub Actions; continue to run the full local test suite as before, and do not skip it because CI passes.
+
 ---
 
 ## Phase 2: Testing

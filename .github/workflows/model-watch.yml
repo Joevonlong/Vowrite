@@ -40,7 +40,7 @@ jobs:
       MINIMAX_INTL_API_KEY: ${{ secrets.MINIMAX_INTL_API_KEY }}
       MINIMAX_CN_API_KEY: ${{ secrets.MINIMAX_CN_API_KEY }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Run offline model-watch regression tests
         run: python3 ops/scripts/tests/test_model_watch.py
