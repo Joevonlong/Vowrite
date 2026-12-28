@@ -49,7 +49,7 @@ Vowrite 是一款轻量级 macOS 菜单栏应用（+ iOS 键盘），将你的�
 | 🧠 | **自动学词** | 从你的修改中学习——自动将纠正的词汇加入词库 |
 | 🎨 | **录音指示器** | 5 种内置预设：Classic Bar、Orb Pulse、Ripple Ring、Spectrum Arc、Minimal Dot；macOS 另有 80 种 Voice Bar 效果 *(Beta)* |
 | 🔊 | **声音反馈** | 开始、成功、错误的音效提示 |
-| ⌨️ | **自定义快捷键** | 默认 `⌥ 空格`，可自由配置 |
+| ⌨️ | **自定义快捷键** | macOS 听写与翻译快捷键因版本而异，见[快速开始](#设置)。 |
 | 📊 | **历史与统计** | 浏览历史记录，追踪节省时间和每分钟字数 |
 | 📱 | **iOS 键盘** | 作为系统级键盘扩展的语音输入 |
 
@@ -75,6 +75,8 @@ Vowrite 使用自签名证书签名，未经 Apple 公证。在 macOS 14 上，�
 
 Beta 发布在同一个 [Releases](https://github.com/Joevonlong/Vowrite/releases) 页面，标记为 **Pre-release**，不是默认下载，想尝鲜时再到该页面选择。Beta 的新内容：
 
+macOS 上，v0.3.0.0-beta.3 默认用 `⌃⇧Space` 听写、`⌃⌥⇧Space` 翻译。在 v0.2.3.0 上安装 beta.3 会保留已保存的自定义快捷键；只有对应键位没有保存自定义值时才使用 Beta 默认值。
+
 - 录音指示器新增 80 种内置 Voice Bar 效果，与原有的五种样式并存
 - 全新的自适应单色菜单栏图标，录音条更紧凑
 - 修复：缺少 macOS 辅助功能权限时，粘贴失败会明确提示（文字保留在历史记录中），不再被误报为成功
@@ -99,7 +101,7 @@ swift build        # 仅编译
 1. 启动 Vowrite — 菜单栏出现 🎤 图标
 2. 打开 **设置** → 选择预设或输入 API Key（⭐ 推荐：[Groq](https://console.groq.com/keys) 转录 + [DeepSeek](https://platform.deepseek.com/api_keys) 润色）
 3. 授权 **麦克风** 和 **辅助功能** 权限
-4. 按 `⌥ 空格` 开始录音，再按一次停止
+4. 稳定版 v0.2.3.0：按 `⌥ 空格` 开始听写，按 `⌥⇧Space` 开始翻译。Beta v0.3.0.0-beta.3：按 `⌃⇧Space` 开始听写，按 `⌃⌥⇧Space` 开始翻译。两种录音都按听写快捷键停止；可在“Settings → General → Keyboard Shortcuts”自定义两键。
 5. 文字自动插入到光标位置 ✨
 
 ## 🔌 支持的服务商

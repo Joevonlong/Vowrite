@@ -49,7 +49,7 @@ Nicht mehr tippen. Einfach sprechen.
 | 🧠 | **Auto-Wörterbuch** | Lernt aus deinen Korrekturen — fügt korrigierte Wörter automatisch hinzu |
 | 🎨 | **Aufnahme-Indikator** | 5 eingebaute Voreinstellungen: Classic Bar, Orb Pulse, Ripple Ring, Spectrum Arc, Minimal Dot — plus 80 Voice-Bar-Effekte unter macOS *(Beta)* |
 | 🔊 | **Klang-Feedback** | Akustische Signale für Start, Erfolg und Fehler |
-| ⌨️ | **Eigenes Tastenkürzel** | Standard: `⌥ Leertaste` — frei konfigurierbar |
+| ⌨️ | **Eigenes Tastenkürzel** | Die macOS-Tastenkürzel fürs Diktat und Übersetzen unterscheiden sich je nach Version; siehe [Schnellstart](#einrichtung). |
 | 📊 | **Verlauf & Statistik** | Vergangene Diktate durchsuchen, gesparte Zeit und Wörter-pro-Minute verfolgen |
 | 📱 | **iOS-Tastatur** | Spracheingabe als systemweite Tastaturerweiterung |
 
@@ -75,6 +75,8 @@ Vowrite ist mit einem selbstsignierten Zertifikat signiert und wird nicht von Ap
 
 Die Beta liegt auf derselben [Releases](https://github.com/Joevonlong/Vowrite/releases)-Seite und ist als **Pre-release** markiert. Sie ist nicht der Standard-Download — wähle sie dort nur, wenn du sie ausprobieren möchtest. Neu in der Beta:
 
+Unter macOS sind in v0.3.0.0-beta.3 `⌃⇧Space` fürs Diktat und `⌃⌥⇧Space` zum Übersetzen voreingestellt. Bei der Installation von beta.3 über v0.2.3.0 bleiben gespeicherte eigene Tastenkürzel erhalten; Beta-Defaults gelten nur, wenn für das jeweilige Kürzel kein eigener Wert gespeichert ist.
+
 - 80 eingebaute Voice-Bar-Effekte für den Aufnahme-Indikator, zusätzlich zu den fünf bisherigen Stilen
 - Neues adaptives einfarbiges Menüleisten-Logo und eine kompaktere Aufnahmeleiste
 - Fix: Fehlt die macOS-Bedienungshilfen-Berechtigung, wird ein fehlgeschlagenes Einfügen jetzt gemeldet (der Text bleibt im Verlauf), statt stillschweigend als Erfolg zu gelten
@@ -99,7 +101,7 @@ swift build        # nur kompilieren
 1. Starte Vowrite — es erscheint als 🎤 in der Menüleiste
 2. Öffne **Einstellungen** → wähle eine Voreinstellung oder gib deine API-Keys ein (⭐ empfohlen: [Groq](https://console.groq.com/keys) STT + [DeepSeek](https://platform.deepseek.com/api_keys) Polish)
 3. Erteile **Mikrofon**- und **Bedienungshilfen**-Berechtigungen
-4. Drücke `⌥ Leertaste` zum Starten der Aufnahme, erneut zum Stoppen
+4. Stabile v0.2.3.0: `⌥ Leertaste` startet das Diktat; `⌥⇧Leertaste` startet die Übersetzung. Beta v0.3.0.0-beta.3: `⌃⇧Space` startet das Diktat; `⌃⌥⇧Space` startet die Übersetzung. Beide Aufnahmen stoppst du mit der Diktat-Tastenkombination. Beide Tastenkombinationen lassen sich unter Settings → General → Keyboard Shortcuts ändern.
 5. Text wird automatisch an der Cursor-Position eingefügt ✨
 
 ## 🔌 Unterstützte Anbieter

@@ -26,11 +26,11 @@
 ---
 
 <p align="center">
-  <a href="https://vowrite.com"><img src="docs/media/H-01/H-01.readme.webp" alt="Vowrite demo: press ⌃⇧Space, speak, and clean text appears at your cursor" width="720"></a>
+  <a href="https://vowrite.com"><img src="docs/media/H-01/H-01.readme.webp" alt="Vowrite menu-bar demo" width="720"></a>
 </p>
 
 <p align="center">
-  <a href="https://vowrite.com/#overview">▶ Watch the 80-second overview on vowrite.com</a>
+  <a href="https://vowrite.com/#overview">▶ Watch the 80-second overview on vowrite.com</a><br>Beta v0.3.0.0-beta.3 default: `⌃⇧Space` to dictate.
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@ No more typing. Just speak.
 | 🧠 | **Auto Dictionary** | Learns from your corrections — auto-adds words you fix to the dictionary |
 | 🎨 | **Recording Indicator** | 5 built-in presets: Classic Bar, Orb Pulse, Ripple Ring, Spectrum Arc, Minimal Dot — plus 80 Voice Bar effects on macOS *(beta)* |
 | 🔊 | **Sound Feedback** | Audio cues for start, success, and error states |
-| ⌨️ | **Custom Hotkey** | Default: `⌃⇧Space` — fully configurable |
+| ⌨️ | **Custom Hotkey** | macOS dictation and translation shortcuts vary by release; see [Quick Start](#setup). |
 | 📊 | **History & Stats** | Browse past dictations, track time saved and words-per-minute |
 | 📱 | **iOS Keyboard** | Voice input as a system-wide keyboard extension |
 
@@ -83,6 +83,8 @@ Vowrite is signed with a self-signed certificate and is not notarized by Apple. 
 
 The beta is published on the same [Releases](https://github.com/Joevonlong/Vowrite/releases) page, marked **Pre-release** — it is not the default download, so pick it there only if you want to try it. What's new in the beta:
 
+On macOS, v0.3.0.0-beta.3 defaults to `⌃⇧Space` for dictation and `⌃⌥⇧Space` for translation. When beta.3 is installed over v0.2.3.0, saved custom shortcuts are retained; beta defaults apply only where no custom value is stored.
+
 - 80 built-in Voice Bar effects for the recording indicator, alongside the five existing styles
 - A new adaptive monochrome menu-bar logo and a more compact recording bar
 - Fix: when macOS Accessibility permission is missing, a failed paste is now reported (and the text stays in History) instead of being silently treated as success
@@ -107,7 +109,7 @@ Open `VowriteIOS/VowriteIOS.xcodeproj` in Xcode. The project does not preset a d
 1. Launch Vowrite — it appears in the menu bar as 🎤
 2. Open **Settings** → pick a preset or enter your API keys (⭐ recommended: [Groq](https://console.groq.com/keys) STT + [DeepSeek](https://platform.deepseek.com/api_keys) Polish)
 3. Grant **Microphone** and **Accessibility** permissions when prompted
-4. Press `⌃⇧Space` to start recording, press again to stop
+4. Stable v0.2.3.0: `⌥Space` starts dictation; `⌥⇧Space` starts translation. Beta v0.3.0.0-beta.3: `⌃⇧Space` starts dictation; `⌃⌥⇧Space` starts translation. In both versions, press the dictation shortcut to stop either recording. Both shortcuts are configurable in Settings → General → Keyboard Shortcuts.
 5. Text is automatically inserted at your cursor ✨
 
 ## 🔌 Supported Providers
