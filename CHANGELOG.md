@@ -13,6 +13,7 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 
 ### Added
 
+- **Daily dictation totals on Mac** start at zero on first launch after the update. Chinese and Japanese characters count individually, other languages by word. Existing history is preserved and used for on-device word frequency analysis.
 - **Cancel while processing**: Esc now cancels transcription, polish or translation as well as recording. Vowrite takes over Esc only while it is working and returns it afterwards.
 - If a translation fails, Vowrite pastes nothing by itself and offers two buttons: Retry, and Insert original.
 - A "Groq only" preset covers speech and polish with one key.

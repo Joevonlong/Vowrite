@@ -88,7 +88,9 @@ final class RecordingDeliveryTests: XCTestCase {
                     pair.store.duringPublish = nil
                     pair.poll(request)
                 }
-                let published = ledger.publish(outcome, from: request.source, mailbox: pair.service, raw: raw, duration: 1)
+                let stop = try XCTUnwrap(RecordingRequest.latest(in: pair.store)?.stopTime)
+                let stamp = request.stamp(in: pair.store, at: stop)
+                let published = ledger.publish(outcome, from: request.source, mailbox: pair.service, raw: raw, duration: 1, stamp: stamp)
                 XCTAssertEqual(published, .done(output, warning: nil))
                 XCTAssertNil(pair.service.publish(.cancelled, from: request.source))
                 XCTAssertNil(pair.poll(request))
@@ -97,6 +99,8 @@ final class RecordingDeliveryTests: XCTestCase {
                     RecordingLedger(file: pair.file).account(mailbox: pair.service) { pair.saved.append($0) }
                 }
                 XCTAssertEqual(pair.saved.map(\.polishedText), [output])
+                XCTAssertEqual(pair.saved.first?.stamp?.id, request.source.id)
+                XCTAssertEqual(pair.saved.first?.stamp?.day, StatsSnapshot.day())
             }
         }
     }
@@ -1350,7 +1354,7 @@ extension RecordingDeliveryTests {
                 let ledger = RecordingLedger(file: pair.file)
                 await withCheckedContinuation { done in
                     retry.run({ _, _ in (.transcript("Done"), "original") }, owns: { true }) { outcome, raw, duration in
-                        ledger.publish(outcome, from: live.source, mailbox: pair.service, raw: raw, duration: duration)
+                        ledger.publish(outcome, from: live.source, mailbox: pair.service, raw: raw, duration: duration, stamp: retry.stamp)
                         done.resume()
                     }
                 }
@@ -1362,6 +1366,7 @@ extension RecordingDeliveryTests {
                 }
                 XCTAssertEqual(pair.inserts, ["Done"])
                 XCTAssertEqual(pair.saved.map(\.rawTranscript), ["original"])
+                XCTAssertEqual(pair.saved.first?.stamp?.id, old.source.id)
             }
             XCTAssertFalse(retry.resume(next))
             XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))

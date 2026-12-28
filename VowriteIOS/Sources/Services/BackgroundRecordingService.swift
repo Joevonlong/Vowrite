@@ -577,6 +577,7 @@ final class BackgroundRecordingService: ObservableObject {
 
     private func stopRecording(_ session: Session, at stop: UInt64) {
         guard processing == nil else { return }
+        let stamp = session.request.stamp(in: VowriteStorage.defaults, at: stop)
         let initial = fileLock.withLock { boundary.seal(before: stop, now: DispatchTime.now().uptimeNanoseconds) }
         guard initial != .cancelled else { finish(session, .cancelled); return }
         let request = session.request
@@ -634,16 +635,16 @@ final class BackgroundRecordingService: ObservableObject {
                     return try await session.polish.execute(transcript: text, modeConfig: mode, promptContext: session.context)
                 }
             )
-            finish(session, outcome, raw: raw, duration: duration)
+            finish(session, outcome, raw: raw, duration: duration, stamp: stamp)
         }
     }
 
-    private func finish(_ session: Session, _ outcome: RecordingMailbox.Outcome, raw: String = "", duration: TimeInterval = 0) {
+    private func finish(_ session: Session, _ outcome: RecordingMailbox.Outcome, raw: String = "", duration: TimeInterval = 0, stamp: RecordingStamp? = nil) {
         guard active?.source == session.source else { return }
         if isRecording { closeRecording() }
         let terminal = owns(session) ? outcome : .cancelled
         if let mailbox = Self.mailbox {
-            let published = ledger.publish(terminal, from: session.source, mailbox: mailbox, raw: raw, duration: duration)
+            let published = ledger.publish(terminal, from: session.source, mailbox: mailbox, raw: raw, duration: duration, stamp: stamp)
             if case let .done(text, _)? = published {
                 generated.send((session.source.intent, text))
                 account()

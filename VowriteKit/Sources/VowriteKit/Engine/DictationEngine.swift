@@ -153,15 +153,10 @@ public final class DictationEngine: ObservableObject {
     }
 
     // MARK: Stats
-    public var totalDictationTime: TimeInterval {
-        VowriteStorage.defaults.double(forKey: "totalDictationTime")
-    }
-    public var totalWords: Int {
-        VowriteStorage.defaults.integer(forKey: "totalWords")
-    }
-    public var totalDictations: Int {
-        VowriteStorage.defaults.integer(forKey: "totalDictations")
-    }
+    private var stamp: RecordingStamp?
+    public var totalDictationTime: TimeInterval { DictationStats.shared.latest.total.seconds }
+    public var totalWords: Int { DictationStats.shared.latest.total.words }
+    public var totalDictations: Int { DictationStats.shared.latest.total.dictations }
 
     /// External override for polishEnabled. nil = use Mode default.
     /// Used by keyboard extension's temporary AI toggle.
@@ -181,14 +176,6 @@ public final class DictationEngine: ObservableObject {
         self.permissions = permissions
         self.overlay = overlay
         self.feedback = feedback
-    }
-
-    private func updateStats(duration: TimeInterval, text: String) {
-        let wordCount = text.split(separator: " ").count + text.split(separator: "\u{3000}").count
-        VowriteStorage.defaults.set(totalDictationTime + duration, forKey: "totalDictationTime")
-        VowriteStorage.defaults.set(totalWords + wordCount, forKey: "totalWords")
-        VowriteStorage.defaults.set(totalDictations + 1, forKey: "totalDictations")
-        objectWillChange.send()
     }
 
     public func toggleRecording() {
@@ -300,6 +287,7 @@ public final class DictationEngine: ObservableObject {
         recordingTimer?.invalidate()
         levelTimer?.invalidate()
 
+        let ended = RecordingStamp()
         let wasSilent = audioEngine.wasSilent
         let hadWriteFailures = audioEngine.hadWriteFailures
         guard let audioURL = audioEngine.stopRecording() else {
@@ -340,12 +328,15 @@ public final class DictationEngine: ObservableObject {
             return
         }
 
+        stamp = ended
         processAudio(.audio(audioURL), modeConfig: effectiveModeConfig)
     }
 
     private enum Input { case audio(URL), translation(String) }
 
     private func processAudio(_ input: Input, modeConfig: ModeConfig) {
+        let recording = stamp
+        let seconds = recordingDuration
         state = .processing
         if interactive != nil {
             autoPasteOnTimeout = modeConfig.autoPaste
@@ -501,7 +492,7 @@ public final class DictationEngine: ObservableObject {
                 saveRecord(rawTranscript, finalText, output.translation)
 
                 // Step 6: Update stats
-                updateStats(duration: recordingDuration, text: finalText)
+                if let recording { DictationStats.shared.record(recording, text: finalText, duration: seconds) }
 
                 // Step 7: Success feedback (or polish/translate-failed / paste-failed warning)
                 speculativePolish.reset()
@@ -682,7 +673,7 @@ public final class DictationEngine: ObservableObject {
             stopWaiting()
             if snapshot.phase != .cancelled && snapshot.phase != .moved {
                 saveRecord(snapshot.text, text, false)
-                updateStats(duration: recordingDuration, text: text)
+                if let stamp { DictationStats.shared.record(stamp, text: text, duration: recordingDuration) }
             }
             lastResult = text
             if action == .timeout && !forceAutoPaste && !autoPasteOnTimeout {

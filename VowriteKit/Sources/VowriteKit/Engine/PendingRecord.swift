@@ -10,8 +10,10 @@ public struct PendingRecord: Codable {
     public let polishedText: String
     public let duration: TimeInterval
     public let createdAt: Date
+    public let stamp: RecordingStamp? // Only for the receipt ledger, never imported into history.
 
-    public init(rawTranscript: String, polishedText: String, duration: TimeInterval) {
+    public init(rawTranscript: String, polishedText: String, duration: TimeInterval, stamp: RecordingStamp? = nil) {
+        self.stamp = stamp
         self.id = UUID()
         self.rawTranscript = rawTranscript
         self.polishedText = polishedText

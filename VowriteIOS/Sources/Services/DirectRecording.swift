@@ -187,6 +187,7 @@ final class DirectAudio {
     private let speechProvider = APIConfig.sttProvider
     private let polishProvider = APIConfig.polishProvider
     let file: URL
+    let stamp: RecordingStamp
     let voiced: TimeInterval?
     let duration: TimeInterval
     private(set) var raw: String?
@@ -196,7 +197,8 @@ final class DirectAudio {
     private var deadline: ContinuousClock.Instant?
     private var waiting = false
 
-    init(_ request: RecordingRequest, file: URL, audio: DirectAudio) {
+    init(_ request: RecordingRequest, file: URL, audio: DirectAudio, stamp: RecordingStamp? = nil) {
+        self.stamp = stamp ?? RecordingStamp(id: request.source.id)
         self.request = request
         originalMode = request.mode
         self.file = file
@@ -383,6 +385,7 @@ final class DirectAudio {
     private var audio: DirectAudio?
     private var since: TimeInterval = 0
     private var micLost = false
+    private var ended: RecordingStamp?
     private var retry: RecordingRetry?
     private var result: Result?
 
@@ -463,6 +466,7 @@ final class DirectAudio {
     /// The user finished speaking.
     func stop() {
         guard phase == .recording else { return }
+        ended = RecordingStamp(id: request.source.id)
         phase = .stopping
         since = now()
     }
@@ -499,6 +503,7 @@ final class DirectAudio {
     }
 
     private func finish() {
+        if ended == nil { ended = RecordingStamp(id: request.source.id) }
         phase = .closing
         closeMic { [weak self] in self?.process() }
     }
@@ -518,7 +523,7 @@ final class DirectAudio {
         guard phase == .processing else { return }
         guard audible else { return end(.cancelled, "", 0) }
         guard let url = try? audio.write(in: directory) else { return end(.failure("Unknown error"), "", 0) }
-        retry = RecordingRetry(request, file: url, audio: audio)
+        retry = RecordingRetry(request, file: url, audio: audio, stamp: ended)
         run()
     }
 
@@ -542,7 +547,7 @@ final class DirectAudio {
         let payload = outcome.payload(for: request.source.intent)
         var record: PendingRecord?
         if case .done(let text, _) = payload {
-            record = PendingRecord(rawTranscript: raw, polishedText: text, duration: duration)
+            record = PendingRecord(rawTranscript: raw, polishedText: text, duration: duration, stamp: retry?.stamp)
         }
         result = Result(payload: payload, record: record)
     }

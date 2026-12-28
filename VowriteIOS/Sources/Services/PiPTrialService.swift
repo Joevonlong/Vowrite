@@ -254,6 +254,7 @@ import VowriteKit
     /// nil means the microphone was lost. What was said until then is still used.
     private func stop(_ job: Job, at requested: UInt64?) {
         guard processing == nil else { return }
+        let stamp = job.request.stamp(in: store, at: requested)
         if requested != nil { RecordingDiagnostic.record(.user, job.request.source.id) }
         session.cancelRecovery()
         // Without Picture in Picture the app could be suspended once the microphone is off.
@@ -283,7 +284,7 @@ import VowriteKit
             guard let file = try? audio.write(in: FileManager.default.temporaryDirectory) else {
                 return finish(job, .failure("Unknown error"))
             }
-            retry = RecordingRetry(job.request, file: file, audio: audio)
+            retry = RecordingRetry(job.request, file: file, audio: audio, stamp: stamp)
             run(job)
         }
     }
@@ -305,7 +306,7 @@ import VowriteKit
         guard isCurrent(job) else { return }
         _ = closeMic()
         if let mailbox {
-            let result = ledger.publish(owns(job) ? outcome : .cancelled, from: job.request.source, mailbox: mailbox, raw: raw, duration: duration)
+            let result = ledger.publish(owns(job) ? outcome : .cancelled, from: job.request.source, mailbox: mailbox, raw: raw, duration: duration, stamp: retry?.stamp)
             if let result { RecordingDiagnostic.result(result, job.request.source.id) }
             if case .error(let code) = result, RecordingRetry.eligible(code) {
                 if retry?.keep(for: latest) == false { retry = nil }

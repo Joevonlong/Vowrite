@@ -31,9 +31,10 @@ final class AppState: ObservableObject {
     var hasAPIKey: Bool { engine.hasAPIKey }
 
     // MARK: Stats
-    var totalDictationTime: TimeInterval { engine.totalDictationTime }
-    var totalWords: Int { engine.totalWords }
-    var totalDictations: Int { engine.totalDictations }
+    @Published private(set) var stats = StatsSnapshot()
+    var totalDictationTime: TimeInterval { stats.total.seconds }
+    var totalWords: Int { stats.total.words }
+    var totalDictations: Int { stats.total.dictations }
 
     init() {
         let schema = Schema([DictationRecord.self])
@@ -67,6 +68,8 @@ final class AppState: ObservableObject {
         )
 
         // Forward engine state to AppState for views
+        DictationStats.shared.updates.receive(on: DispatchQueue.main).assign(to: &$stats)
+        DictationStats.shared.refresh()
         engine.$state.assign(to: &$state)
         engine.$audioLevel.assign(to: &$audioLevel)
         engine.$recordingDuration.assign(to: &$recordingDuration)
@@ -102,6 +105,7 @@ final class AppState: ObservableObject {
 
     /// Import pending records written by keyboard extension
     func importPendingRecords() {
+        DictationStats.shared.refresh()
         backgroundService.account()
         let context = ModelContext(modelContainer)
         do {

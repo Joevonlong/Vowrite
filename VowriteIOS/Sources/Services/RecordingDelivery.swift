@@ -139,11 +139,7 @@ extension PendingRecord {
     /// Adds an inserted text to the history and the totals. Call once per insertion.
     func book() {
         PendingRecordStore.save(self)
-        let store = VowriteStorage.defaults
-        let words = polishedText.split(separator: " ").count + polishedText.split(separator: "\u{3000}").count
-        store.set(store.double(forKey: "totalDictationTime") + duration, forKey: "totalDictationTime")
-        store.set(store.integer(forKey: "totalWords") + words, forKey: "totalWords")
-        store.set(store.integer(forKey: "totalDictations") + 1, forKey: "totalDictations")
+        if let stamp { DictationStats.shared.record(stamp, text: polishedText, duration: duration) }
     }
 }
 
@@ -218,6 +214,13 @@ struct RecordingRequest: Codable {
     }
 
     private(set) var stopTime: UInt64?
+    private(set) var stopDay: Int?
+
+    func stamp(in store: UserDefaults, at stop: UInt64?) -> RecordingStamp {
+        if let stop, let live = Self.latest(in: store), live.source == source,
+           live.stopTime == stop, let day = live.stopDay { return RecordingStamp(id: source.id, day: day) }
+        return RecordingStamp(id: source.id)
+    }
     var stopped: Bool { stopTime != nil }
     private static let leaseKey = "vw2.keyboardPulse"
     private static let closedKey = "vw2.closed"
@@ -251,8 +254,10 @@ struct RecordingRequest: Codable {
     func send(to store: UserDefaults, stop: Bool = false, now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> Bool {
         var copy = self
         if stop {
+            let day = StatsSnapshot.day()
             guard let current = Self.live(in: store, now: now), current.source == source else { return false }
             copy.stopTime = current.stopTime ?? now
+            copy.stopDay = current.stopDay ?? day
         } else if let retryOf {
             guard let old = Self.live(in: store, now: now), old.source.id == retryOf,
                   old.source.intent == source.intent else { return false }
@@ -679,13 +684,13 @@ struct EngineRecovery {
     /// Generation succeeds even if the keyboard has already taken the payload.
     @discardableResult func publish(
         _ outcome: RecordingMailbox.Outcome, from source: RecordingMailbox.Source,
-        mailbox: RecordingMailbox, raw: String, duration: TimeInterval
+        mailbox: RecordingMailbox, raw: String, duration: TimeInterval, stamp: RecordingStamp? = nil
     ) -> RecordingMailbox.Payload? {
         // A terminal result alone never extends standby. Only a retained retry can do so.
         lastFinishedID = source.id
         let payload = mailbox.publish(outcome, from: source)
         if case .done(let text, _)? = payload {
-            pending[source.id] = PendingRecord(rawTranscript: raw, polishedText: text, duration: duration)
+            pending[source.id] = PendingRecord(rawTranscript: raw, polishedText: text, duration: duration, stamp: stamp)
             persist()
         }
         return payload
@@ -800,28 +805,7 @@ final class RecordingJournal: @unchecked Sendable {
     init(directory: URL) { file = directory.appendingPathComponent("events.sqlite") }
 
     private func write(_ work: @escaping (Progress) -> Void) {
-        queue.async {
-            let lifetime = Progress(totalUnitCount: 1)
-            #if os(iOS)
-            let done = DispatchSemaphore(value: 0)
-            let writing = DispatchGroup()
-            ProcessInfo.processInfo.performExpiringActivity(withReason: "Recording diagnostics") { expired in
-                defer { done.signal() }
-                if expired {
-                    lifetime.cancel()
-                    // The initial callback may never run. Wait only for work already in flight.
-                    _ = writing.wait(timeout: .now() + .milliseconds(50))
-                } else {
-                    writing.enter()
-                    defer { writing.leave() }
-                    if !lifetime.isCancelled { work(lifetime) }
-                }
-            }
-            done.wait()
-            #else
-            work(lifetime)
-            #endif
-        }
+        queue.asyncExpiring(reason: "Recording diagnostics", work)
     }
 
     private func access(_ lifetime: Progress = Progress(totalUnitCount: 1), recover: Bool = true, _ body: (OpaquePointer) -> Void) {
