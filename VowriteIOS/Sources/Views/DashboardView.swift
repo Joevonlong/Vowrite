@@ -45,8 +45,9 @@ struct DashboardView: View {
                         Text("Say it.\nMake it yours.")
                             .font(.largeTitle.weight(.semibold))
                             .tracking(-1)
-                        Text("Enable voice service, then use the Vowrite keyboard in any app.")
+                        Text(sceneChinese ? "在任何应用里切到 Vowrite 键盘就能说" : "Switch to the Vowrite keyboard in any app and speak.")
                             .foregroundStyle(VW.Colors.Text.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .vwIOSCard()
@@ -121,9 +122,12 @@ struct DashboardView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Label("Voice Service", systemImage: "waveform")
                         .font(.headline)
-                    Text("Keep Vowrite running in background for keyboard recording")
+                    Text(sceneChinese
+                         ? "开着：一点就录，不打断别的声音；不点话筒时麦克风是关的。关着：键盘照样能录，只是慢一点。"
+                         : "On: recording starts at once and other audio keeps playing. The microphone is off until you tap. Off: the keyboard still records, a little slower.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
             }
