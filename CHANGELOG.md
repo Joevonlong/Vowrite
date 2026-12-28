@@ -23,6 +23,7 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 
 ### Changed
 
+- Model and key settings now refresh key status immediately after saving or deleting a provider key.
 - New Mac installations start Chat at Light and Clean, Email, Note and Code Comment at Smooth. Command keeps its template variables. Existing scenes keep their previous behavior.
 
 - First launch now opens setup directly.

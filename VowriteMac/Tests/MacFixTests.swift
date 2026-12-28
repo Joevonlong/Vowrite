@@ -4,6 +4,28 @@ import VowriteKit
 @testable import VowriteMac
 
 final class MacFixUITests: XCTestCase {
+    func testProviderKeyAvailabilityRefreshesWhenConfigurationStaysTheSame() {
+        let configuration = SplitAPIConfiguration.recommended
+        var stored: [APIProvider: String] = [:]
+        let missingBeforeSave = ProviderKeyAvailability(isAvailable: { stored[$0] != nil }, maskedKey: { stored[$0] })
+        XCTAssertEqual(missingBeforeSave.missingProviders(in: configuration), [.groq, .deepseek])
+
+        stored[.groq] = "saved-mask"
+        let afterSave = ProviderKeyAvailability(isAvailable: { stored[$0] != nil }, maskedKey: { stored[$0] })
+        XCTAssertNotEqual(missingBeforeSave, afterSave)
+        XCTAssertEqual(afterSave.missingProviders(in: configuration), [.deepseek])
+
+        stored[.groq] = "replacement-mask"
+        let afterReplace = ProviderKeyAvailability(isAvailable: { stored[$0] != nil }, maskedKey: { stored[$0] })
+        XCTAssertNotEqual(afterSave, afterReplace)
+        XCTAssertEqual(afterReplace.maskedKey(for: .groq), "replacement-mask")
+
+        stored[.groq] = nil
+        let afterDelete = ProviderKeyAvailability(isAvailable: { stored[$0] != nil }, maskedKey: { stored[$0] })
+        XCTAssertNotEqual(afterReplace, afterDelete)
+        XCTAssertEqual(afterDelete.missingProviders(in: configuration), [.groq, .deepseek])
+    }
+
     @MainActor func testConflictDoesNotSave() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["VOWRITE_DISPOSABLE_VM"] == "1",
                           "Hotkey registration must run in a disposable user profile")

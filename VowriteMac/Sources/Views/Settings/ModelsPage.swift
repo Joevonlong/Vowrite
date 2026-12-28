@@ -12,6 +12,7 @@ struct ProviderSections: View {
     var onboarding = false
     var readiness: (Bool) -> Void = { _ in }
     @State private var config = APIConfig.current
+    @State private var keyAvailability: ProviderKeyAvailability?
     @State private var recovery = APIConfig.pendingPresetRecovery
     @State private var plans = APIPresetStore.userPresets
     @State private var selected = APIConfig.activePreset?.id
@@ -25,6 +26,14 @@ struct ProviderSections: View {
     @State private var name = ""
     @State private var deleting: UserAPIPreset?
     private let builtins = VoiceSetup.plans + [.localMLX]
+
+    private var missingKeys: [APIProvider] {
+        keyAvailability?.missingProviders(in: config) ?? config.missingKeys
+    }
+
+    private func hasKey(_ provider: APIProvider) -> Bool {
+        keyAvailability?.hasKey(for: provider) ?? KeyVault.hasKey(for: provider)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: VW.Spacing.section) {
@@ -45,21 +54,21 @@ struct ProviderSections: View {
                             HStack {
                                 Text(provider.settingsName)
                                 Spacer()
-                                Text(KeyVault.maskedKey(for: provider) ?? (config.missingKeys.contains(provider)
+                                Text(keyAvailability?.maskedKey(for: provider) ?? KeyVault.maskedKey(for: provider) ?? (missingKeys.contains(provider)
                                      ? interfaceText("还没填", "Not added") : interfaceText("已登录", "Signed in")))
-                                    .accessibilityLabel(config.missingKeys.contains(provider) ? interfaceText("还没填", "Not added") : interfaceText("已配置", "Configured"))
+                                    .accessibilityLabel(missingKeys.contains(provider) ? interfaceText("还没填", "Not added") : interfaceText("已配置", "Configured"))
                                 Image(systemName: "chevron.right")
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain)
                             .focused($focusedKey, equals: provider)
-                            .fontWeight(onboarding && config.missingKeys.first == provider ? .bold : .regular)
+                            .fontWeight(onboarding && missingKeys.first == provider ? .bold : .regular)
                             .settingsLine()
                     } else { Text(provider.settingsName + interfaceText(" 不需要密钥", " needs no key")).settingsLine() }
                 }
                 if !onboarding {
                     Menu(interfaceText("别的服务商的密钥", "Keys for other providers")) {
                         ForEach(KeyVault.managedProviders.filter { !config.providers.contains($0) }) { provider in
-                            Button(provider.settingsName + (KeyVault.hasKey(for: provider) ? interfaceText("（已存）", " (Saved)") : "")) { key = provider }
+                            Button(provider.settingsName + (hasKey(provider) ? interfaceText("（已存）", " (Saved)") : "")) { key = provider }
                         }
                     }.frame(maxWidth: .infinity, alignment: .trailing).settingsLine()
                 }
@@ -77,8 +86,8 @@ struct ProviderSections: View {
         }
         .disabled(checking)
         .onAppear(perform: reload)
-        .task(id: config.missingKeys.first) {
-            if onboarding { focusedKey = config.missingKeys.first }
+        .task(id: missingKeys.first) {
+            if onboarding { focusedKey = missingKeys.first }
         }
         .sheet(item: $key, onDismiss: reload) { KeyEditor(provider: $0, savedOffline: $savedOffline) }
         .alert(interfaceText("存成我的方案", "Save as my plan"), isPresented: $naming) {
@@ -102,8 +111,8 @@ struct ProviderSections: View {
         VStack(alignment: .leading, spacing: VW.Spacing.md) {
             if let issue = config.settingsIssue {
                 Button(issue.message) { expanded = true }.foregroundStyle(VW.Colors.Status.warning)
-            } else if let first = config.missingKeys.first {
-                let names = config.missingKeys.map(\.settingsName).joined(separator: interfaceText("、", ", "))
+            } else if let first = missingKeys.first {
+                let names = missingKeys.map(\.settingsName).joined(separator: interfaceText("、", ", "))
                 Label(interfaceText("还没填 \(names) 的密钥", "Missing keys: \(names)"), systemImage: "exclamationmark.triangle")
                     .foregroundStyle(VW.Colors.Status.warning)
                 Button(interfaceText("填密钥", "Add key")) { key = first }.buttonStyle(SettingsPrimaryButton())
@@ -175,13 +184,23 @@ struct ProviderSections: View {
     }
 
     private func reload() {
-        config = APIConfig.current
+        let current = APIConfig.current
+        config = current
+        let availability = ProviderKeyAvailability(
+            isAvailable: { provider in
+                if current.stt.provider == provider { return current.stt.hasKey }
+                if current.polish.provider == provider { return current.polish.hasKey }
+                return KeyVault.hasKey(for: provider)
+            },
+            maskedKey: KeyVault.maskedKey
+        )
+        keyAvailability = availability
         let active = APIConfig.activePreset
-        selected = active?.configuration == config ? active?.id : APIPresetStore.matchingPreset(for: config)?.id
+        selected = active?.configuration == current ? active?.id : APIPresetStore.matchingPreset(for: current)?.id
         recovery = APIConfig.pendingPresetRecovery
         plans = APIPresetStore.userPresets
         result = nil
-        readiness(config.settingsIssue == nil && config.missingKeys.isEmpty)
+        readiness(current.settingsIssue == nil && availability.missingProviders(in: current).isEmpty)
     }
 
     private func apply(_ value: SplitAPIConfiguration, _ id: String?) {
@@ -218,5 +237,23 @@ struct ProviderSections: View {
                 if snapshot == APIConfig.current { result = checkMessage(error) }
             }
         }
+    }
+}
+
+struct ProviderKeyAvailability: Equatable {
+    private let availableProviders: Set<APIProvider>
+    private let maskedKeys: [APIProvider: String]
+
+    init(isAvailable: (APIProvider) -> Bool, maskedKey: (APIProvider) -> String?) {
+        availableProviders = Set(APIProvider.allCases.filter(isAvailable))
+        maskedKeys = Dictionary(uniqueKeysWithValues: APIProvider.allCases.compactMap { provider in
+            maskedKey(provider).map { (provider, $0) }
+        })
+    }
+
+    func maskedKey(for provider: APIProvider) -> String? { maskedKeys[provider] }
+    func hasKey(for provider: APIProvider) -> Bool { availableProviders.contains(provider) }
+    func missingProviders(in configuration: SplitAPIConfiguration) -> [APIProvider] {
+        configuration.providers.filter { $0.requiresAPIKey && !hasKey(for: $0) }
     }
 }
