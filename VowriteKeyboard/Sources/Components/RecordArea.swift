@@ -55,7 +55,7 @@ struct VoicePanel: View {
             } else {
                 busy
             }
-            touchLayer(enabled: !pencil.dragging && message == nil && [.ready, .listening].contains(state.stage))
+            touchLayer(enabled: !pencil.dragging && message == nil && (state.stage == .ready || canFinish))
         }
         .onChange(of: touching) { _, touching in
             // Wait a turn, so a normal end always runs first.
@@ -72,7 +72,7 @@ struct VoicePanel: View {
             if stage != .ready { hint = nil }
             switch touch {
             case .mic(let press) where press.isHolding && stage != .preparing && stage != .listening: touch = .ignored
-            case .finish where stage != .listening: touch = .ignored
+            case .finish where !canFinish: touch = .ignored
             default: break
             }
         }
@@ -114,6 +114,8 @@ struct VoicePanel: View {
 
     // MARK: - Touch
 
+    private var canFinish: Bool { state.stage == .listening || state.canStopPreparing }
+
     private func touchLayer(enabled: Bool) -> some View {
         Color.clear
             .frame(width: Self.micSize.width, height: Self.micSize.height)
@@ -127,11 +129,12 @@ struct VoicePanel: View {
             .allowsHitTesting(enabled || touch != nil)
             .accessibilityElement()
             .accessibilityHidden(!enabled)
-            .accessibilityLabel(state.stage == .listening ? tr("完成", "Finish") : tr("听写", "Dictate"))
-            .accessibilityHint(state.stage == .listening ? "" : tr("长按翻译", "Hold to translate"))
+            .accessibilityLabel(canFinish ? tr("完成", "Finish") : tr("听写", "Dictate"))
+            .accessibilityHint(canFinish ? "" : tr("长按翻译", "Hold to translate"))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction {
-                if state.stage == .listening {
+                if state.canStopPreparing { state.cancelRecording() }
+                else if state.stage == .listening {
                     finish(cancels: false, appElapsed: state.appElapsed)
                 } else if state.stage == .ready { state.startRecording() }
             }
@@ -152,8 +155,9 @@ struct VoicePanel: View {
                 }
                 holdTimer = timer
                 DispatchQueue.main.asyncAfter(deadline: .now() + MicPress.holdDelay, execute: timer)
-            case .listening: touch = .finish(cancels: false, appElapsed: state.appElapsed)
-            case .preparing, .working: touch = .ignored
+            case .listening, .preparing:
+                touch = canFinish ? .finish(cancels: false, appElapsed: state.appElapsed) : .ignored
+            case .working: touch = .ignored
             }
         case .mic(let old):
             var press = old
@@ -171,8 +175,8 @@ struct VoicePanel: View {
 
     private func beginHold() {
         holdTimer?.cancel()
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         state.startTranslateRecording()
+        if !state.canStopPreparing { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
         if state.stage == .ready { touch = .ignored }
     }
 
@@ -305,7 +309,7 @@ struct VoicePanel: View {
                     .font(.body.weight(.semibold))
                     .foregroundStyle(VW.Colors.Action.onPrimary)
             }
-            .opacity(state.stage == .preparing ? 0.4 : 1)
+            .opacity(state.stage == .preparing && !canFinish ? 0.4 : 1)
             .accessibilityHidden(true) // The touch layer speaks for it.
         }
         VStack(alignment: .leading, spacing: 10) {
@@ -371,6 +375,9 @@ private extension VoicePanel {
             return KeyboardMessage(icon: "mic", primary: again, secondary: close, text: tr("没听到声音", "No speech was heard"))
         case .stopped(let reason):
             return KeyboardMessage(icon: "exclamationmark.triangle", primary: again, secondary: close, text: explain(reason))
+        case .error(KeyboardMicStart.unavailable):
+            return KeyboardMessage(icon: "mic.slash", primary: again, secondary: close,
+                text: tr("麦克风没打开，再点一次试试", "Couldn't open the microphone. Tap to try again."))
         case .error("Missing configuration"), .error("Translate mode not configured"):
             return KeyboardMessage(icon: "key", primary: (addKey, .open("settings")), secondary: close,
                 text: state.lastWasTranslation ? tr("翻译还差“整理和翻译”的密钥", "Translation needs the polish key")

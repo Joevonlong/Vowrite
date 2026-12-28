@@ -75,7 +75,7 @@ struct DashboardView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             Image(systemName: mode.icon).font(.title3)
                             Text(mode.sceneTitle(chinese: sceneChinese)).font(.subheadline.weight(.semibold))
-                            Text((mode.polishLevel ?? mode.writingScene?.level ?? .smooth).label(chinese: sceneChinese))
+                            Text(mode.sceneLevel.label(chinese: sceneChinese))
                                 .font(.caption)
                                 .foregroundStyle(VW.Colors.Text.secondary)
                         }
