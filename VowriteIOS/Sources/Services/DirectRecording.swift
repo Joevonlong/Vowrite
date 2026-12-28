@@ -154,6 +154,172 @@ final class DirectAudio {
     }
 }
 
+/// One private WAV, then only its transcript. Neither is part of the mailbox request.
+@MainActor final class RecordingRetry {
+    nonisolated static let providerFailure = "Provider failure"
+    nonisolated static let gone = "Recording gone"
+    static func eligible(_ message: String) -> Bool {
+        message == providerFailure || LimitNotice(message) != nil
+    }
+
+    // An offline failure can finish between two taps of the same double tap.
+    static func acceptsTap(after last: ContinuousClock.Instant?, now: ContinuousClock.Instant = .now) -> Bool {
+        guard let last else { return true }
+        return last.duration(to: now) >= .milliseconds(500)
+    }
+
+    // A replay needs the service, but never its microphone. Standby readiness can be
+    // false during a call even though the app is still sending heartbeats.
+    static func canAwaitService(heartbeat: Date, acknowledged: Bool, elapsed: TimeInterval, now: Date = Date()) -> Bool {
+        (0..<5).contains(now.timeIntervalSince(heartbeat)) && elapsed < (acknowledged ? 300 : 5)
+    }
+
+    // Retention limits the next tap. The attempt already accepted has its own timeout.
+    static func expired(_ deadline: ContinuousClock.Instant?, running: Bool, now: ContinuousClock.Instant = .now) -> Bool {
+        guard let deadline else { return false }
+        return !running && now >= deadline
+    }
+
+    typealias Work = @MainActor (RecordingRetry, @escaping () -> Bool) async -> (RecordingMailbox.Outcome, String)
+    typealias Completion = (RecordingMailbox.Outcome, String, TimeInterval) -> Void
+    private(set) var request: RecordingRequest
+    private let originalMode: Mode
+    private let speechProvider = APIConfig.sttProvider
+    private let polishProvider = APIConfig.polishProvider
+    let file: URL
+    let voiced: TimeInterval?
+    let duration: TimeInterval
+    private(set) var raw: String?
+    private var upload: URL?
+    private var task: Task<Void, Never>?
+    private var timer: Task<Void, Never>?
+    private var deadline: ContinuousClock.Instant?
+    private var waiting = false
+
+    init(_ request: RecordingRequest, file: URL, audio: DirectAudio) {
+        self.request = request
+        originalMode = request.mode
+        self.file = file
+        voiced = audio.voicedDuration
+        duration = audio.duration
+    }
+
+    // Adapters delete their input even on failure. Give each attempt its own disposable path.
+    func uploadFile() throws -> URL {
+        let url = file.deletingLastPathComponent().appendingPathComponent(DirectAudio.filePrefix + UUID().uuidString + ".wav")
+        upload = url
+        try FileManager.default.copyItem(at: file, to: url)
+        #if os(iOS)
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
+        #endif
+        return url
+    }
+
+    private func removeAudio() {
+        if let upload { try? FileManager.default.removeItem(at: upload) }
+        upload = nil
+        try? FileManager.default.removeItem(at: file)
+    }
+
+    func recognized(_ text: String) {
+        raw = text
+        removeAudio()
+    }
+
+    func clear() {
+        waiting = false
+        timer?.cancel()
+        task?.cancel()
+        task = nil
+        raw = nil
+        removeAudio()
+    }
+
+    deinit {
+        task?.cancel()
+        timer?.cancel()
+        if let upload { try? FileManager.default.removeItem(at: upload) }
+        try? FileManager.default.removeItem(at: file)
+    }
+
+    func protectsStandby(for source: RecordingMailbox.Source, now: ContinuousClock.Instant = .now) -> Bool {
+        waiting && request.source == source && !Self.expired(deadline, running: false, now: now)
+    }
+
+    func keep(for live: RecordingRequest?, now: ContinuousClock.Instant = .now) -> Bool {
+        guard let live, live.source == request.source || live.retryOf == request.source.id,
+              waiting, !Self.expired(deadline, running: false, now: now) else {
+            clear()
+            return false
+        }
+        return true
+    }
+
+    func resume(_ next: RecordingRequest, now: ContinuousClock.Instant = .now) -> Bool {
+        guard waiting, next.retryOf == request.source.id, next.source.intent == request.source.intent,
+              next.source.id != request.source.id, !Self.expired(deadline, running: false, now: now),
+              raw != nil || FileManager.default.fileExists(atPath: file.path) else { return false }
+        timer?.cancel()
+        waiting = false
+        // Per-mode model IDs belong to the old provider, not to the captured scene.
+        var mode = originalMode
+        if speechProvider != APIConfig.sttProvider { mode.sttModel = nil }
+        if polishProvider != APIConfig.polishProvider { mode.polishModel = nil }
+        request = RecordingRequest(source: next.source, mode: mode, useAI: request.useAI, retryOf: request.source.id)
+        return true
+    }
+
+    // Finish before the keyboard's 300-second delivery limit, even if an adapter stalls.
+    func run(_ work: @escaping Work, timeout: Duration = .seconds(295),
+             owns: @escaping () -> Bool, completion: @escaping Completion) {
+        guard task == nil, !waiting else { return }
+        let id = request.source.id
+        timer?.cancel()
+        let limit = ContinuousClock.now + timeout
+        timer = Task { [weak self] in
+            try? await Task.sleep(until: limit, clock: .continuous)
+            guard !Task.isCancelled, let self else { return }
+            timer = nil
+            task?.cancel()
+            if let raw, !request.mode.isTranslation {
+                let warning = PolishFailureMessage.iosMessage(isTranslation: false)
+                end(.fallback(ReplacementManager.apply(to: raw), warning: warning), raw, completion)
+            } else {
+                end(.failure(Self.providerFailure), raw ?? "", completion)
+            }
+        }
+        task = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            let (outcome, text) = await work(self) { !Task.isCancelled && self.request.source.id == id && owns() }
+            guard !Task.isCancelled, request.source.id == id else { return }
+            end(outcome, text, completion)
+        }
+    }
+
+    private func end(_ outcome: RecordingMailbox.Outcome, _ text: String, _ completion: @escaping Completion) {
+        timer?.cancel()
+        task = nil
+        if let upload { try? FileManager.default.removeItem(at: upload); self.upload = nil }
+        guard case .failure(let message) = outcome, Self.eligible(message) else {
+            clear()
+            return completion(outcome, text, duration)
+        }
+        if !text.isEmpty { recognized(text) }
+        let expiry = deadline ?? .now + .seconds(600)
+        guard !Self.expired(expiry, running: false), raw != nil || FileManager.default.fileExists(atPath: file.path) else {
+            clear()
+            return completion(.failure(Self.gone), "", duration)
+        }
+        deadline = expiry
+        waiting = true
+        timer = Task { [weak self] in
+            try? await Task.sleep(until: expiry, clock: .continuous)
+            if !Task.isCancelled { self?.clear() }
+        }
+        completion(outcome, text, duration)
+    }
+}
+
 @MainActor protocol DirectMic: AnyObject {
     /// Little-endian 16-bit mono samples and their rate.
     var onAudio: ((Data, Double) -> Void)? { get set }
@@ -189,8 +355,7 @@ final class DirectAudio {
         let record: PendingRecord?
     }
 
-    typealias Work = @MainActor (_ audio: URL, _ voiced: TimeInterval?, _ owns: @escaping () -> Bool)
-        async -> (RecordingMailbox.Outcome, String)
+    typealias Work = RecordingRetry.Work
 
     private enum Phase { case opening, recording, stopping, closing, processing, ended }
 
@@ -206,7 +371,7 @@ final class DirectAudio {
     /// A tap is then ignored: it must not open a second microphone or skip the fallback.
     static func canStart(after current: DirectRecording?) -> Bool { current == nil && closingMics == 0 }
 
-    let request: RecordingRequest
+    private(set) var request: RecordingRequest
     var onEvent: ((Event) -> Void)?
     private let exerciseStore: UserDefaults
     private let exercise: VoiceSetup.Exercise?
@@ -218,8 +383,7 @@ final class DirectAudio {
     private var audio: DirectAudio?
     private var since: TimeInterval = 0
     private var micLost = false
-    private var file: URL?
-    private var task: Task<Void, Never>?
+    private var retry: RecordingRetry?
     private var result: Result?
 
     init(
@@ -310,8 +474,8 @@ final class DirectAudio {
         onEvent = nil
         audio = nil
         result = nil
-        task?.cancel()
-        removeFile()
+        retry?.clear()
+        retry = nil
         if open { closeMic {} }
     }
 
@@ -353,18 +517,26 @@ final class DirectAudio {
         onEvent?(.processing)
         guard phase == .processing else { return }
         guard audible else { return end(.cancelled, "", 0) }
-        let (duration, voiced) = (audio.duration, audio.voicedDuration)
         guard let url = try? audio.write(in: directory) else { return end(.failure("Unknown error"), "", 0) }
-        file = url
-        task = Task { [weak self, work] in
-            defer { try? FileManager.default.removeItem(at: url) } // Even if the keyboard is gone by then.
-            let (outcome, raw) = await work(url, voiced) { self?.phase == .processing && !Task.isCancelled }
-            self?.end(outcome, raw, duration)
+        retry = RecordingRetry(request, file: url, audio: audio)
+        run()
+    }
+
+    func resume(_ next: RecordingRequest) -> Bool {
+        guard phase == .ended, result == nil, retry?.resume(next) == true else { return false }
+        request = next
+        phase = .processing
+        run()
+        return true
+    }
+
+    private func run() {
+        retry?.run(work, owns: { [weak self] in self?.phase == .processing }) { [weak self] in
+            self?.end($0, $1, $2)
         }
     }
 
     private func end(_ outcome: RecordingMailbox.Outcome, _ raw: String, _ duration: TimeInterval) {
-        removeFile()
         guard phase == .processing else { return }
         phase = .ended
         let payload = outcome.payload(for: request.source.intent)
@@ -386,10 +558,6 @@ final class DirectAudio {
         return result
     }
 
-    private func removeFile() {
-        if let file { try? FileManager.default.removeItem(at: file) }
-        file = nil
-    }
 }
 
 extension RecordingMailbox.Outcome {
@@ -409,20 +577,21 @@ extension RecordingMailbox.Outcome {
 }
 
 extension RecordingRequest {
-    /// The containing app's STT and polish calls, made by the keyboard.
+    /// Shared by keyboard and app. Resolve providers and credentials for every attempt.
     @MainActor func transcribeAndPolish(
-        audio: URL, voiced: TimeInterval?, polish: SpeculativePolish, owns: @escaping () -> Bool
+        input: RecordingRetry, polish: SpeculativePolish, owns: @escaping () -> Bool
     ) async -> (RecordingMailbox.Outcome, String) {
         let config = ModeConfig(from: mode)
         // The app cannot read the clipboard in the background either. Reading it here would prompt the user.
         let context = mode.isTranslation ? nil : PromptContext()
         defer { polish.reset() }
         return await process(
-            voicedDuration: voiced, owns: owns, configured: { isConfigured() }, canPolish: { canPolish },
+            voicedDuration: input.voiced, cached: input.raw, recognized: input.recognized,
+            owns: owns, configured: { input.raw == nil ? isConfigured() : canPolish }, canPolish: { canPolish },
             transcribe: {
                 if canPolish { polish.prepare(modeConfig: config, promptContext: context) }
                 return try await WhisperService().transcribe(
-                    audioURL: audio, language: config.language, prompt: VocabularyManager.whisperPrompt, model: config.sttModel
+                    audioURL: input.uploadFile(), language: config.language, prompt: VocabularyManager.whisperPrompt, model: config.sttModel
                 )
             },
             polish: { try await polish.execute(transcript: $0, modeConfig: config, promptContext: context) }

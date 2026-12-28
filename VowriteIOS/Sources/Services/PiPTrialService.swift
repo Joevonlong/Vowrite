@@ -24,6 +24,7 @@ import VowriteKit
         let polish = SpeculativePolish()
     }
     private var active: Job?
+    private var retry: RecordingRetry?
     private var processing: Task<Void, Never>?
     private var heartbeat: Timer?
     private var countdown: Timer?
@@ -35,7 +36,9 @@ import VowriteKit
     init() {
         // Nothing survives a restart of this process, neither a recording nor its file.
         ipc.activeSessionId = nil
-        if let old = RecordingRequest.latest(in: store) { _ = mailbox?.publish(.cancelled, from: old.source) }
+        if let old = RecordingRequest.latest(in: store) {
+            _ = mailbox?.publish(old.retryOf == nil ? .cancelled : .failure(RecordingRetry.gone), from: old.source)
+        }
         DirectAudio.sweep(FileManager.default.temporaryDirectory)
         account()
         publishMicrophoneAccess()
@@ -91,6 +94,7 @@ import VowriteKit
         deadline = nil
         remainingTime = nil
         if let active { finish(active, .cancelled) }
+        discardRetry()
         account()
         heartbeat?.invalidate()
         ipc.stopObserving()
@@ -106,12 +110,12 @@ import VowriteKit
         updateExpiry()
     }
 
-    /// Honor an in-flight start and let recording or transcription finish before automatic shutdown.
+    /// Honor an in-flight start, active work and any retry still owned by the keyboard.
     private func updateExpiry() {
         guard let deadline else { remainingTime = nil; return }
         let remaining = max(0, deadline.timeIntervalSinceNow)
         remainingTime = remaining
-        guard remaining == 0, active == nil, ledger.graceRequest(in: store) == nil else { return }
+        guard remaining == 0, active == nil, ledger.graceRequest(in: store, retry: retry) == nil else { return }
         store.set(false, forKey: "bgServiceEnabled")
         store.removeObject(forKey: "bgServiceActivatedAt")
         deactivate()
@@ -155,12 +159,27 @@ import VowriteKit
         if let active {
             active.request.reconcile(in: store, recording: isRecording, stop: { stop(active, at: $0) }, finish: { finish(active, $0) })
         }
-        if isActive, active == nil, command == .start, let latest { start(latest) }
+        if isActive, active == nil {
+            let current = latest
+            if retry?.keep(for: current) == false { retry = nil }
+            if let current, command == .start || current.retryOf != nil { start(current) }
+        }
         if command != nil { account() }
     }
 
     private func start(_ request: RecordingRequest) {
         guard mailbox?.begin(request.source) == true else { return }
+        if request.retryOf != nil {
+            guard let retry, retry.resume(request) else {
+                discardRetry()
+                _ = mailbox?.publish(.failure(RecordingRetry.gone), from: request.source)
+                return
+            }
+            let job = Job(request: retry.request)
+            active = job
+            return stop(job, at: nil)
+        }
+        discardRetry()
         let request = request.forExercise(raw: verbatimExercise && UIApplication.shared.applicationState == .active)
         let job = Job(request: request)
         active = job
@@ -215,6 +234,7 @@ import VowriteKit
         }
         processing = Task {
             guard !Task.isCancelled, isCurrent(job) else { return }
+            if job.request.retryOf != nil { return run(job) }
             let stop = requested ?? DispatchTime.now().uptimeNanoseconds
             // The last buffer arrives a little after the tap.
             while requested != nil, core.capture?.covers(stop) == false, DispatchTime.now().uptimeNanoseconds < stop + 300_000_000 {
@@ -229,12 +249,22 @@ import VowriteKit
             guard let file = try? audio.write(in: FileManager.default.temporaryDirectory) else {
                 return finish(job, .failure("Unknown error"))
             }
-            defer { try? FileManager.default.removeItem(at: file) }
-            let (outcome, raw) = await job.request.transcribeAndPolish(
-                audio: file, voiced: audio.voicedDuration, polish: job.polish, owns: { self.owns(job) }
-            )
-            finish(job, outcome, raw: raw, duration: audio.duration)
+            retry = RecordingRetry(job.request, file: file, audio: audio)
+            run(job)
         }
+    }
+
+    private func run(_ job: Job) {
+        retry?.run({ input, owns in
+            await job.request.transcribeAndPolish(input: input, polish: job.polish, owns: owns)
+        }, owns: { [weak self] in self?.owns(job) == true }) { [weak self] in
+            self?.finish(job, $0, raw: $1, duration: $2)
+        }
+    }
+
+    private func discardRetry() {
+        retry?.clear()
+        retry = nil
     }
 
     private func finish(_ job: Job, _ outcome: RecordingMailbox.Outcome, raw: String = "", duration: TimeInterval = 0) {
@@ -242,6 +272,9 @@ import VowriteKit
         _ = closeMic()
         if let mailbox {
             let result = ledger.publish(owns(job) ? outcome : .cancelled, from: job.request.source, mailbox: mailbox, raw: raw, duration: duration)
+            if case .error(let code) = result, RecordingRetry.eligible(code) {
+                if retry?.keep(for: latest) == false { retry = nil }
+            } else { discardRetry() }
             if case let .done(text, _)? = result {
                 generated.send((job.request.source.intent, text))
                 account()

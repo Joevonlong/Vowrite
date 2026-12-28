@@ -1277,3 +1277,207 @@ extension RecordingDeliveryTests {
         XCTAssertTrue(translation.forExercise(raw: true).useAI)
     }
 }
+
+extension RecordingDeliveryTests {
+    @MainActor func testDoubleTapEvenWhenOfflineFailureIsImmediate() {
+        let first = ContinuousClock.now
+        XCTAssertTrue(RecordingRetry.acceptsTap(after: nil, now: first))
+        XCTAssertFalse(RecordingRetry.acceptsTap(after: first, now: first + .milliseconds(200)))
+        XCTAssertTrue(RecordingRetry.acceptsTap(after: first, now: first + .milliseconds(500)))
+    }
+
+    @MainActor func testWhichFailuresCanKeepSpeech() {
+        for error: Error in [URLError(.notConnectedToInternet), URLError(.timedOut), VowriteError.apiError("private"),
+                             VowriteError.limited(.quota, "private"), VowriteError.limited(.minute, "private")] {
+            let outcome = LimitNotice.failure(error, provider: .groq, translation: false)
+            guard case .failure(let code) = outcome else { return XCTFail() }
+            XCTAssertTrue(RecordingRetry.eligible(code))
+            XCTAssertFalse(code.contains("private"))
+        }
+        for error: Error in [CancellationError(), URLError(.cancelled), IflytekError.invalidCredentials,
+                             VowriteError.recordingError("interruption")] {
+            let outcome = LimitNotice.failure(error, provider: .groq, translation: false)
+            if case .failure(let code) = outcome { XCTAssertFalse(RecordingRetry.eligible(code)) }
+        }
+        for code in ["Missing configuration", "No usable output", "Microphone unavailable", RecordingRetry.gone] {
+            XCTAssertFalse(RecordingRetry.eligible(code))
+        }
+    }
+
+    @MainActor func testRetryLeaseAndPrivateCleanup() async throws {
+        enum End: CaseIterable { case discard, keyboardClosed, replaced, restart, expired, success }
+        for reason in End.allCases {
+            let pair = try Pair()
+            defer { pair.clean() }
+            var mode = Mode.builtinModes[1]
+            mode.language = "de"
+            mode.name = "My scene"
+            let old = try pair.start(mode)
+            let folder = pair.file.appendingPathExtension("audio")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let audio = DirectAudio()
+            let file = try audio.write(in: folder)
+            let retry = RecordingRetry(old, file: file, audio: audio)
+            await withCheckedContinuation { done in
+                retry.run({ _, _ in (.failure(RecordingRetry.providerFailure), "") }, owns: { true }) { _, _, _ in done.resume() }
+            }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+            let next = old.retry(with: pair.keyboard.request(old.source.intent))
+            XCTAssertEqual(next.mode, mode)
+            XCTAssertEqual(next.useAI, old.useAI)
+            XCTAssertNotEqual(next.source, old.source)
+            switch reason {
+            case .discard:
+                old.clear(in: pair.store)
+                XCTAssertFalse(retry.keep(for: RecordingRequest.live(in: pair.store)))
+            case .keyboardClosed:
+                XCTAssertFalse(retry.keep(for: RecordingRequest.live(in: pair.store, now: UInt64.max)))
+            case .replaced:
+                XCTAssertFalse(retry.keep(for: try pair.start(mode)))
+            case .restart:
+                DirectAudio.sweep(folder)
+            case .expired:
+                XCTAssertFalse(retry.keep(for: old, now: .now + .seconds(601)))
+            case .success:
+                XCTAssertTrue(pair.service.begin(old.source))
+                XCTAssertTrue(next.send(to: pair.store))
+                let live = try XCTUnwrap(RecordingRequest.live(in: pair.store))
+                XCTAssertTrue(retry.keep(for: live))
+                XCTAssertTrue(retry.resume(live))
+                XCTAssertFalse(retry.resume(live))
+                XCTAssertTrue(pair.service.begin(live.source))
+                let ledger = RecordingLedger(file: pair.file)
+                await withCheckedContinuation { done in
+                    retry.run({ _, _ in (.transcript("Done"), "original") }, owns: { true }) { outcome, raw, duration in
+                        ledger.publish(outcome, from: live.source, mailbox: pair.service, raw: raw, duration: duration)
+                        done.resume()
+                    }
+                }
+                XCTAssertNotNil(pair.service.publish(.transcript("late"), from: old.source))
+                XCTAssertNil(pair.poll(old))
+                for _ in 0..<2 {
+                    pair.poll(live)
+                    ledger.account(mailbox: pair.service) { pair.saved.append($0) }
+                }
+                XCTAssertEqual(pair.inserts, ["Done"])
+                XCTAssertEqual(pair.saved.map(\.rawTranscript), ["original"])
+            }
+            XCTAssertFalse(retry.resume(next))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        }
+    }
+
+    @MainActor func testLateCompletionAfterTimeoutCannotDisplaceRetry() async throws {
+        let pair = try Pair()
+        defer { pair.clean() }
+        let old = try pair.start(Mode.builtinModes[1])
+        let audio = DirectAudio()
+        let file = try audio.write(in: FileManager.default.temporaryDirectory)
+        let retry = RecordingRetry(old, file: file, audio: audio)
+        defer { retry.clear() }
+        var late: CheckedContinuation<Void, Never>?
+        var results: [RecordingMailbox.Payload] = []
+        await withCheckedContinuation { done in
+            retry.run({ _, owns in
+                await withCheckedContinuation { late = $0 }
+                XCTAssertFalse(owns())
+                return (.transcript("late"), "old")
+            }, timeout: .milliseconds(50), owns: { true }) { outcome, _, _ in
+                results.append(outcome.payload(for: .dictation))
+                if results.count == 1 { done.resume() }
+            }
+        }
+        let next = old.retry(with: pair.keyboard.request(.dictation))
+        XCTAssertTrue(retry.resume(next))
+        late?.resume()
+        await withCheckedContinuation { done in
+            retry.run({ _, _ in (.transcript("new"), "new") }, owns: { true }) { outcome, _, _ in
+                results.append(outcome.payload(for: .dictation))
+                done.resume()
+            }
+        }
+        XCTAssertEqual(results, [.error(RecordingRetry.providerFailure), .done("new", warning: nil)])
+    }
+}
+
+extension RecordingDeliveryTests {
+    @MainActor func testStandbyGraceRequiresBothRetainedFailureAndLiveKeyboard() async throws {
+        for duration in [BGServiceDuration.oneMinute, .fiveMinutes, .tenMinutes] {
+            let pair = try Pair()
+            defer { pair.clean() }
+            let ledger = RecordingLedger(file: pair.file)
+            let expiry = UInt64(duration.rawValue) * 1_000_000_000
+            let request = try pair.start(Mode.builtinModes[1], now: expiry - 1_000_000_000)
+            XCTAssertTrue(pair.service.begin(request.source))
+            let audio = DirectAudio()
+            let file = try audio.write(in: FileManager.default.temporaryDirectory)
+            let retry = RecordingRetry(request, file: file, audio: audio)
+            defer { retry.clear() }
+            await withCheckedContinuation { done in
+                retry.run({ _, _ in (.failure(RecordingRetry.providerFailure), "") }, owns: { true }) { outcome, raw, length in
+                    ledger.publish(outcome, from: request.source, mailbox: pair.service, raw: raw, duration: length)
+                    done.resume()
+                }
+            }
+            // A terminal result can already have been claimed by the keyboard.
+            XCTAssertEqual(pair.poll(request), .error(RecordingRetry.providerFailure))
+            XCTAssertNil(ledger.graceRequest(in: pair.store, now: expiry))
+            XCTAssertEqual(ledger.graceRequest(in: pair.store, retry: retry, now: expiry)?.source, request.source)
+            XCTAssertFalse(retry.protectsStandby(for: pair.keyboard.request(.dictation)))
+            XCTAssertFalse(retry.protectsStandby(for: request.source, now: .now + .seconds(601)))
+            XCTAssertNil(ledger.graceRequest(in: pair.store, retry: retry, now: expiry + 5_000_000_000))
+            retry.clear()
+            XCTAssertNil(ledger.graceRequest(in: pair.store, retry: retry, now: expiry))
+        }
+    }
+
+    @MainActor func testRetryDuringCallDependsOnHeartbeatAndAcknowledgementOnly() {
+        var gate = PiPRecordingGate()
+        gate.blocked = true
+        XCTAssertFalse(gate.ready(now: 0, busy: false))
+        let now = Date()
+        func canWait(age: TimeInterval, started: Bool, elapsed: TimeInterval) -> Bool {
+            RecordingRetry.canAwaitService(heartbeat: now.addingTimeInterval(-age), acknowledged: started, elapsed: elapsed, now: now)
+        }
+        XCTAssertTrue(canWait(age: 4.9, started: false, elapsed: 1))
+        XCTAssertTrue(canWait(age: 2, started: true, elapsed: 295))
+        XCTAssertFalse(canWait(age: 5, started: true, elapsed: 6))
+        XCTAssertFalse(canWait(age: 1, started: false, elapsed: 5))
+        XCTAssertFalse(canWait(age: 1, started: true, elapsed: 300))
+    }
+
+    @MainActor func testTenMinutesLimitsWaitingOnly() {
+        let deadline = ContinuousClock.now + .seconds(600)
+        XCTAssertFalse(RecordingRetry.expired(nil, running: false))
+        XCTAssertFalse(RecordingRetry.expired(deadline, running: false, now: deadline - .milliseconds(1)))
+        XCTAssertTrue(RecordingRetry.expired(deadline, running: false, now: deadline))
+        XCTAssertFalse(RecordingRetry.expired(deadline, running: true, now: deadline))
+        let finished = deadline + .seconds(20)
+        XCTAssertFalse(RecordingRetry.expired(deadline, running: true, now: finished))
+        XCTAssertTrue(RecordingRetry.expired(deadline, running: false, now: finished))
+    }
+
+    @MainActor func testRejectedKeyAndOversizedRecordingNeverOfferRetry() throws {
+        func check(_ error: Error, _ rejection: RecordingRejection, translation: Bool = false) {
+            let result = LimitNotice.failure(error, provider: .groq, translation: translation)
+            guard case .failure(let code) = result else { return XCTFail() }
+            XCTAssertEqual(code, rejection.rawValue)
+            XCTAssertFalse(RecordingRetry.eligible(code))
+        }
+        let url = try XCTUnwrap(URL(string: "https://example.invalid"))
+        for status in [401, 403, 413] {
+            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
+                                                       headerFields: ["X-Request-ID": "private"]))
+            let error = ProviderHTTPErrorPolicy.publicError(context: .sttRequest, response: response)
+            check(error, status == 413 ? .tooLong : .invalidKey)
+            check(error, status == 413 ? .tooLong : .invalidKey, translation: true)
+        }
+        check(IflytekError.invalidCredentials, .invalidKey)
+        check(VowriteError.apiError("Doubao Speech rejected the APP Key or its service permission."), .invalidKey)
+        check(VowriteError.apiError("Qwen ASR supports recordings up to 5 minutes in the synchronous path."), .tooLong)
+        check(VowriteError.apiError("Converted Doubao Speech audio exceeds the 100 MB limit."), .tooLong)
+        check(VowriteError.apiError("录音文件过大（26.0MB），Whisper 限制 25MB。请缩短录音时间。"), .tooLong)
+        XCTAssertNil(RecordingRejection.classify(VowriteError.apiError("STT API request failed (HTTP 503).")))
+    }
+}

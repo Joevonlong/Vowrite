@@ -32,7 +32,7 @@ final class DirectRecordingTests: XCTestCase {
 
         init(_ mode: Mode = Mode.builtinModes[1], oneShot: Bool = false, maxDuration: TimeInterval = 300,
              exercise: VoiceSetup.Exercise? = nil,
-             work: @escaping DirectRecording.Work = { _, _, _ in (.transcript("Hello"), "hello") }) throws {
+             work: @escaping DirectRecording.Work = { _, _ in (.transcript("Hello"), "hello") }) throws {
             directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let store = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -214,7 +214,7 @@ final class DirectRecordingTests: XCTestCase {
     @MainActor func testExerciseReceivesMatchingResultOnceAndWaitsForInsertion() async throws {
         for oneShot in [false, true] {
             let exercise = VoiceSetup.Exercise(raw: !oneShot)
-            let rig = try Rig(oneShot: oneShot, exercise: exercise) { _, _, _ in
+            let rig = try Rig(oneShot: oneShot, exercise: exercise) { _, _ in
                 (oneShot ? .translated("Hello") : .transcript("Hello"), "hello")
             }
             defer { rig.clean() }
@@ -277,7 +277,8 @@ final class DirectRecordingTests: XCTestCase {
 
     @MainActor func testStopKeepsTheTailAndReturnsTheResultOnce() async throws {
         var lengths: [AVAudioFramePosition] = []
-        let rig = try Rig(work: { url, _, owns in
+        let rig = try Rig(work: { input, owns in
+            let url = input.file
             XCTAssertTrue(owns())
             XCTAssertTrue(url.lastPathComponent.hasPrefix(DirectAudio.filePrefix))
             lengths.append((try? AVAudioFile(forReading: url).length) ?? 0)
@@ -327,7 +328,7 @@ final class DirectRecordingTests: XCTestCase {
     }
 
     @MainActor func testNearSilenceIsNotSentToTranscription() async throws {
-        let rig = try Rig(work: { _, _, _ in XCTFail("Silence was sent"); return (.cancelled, "") })
+        let rig = try Rig(work: { _, _ in XCTFail("Silence was sent"); return (.cancelled, "") })
         defer { rig.clean() }
         rig.mic.onAudio?(Self.data(Array(repeating: 20, count: 1_600)), 16_000)
         rig.recording.stop()
@@ -342,7 +343,7 @@ final class DirectRecordingTests: XCTestCase {
         for point in Point.allCases {
             var stillOwned: [Bool] = []
             var started = false
-            let rig = try Rig(work: { _, _, owns in
+            let rig = try Rig(work: { _, owns in
                 started = true
                 while owns() { try? await Task.sleep(nanoseconds: 1_000_000) }
                 stillOwned.append(owns())
@@ -384,7 +385,7 @@ final class DirectRecordingTests: XCTestCase {
             (.failure("Unknown error"), .error("Unknown error")), (.missingConfiguration, .error("Missing configuration"))
         ]
         for (outcome, payload) in cases {
-            let rig = try Rig(oneShot: true, work: { _, _, _ in (outcome, "早上好") })
+            let rig = try Rig(oneShot: true, work: { _, _ in (outcome, "早上好") })
             defer { rig.clean() }
             XCTAssertEqual(rig.recording.request.source.intent, .oneShotTranslation)
             rig.speak()
@@ -495,5 +496,71 @@ final class DirectRecordingTests: XCTestCase {
         DirectAudio.sweep(folder)
         XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)), Set(others))
         DirectAudio.sweep(folder.appendingPathComponent("missing"))
+    }
+}
+
+extension DirectRecordingTests {
+    @MainActor func testRetryAfterAdapterDeletesItsUploadThenOnlyRetryTranslation() async throws {
+        var speech = 0, translation = 0
+        var sources: [UUID] = []
+        let rig = try Rig(oneShot: true) { input, owns in
+            sources.append(input.request.source.id)
+            return await input.request.process(cached: input.raw, recognized: input.recognized,
+                owns: owns, configured: { true }, canPolish: { true }, transcribe: {
+                    speech += 1
+                    let upload = try input.uploadFile()
+                    XCTAssertEqual(try Data(contentsOf: upload), try Data(contentsOf: input.file))
+                    try FileManager.default.removeItem(at: upload)
+                    if speech == 1 { throw URLError(.timedOut) }
+                    return "I need a ticket to Berlin"
+                }, polish: { text in
+                    translation += 1
+                    XCTAssertEqual(text, "I need a ticket to Berlin")
+                    if translation == 1 { throw VowriteError.limited(.minute, "diagnostic") }
+                    return "Ich brauche eine Fahrkarte nach Berlin"
+                })
+        }
+        defer { rig.clean() }
+        rig.speak()
+        rig.recording.stop()
+        rig.pass(0.21)
+        let original = rig.recording.request
+        for expectedFiles in [1, 0] {
+            let result = try await rig.result()
+            guard case .error(let code) = result?.payload else { return XCTFail() }
+            XCTAssertTrue(RecordingRetry.eligible(code))
+            XCTAssertNil(result?.record)
+            XCTAssertEqual(rig.files.count, expectedFiles)
+            let next = rig.recording.request.retry(with: rig.keyboard.request(original.source.intent))
+            XCTAssertTrue(rig.recording.resume(next))
+            XCTAssertFalse(rig.recording.resume(next))
+        }
+        let done = try await rig.result()
+        let record = try XCTUnwrap(done?.record)
+        XCTAssertEqual(record.rawTranscript, "I need a ticket to Berlin")
+        XCTAssertEqual(record.duration, 0.1, accuracy: 0.001)
+        XCTAssertEqual(Set(sources).count, 3)
+        XCTAssertEqual(speech, 2)
+        XCTAssertEqual(translation, 2)
+        XCTAssertEqual(rig.mic.opened, 1)
+        XCTAssertEqual(rig.files, [])
+        var inserted = 0, booked = 0
+        let held = HeldResult(source: rig.recording.request.source, text: record.polishedText, warning: nil, record: record)
+        for _ in 0..<2 { _ = held.insert(keyboard: rig.keyboard, book: { _ in booked += 1 }) { _ in inserted += 1 } }
+        XCTAssertEqual(inserted, 1)
+        XCTAssertEqual(booked, 1)
+    }
+
+    @MainActor func testDiscardFailedDirectRecording() async throws {
+        let rig = try Rig { _, _ in (.failure(RecordingRetry.providerFailure), "") }
+        defer { rig.clean() }
+        rig.speak()
+        rig.recording.stop()
+        rig.pass(0.21)
+        _ = try await rig.result()
+        XCTAssertEqual(rig.files.count, 1)
+        rig.recording.cancel()
+        XCTAssertEqual(rig.files, [])
+        XCTAssertFalse(rig.recording.resume(rig.recording.request.retry(with: rig.keyboard.request(.dictation))))
     }
 }

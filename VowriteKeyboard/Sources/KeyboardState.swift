@@ -75,11 +75,18 @@ final class KeyboardState: ObservableObject {
     private var micStart = KeyboardMicStart.idle
     private var release = KeyboardMicStart.Release()
     private var releaseStart = ContinuousClock.now
-    var canStopPreparing: Bool { isPreparing && micStart != .idle }
+    var defersMicHaptic: Bool { isPreparing && micStart != .idle }
     private var appStartedAt: ContinuousClock.Instant?
     var appElapsed: Duration? { appStartedAt?.duration(to: .now) }
     @Published var micClosing = false
     private var stoppedAt: Date?
+    private var retryDeadline: ContinuousClock.Instant?
+    private var lastRetry: ContinuousClock.Instant?
+    var isRetrying: Bool { retryDeadline != nil && viewState == .processing }
+    var canRetry: Bool {
+        if case .error = viewState { return request != nil && retryDeadline != nil }
+        return false
+    }
 
     // Recording inside the keyboard. See `DirectRecording` for who may hold the microphone.
     private var direct: DirectRecording?
@@ -130,6 +137,7 @@ final class KeyboardState: ObservableObject {
     func reloadConfiguration(appearing: Bool = false) {
         // A reappearing controller cannot prove continuity of the input target.
         // Never reconstruct a claim or insert a result left by a previous keyboard.
+        if canRetry { cancelRecording() }
         interrupt(.keyboardReloaded)
         discardHeld(.keyboardReloaded)
         micClosing = false
@@ -285,10 +293,55 @@ final class KeyboardState: ObservableObject {
     func startTranslateRecording() { start(.translation) }
     func startAgain() { start(lastRoute) }
 
+    // Keep the original target and route. Only the mailbox source changes.
+    func retryRecording() {
+        guard canRetry, RecordingRetry.acceptsTap(after: lastRetry),
+              let old = request, let keyboard = Self.mailbox, Self.owner === self else { return }
+        guard let controller = inputViewController, controller.hasFullAccess else { return interrupt(.accessLost) }
+        if case .stop(let reason) = check(controller.textDocumentProxy) { return interrupt(reason) }
+        guard let retryDeadline, .now < retryDeadline else { return recordingGone() }
+        if direct == nil, old.interruption(in: VowriteStorage.defaults) != nil { return recordingGone() }
+        lastRetry = .now
+        let next = old.retry(with: keyboard.request(old.source.intent))
+        viewState = .processing
+        isInTranslateSession = next.mode.isTranslation
+        stoppedAt = Date()
+        if let direct {
+            guard direct.resume(next) else {
+                _ = keyboard.cancel(next.source)
+                return recordingGone()
+            }
+            request = next
+        } else {
+            guard next.send(to: VowriteStorage.defaults) else {
+                _ = keyboard.cancel(next.source)
+                next.clear(in: VowriteStorage.defaults)
+                return recordingGone()
+            }
+            request = next
+            ipc.sendCommand(.start)
+        }
+    }
+
+    private func recordingGone() {
+        finish(.error(RecordingRetry.gone), cancel: true)
+    }
+
+    private func failed(_ message: String) {
+        guard RecordingRetry.eligible(message) else { return finish(.error(message), cancel: direct != nil) }
+        retryDeadline = retryDeadline ?? .now + .seconds(600)
+        micStart = .idle
+        isStopping = false
+        isPreparing = false
+        isInTranslateSession = false
+        viewState = .error(message)
+    }
+
     private func start(_ route: Pencil.Route, allowDirectRetry: Bool = true) {
         guard stage == .ready, thread == nil, acceptsThreadTap else { return }
         let tappedAt = ContinuousClock.now
         if let owner = Self.owner, owner !== self { owner.interrupt(.replaced) }
+        if canRetry { cancelRecording() }
         // Never replay a tap later: the keyboard or input target may have changed.
         micClosing = !DirectRecording.canStart(after: direct)
         guard !micClosing else { return }
@@ -359,8 +412,9 @@ final class KeyboardState: ObservableObject {
         guard request.isConfigured() else { finish(.error("Missing configuration"), cancel: true); return }
         let polish = SpeculativePolish()
         let limit = DirectAudio.maxDuration(for: APIConfig.stt.provider)
-        let recording = DirectRecording(request: request, mic: WebMic(host: view), maxDuration: limit) { audio, voiced, owns in
-            await request.transcribeAndPolish(audio: audio, voiced: voiced, polish: polish, owns: owns)
+        let recording = DirectRecording(request: request, mic: WebMic(host: view), maxDuration: limit) { input, owns in
+            let current = input.request.retryOf == nil ? polish : SpeculativePolish()
+            return await input.request.transcribeAndPolish(input: input, polish: current, owns: owns)
         }
         recording.onEvent = { [weak self] event in
             guard let self, self.request?.source == request.source else { return }
@@ -395,8 +449,7 @@ final class KeyboardState: ObservableObject {
 
     func stopRecording() {
         let instant = DispatchTime.now().uptimeNanoseconds
-        guard stoppedAt == nil, let request else { return }
-        if canStopPreparing { cancelRecording(); return }
+        guard stage == .listening, stoppedAt == nil, let request else { return }
         if let direct {
             guard !direct.isOpening else { return }
             stoppedAt = Date()
@@ -500,6 +553,8 @@ final class KeyboardState: ObservableObject {
         }
         if Self.owner === self { Self.owner = nil }
         self.request = nil
+        retryDeadline = nil
+        lastRetry = nil
         appStartedAt = nil
         target = nil
         micStart = .idle
@@ -513,12 +568,14 @@ final class KeyboardState: ObservableObject {
 
     /// Also runs when the user switches to another keyboard.
     func viewWillDisappear() {
+        if canRetry { cancelRecording() }
         interrupt(.keyboardClosed)
         discardHeld(.keyboardClosed)
     }
 
     /// The keyboard is suspended next, without `viewWillDisappear`, and could not close its microphone then.
     func hostDidEnterBackground() {
+        if retryDeadline != nil { cancelRecording() }
         if direct != nil || isPreparing { interrupt(.keyboardClosed) }
     }
 
@@ -571,7 +628,12 @@ final class KeyboardState: ObservableObject {
         guard Self.owner === self else { interrupt(.replaced); return }
         guard controller.hasFullAccess else { interrupt(.accessLost); return }
         let proxy = controller.textDocumentProxy
-        if direct == nil, micStart != .retrying, let reason = request.interruption(in: VowriteStorage.defaults) { interrupt(reason); return }
+        if direct == nil, micStart != .retrying, let reason = request.interruption(in: VowriteStorage.defaults) {
+            if retryDeadline != nil { return recordingGone() }
+            return interrupt(reason)
+        }
+        if RecordingRetry.expired(retryDeadline, running: isRetrying) { return recordingGone() }
+        if canRetry { return } // Renew the lease, but never claim the failed source again.
         let field = check(proxy)
         if case .stop(let reason) = field { interrupt(reason); return }
         let unsure = field == .unsure
@@ -634,10 +696,17 @@ final class KeyboardState: ObservableObject {
             if unsure { held = HeldResult(source: request.source, text: text, warning: warning) }
             finish(unsure ? .awaitingInsert : afterInsertion(warning))
         case .error(let message):
-            finish(.error(message))
+            failed(message)
         case .cancelled:
             interrupt(stoppedAt == nil ? .cancelledByApp : .nothingUsable)
         case .recording, nil:
+            if request.retryOf != nil {
+                let elapsed = Date().timeIntervalSince(stoppedAt ?? .distantPast)
+                if !RecordingRetry.canAwaitService(heartbeat: ipc.serviceHeartbeat, acknowledged: result != nil, elapsed: elapsed) {
+                    recordingGone()
+                }
+                return
+            }
             guard ipc.isServiceAlive else { interrupt(.serviceStopped); return }
             if let stoppedAt, Date().timeIntervalSince(stoppedAt) >= 300 { interrupt(.timedOut); return }
             guard result != nil else { return }
@@ -693,7 +762,7 @@ final class KeyboardState: ObservableObject {
             guard self.request?.source == request.source else { return }
             if inserted { finish(afterInsertion(warning)) } else { interrupt(.superseded) }
         case .error(let message):
-            finish(.error(message), cancel: true)
+            failed(message)
         case .cancelled, .recording:
             interrupt(.nothingUsable)
         }
@@ -821,7 +890,7 @@ final class KeyboardState: ObservableObject {
     private var lastShiftTapDate: Date?
 
     func toggleInputMode() {
-        guard viewState != .recording && viewState != .processing && direct == nil else { return }
+        guard viewState != .recording && viewState != .processing && (direct == nil || canRetry) else { return }
         if inputMode == .voice {
             inputMode = .keyboard
         } else {

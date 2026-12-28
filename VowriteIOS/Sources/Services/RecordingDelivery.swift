@@ -146,6 +146,29 @@ extension PendingRecord {
     }
 }
 
+/// The adapters expose sanitized status codes and local validation messages.
+/// Send only a fixed code to the keyboard, never a provider diagnostic.
+enum RecordingRejection: String {
+    case invalidKey, tooLong
+
+    static func classify(_ error: Error) -> Self? {
+        if (error as? URLError)?.code == .userAuthenticationRequired { return .invalidKey }
+        guard case VowriteError.apiError(let message) = error else { return nil }
+        // ProviderHTTPErrorPolicy may append a request ID after the status.
+        func http(_ status: Int) -> Bool {
+            message == "HTTP \(status)" || message.contains("(HTTP \(status))") || message.contains("(HTTP \(status),")
+        }
+        if http(401) || http(403) || message.hasPrefix("Doubao Speech rejected the APP Key") ||
+            message.contains("API key is required") || message.contains("APP Key is required") ||
+            message.hasPrefix("No API key configured") { return .invalidKey }
+        if http(413) || message.hasPrefix("录音文件过大") || message.hasPrefix("Qwen ASR supports files up to") ||
+            message.contains("supports recordings up to") || message.contains("Doubao Speech audio exceeds") {
+            return .tooLong
+        }
+        return nil
+    }
+}
+
 /// Both delivery paths carry errors as strings. Only enum values cross this boundary.
 struct LimitNotice {
     let kind: ProviderLimit
@@ -163,7 +186,19 @@ struct LimitNotice {
     }
 
     static func failure(_ error: Error, provider: APIProvider, translation: Bool) -> RecordingMailbox.Outcome {
-        guard case VowriteError.limited(let kind, _) = error else { return .failure("Unknown error") }
+        if error is CancellationError || (error as? URLError)?.code == .cancelled { return .cancelled }
+        if let rejection = RecordingRejection.classify(error) { return .failure(rejection.rawValue) }
+        if let failure = error as? IflytekError {
+            switch failure {
+            case .invalidCredentials: return .failure(RecordingRejection.invalidKey.rawValue)
+            case .invalidBaseURL, .invalidAuthURL: return .missingConfiguration
+            case .audioConversionError, .audioConversionFailed: return .failure("Unknown error")
+            case .apiError: return .failure(RecordingRetry.providerFailure)
+            }
+        }
+        if error is SherpaError { return .failure("Unknown error") }
+        if case VowriteError.recordingError = error { return .failure("Unknown error") }
+        guard case VowriteError.limited(let kind, _) = error else { return .failure(RecordingRetry.providerFailure) }
         let stage = translation ? "translation" : "speech"
         return .failure("limit|\(kind.rawValue)|\(provider.rawValue)|\(stage)")
     }
@@ -175,6 +210,12 @@ struct RecordingRequest: Codable {
     let source: RecordingMailbox.Source
     let mode: Mode
     let useAI: Bool
+    // Only the preceding ID crosses processes. A retry must never open the microphone.
+    var retryOf: UUID?
+    func retry(with next: RecordingMailbox.Source) -> Self {
+        Self(source: next, mode: mode, useAI: useAI, retryOf: source.id)
+    }
+
     private(set) var stopTime: UInt64?
     var stopped: Bool { stopTime != nil }
     private static let leaseKey = "vw2.keyboardPulse"
@@ -211,6 +252,11 @@ struct RecordingRequest: Codable {
         if stop {
             guard let current = Self.live(in: store, now: now), current.source == source else { return false }
             copy.stopTime = current.stopTime ?? now
+        } else if let retryOf {
+            guard let old = Self.live(in: store, now: now), old.source.id == retryOf,
+                  old.source.intent == source.intent else { return false }
+            // Until the request write lands, a service heartbeat can still see the previous ID.
+            store.set([retryOf.uuidString: now, source.id.uuidString: now], forKey: Self.leaseKey)
         } else {
             store.set([source.id.uuidString: now], forKey: Self.leaseKey)
         }
@@ -349,7 +395,8 @@ struct RecordingRequest: Codable {
 
     /// Recheck configuration immediately before STT and again before polish.
     @MainActor func process(
-        voicedDuration: TimeInterval? = nil, owns: () -> Bool, configured: () -> Bool, canPolish: () -> Bool,
+        voicedDuration: TimeInterval? = nil, cached: String? = nil, recognized: (String) -> Void = { _ in },
+        owns: () -> Bool, configured: () -> Bool, canPolish: () -> Bool,
         transcribe: @MainActor () async throws -> String, polish: @MainActor (String) async throws -> String
     ) async -> (RecordingMailbox.Outcome, String) {
         let cancelled = (RecordingMailbox.Outcome.cancelled, "")
@@ -358,7 +405,7 @@ struct RecordingRequest: Codable {
         let speechProvider = APIConfig.sttProvider
         let raw: String
         do {
-            raw = try await transcribe()
+            if let cached { raw = cached } else { raw = try await transcribe() }
         } catch {
             guard owns() else { return cancelled }
             return (LimitNotice.failure(error, provider: speechProvider, translation: mode.isTranslation), "")
@@ -368,10 +415,11 @@ struct RecordingRequest: Codable {
         guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !HallucinationFilter.isHallucination(raw, voicedDuration: voicedDuration) else { return mode.isTranslation ? (.empty, "") : cancelled }
-        let fallback: RecordingMailbox.Outcome = mode.isTranslation ? .failure("Unknown error") :
+        recognized(raw)
+        let fallback: RecordingMailbox.Outcome = mode.isTranslation ? .failure(RecordingRetry.providerFailure) :
             .fallback(text, warning: PolishFailureMessage.iosMessage(isTranslation: false))
         guard useAI else { return mode.isTranslation ? (.missingConfiguration, "") : (.transcript(text), raw) }
-        guard canPolish() else { return (fallback, raw) }
+        guard canPolish() else { return (mode.isTranslation ? .missingConfiguration : fallback, raw) }
         let polishProvider = APIConfig.polishProvider
         do {
             let output = try await polish(text)
@@ -611,9 +659,9 @@ struct EngineRecovery {
 
     /// Only one request can be live. Re-read it at every idle expiry decision,
     /// including after cleanup, without consuming a result awaiting its receipt.
-    func graceRequest(in store: UserDefaults, now: UInt64? = nil) -> RecordingRequest? {
+    func graceRequest(in store: UserDefaults, retry: RecordingRetry? = nil, now: UInt64? = nil) -> RecordingRequest? {
         guard let request = RecordingRequest.live(in: store, now: now),
-              request.source.id != lastFinishedID else { return nil }
+              request.source.id != lastFinishedID || retry?.protectsStandby(for: request.source) == true else { return nil }
         return request
     }
 
@@ -622,8 +670,7 @@ struct EngineRecovery {
         _ outcome: RecordingMailbox.Outcome, from source: RecordingMailbox.Source,
         mailbox: RecordingMailbox, raw: String, duration: TimeInterval
     ) -> RecordingMailbox.Payload? {
-        // Even a failure or cancellation ends this session's timer grace.
-        // The keyboard may still renew its lease until the next poll.
+        // A terminal result alone never extends standby. Only a retained retry can do so.
         lastFinishedID = source.id
         let payload = mailbox.publish(outcome, from: source)
         if case .done(let text, _)? = payload {

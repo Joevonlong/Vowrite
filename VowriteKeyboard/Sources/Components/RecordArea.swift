@@ -105,16 +105,16 @@ struct VoicePanel: View {
     /// Observe only the spoken state, independent of the meter, clock and IPC updates.
     private var announcement: String? {
         switch state.stage {
-        case .preparing: return nil
+        case .preparing: return tr("准备中", "Getting ready")
         case .listening: return recordingStarted
-        case .working: return recordingEnded
+        case .working: return state.isRetrying ? tr("正在重试", "Retrying") : recordingEnded
         case .ready: return message?.text ?? (state.micClosing ? closingHint : hint ?? warning)
         }
     }
 
     // MARK: - Touch
 
-    private var canFinish: Bool { state.stage == .listening || state.canStopPreparing }
+    private var canFinish: Bool { state.stage == .listening }
 
     private func touchLayer(enabled: Bool) -> some View {
         Color.clear
@@ -133,8 +133,7 @@ struct VoicePanel: View {
             .accessibilityHint(canFinish ? "" : tr("长按翻译", "Hold to translate"))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction {
-                if state.canStopPreparing { state.cancelRecording() }
-                else if state.stage == .listening {
+                if state.stage == .listening {
                     finish(cancels: false, appElapsed: state.appElapsed)
                 } else if state.stage == .ready { state.startRecording() }
             }
@@ -156,9 +155,8 @@ struct VoicePanel: View {
                 }
                 holdTimer = timer
                 DispatchQueue.main.asyncAfter(deadline: .now() + MicPress.holdDelay, execute: timer)
-            case .listening, .preparing:
-                touch = canFinish ? .finish(cancels: false, appElapsed: state.appElapsed) : .ignored
-            case .working: touch = .ignored
+            case .listening: touch = .finish(cancels: false, appElapsed: state.appElapsed)
+            case .preparing, .working: touch = .ignored
             }
         case .mic(let old):
             var press = old
@@ -177,7 +175,7 @@ struct VoicePanel: View {
     private func beginHold() {
         holdTimer?.cancel()
         state.startTranslateRecording()
-        if !state.canStopPreparing { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+        if !state.defersMicHaptic { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
         if state.stage == .ready { touch = .ignored }
     }
 
@@ -304,13 +302,13 @@ struct VoicePanel: View {
             .accessibilityLabel(text)
         default:
             let cancels = finishCancels
-            slab(cancels ? VW.Colors.Status.error : translates ? VW.Colors.Action.primary : VW.Colors.Ink.fill) {
+            let fill = cancels ? VW.Colors.Status.error : translates ? VW.Colors.Action.primary : VW.Colors.Ink.fill
+            slab(canFinish ? fill : VW.Colors.Key.secondary) {
                 Label(cancels ? tr("松手，取消", "Release to cancel") : tr("完成", "Finish"),
                       systemImage: cancels ? "xmark" : "checkmark")
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(VW.Colors.Action.onPrimary)
+                    .foregroundStyle(canFinish ? VW.Colors.Action.onPrimary : VW.Colors.Text.secondary)
             }
-            .opacity(state.stage == .preparing && !canFinish ? 0.4 : 1)
             .accessibilityHidden(true) // The touch layer speaks for it.
         }
         VStack(alignment: .leading, spacing: 10) {
@@ -393,7 +391,18 @@ private extension VoicePanel {
             return KeyboardMessage(icon: "key", primary: (addKey, .open("settings")), secondary: close,
                 text: state.lastWasTranslation ? tr("翻译还差“整理和翻译”的密钥", "Translation needs the polish key")
                     : tr("服务还没设置好", "The service isn’t set up yet"))
+        case .error(RecordingRetry.gone):
+            return KeyboardMessage(icon: "mic", primary: again, secondary: close,
+                text: tr("录音已经没有了，请再说一次", "The recording is gone. Please speak again."))
+        case .error(RecordingRejection.invalidKey.rawValue):
+            return KeyboardMessage(icon: "key", bad: true, primary: (tr("更换密钥", "Replace key"), .open("settings")),
+                secondary: close, text: tr("密钥无效或没有访问权限，请检查密钥", "The key is invalid or lacks access. Check your key."))
+        case .error(RecordingRejection.tooLong.rawValue):
+            return KeyboardMessage(icon: "mic", primary: (tr("再说一次", "Record again"), again.1), secondary: close,
+                text: tr("这段录音太长，请分段再说", "This recording is too long. Record shorter sections."))
         case .error(let text):
+            let retry = (tr("重试", "Retry"), KeyboardMessage.Action.run { state.retryRecording() })
+            let drop = (tr("丢弃录音", "Discard"), { state.cancelRecording() })
             if let notice = LimitNotice(text) {
                 let name = notice.provider.rawValue
                 switch notice.kind {
@@ -401,15 +410,23 @@ private extension VoicePanel {
                     let reason = notice.translation
                         ? tr("\(name) 的额度用完了，这段没有翻译", "\(name)’s quota is used up. This one was not translated.")
                         : tr("\(name) 的额度用完了，这段没有转成文字", "\(name)’s quota is used up. This one was not transcribed.")
-                    return KeyboardMessage(icon: "key", primary: (tr("换服务商", "Switch provider"), .run {
-                        state.dismissStop()
-                        state.openContainerApp(path: "settings")
-                    }), secondary: close, text: reason)
+                    return KeyboardMessage(icon: "key", primary: (tr("换服务商", "Switch provider"), .open("settings")),
+                        secondary: state.canRetry ? (retry.0, { state.retryRecording() }) : close,
+                        discard: state.canRetry ? drop.1 : nil, text: reason)
                 case .minute:
+                    if state.canRetry {
+                        return KeyboardMessage(icon: "exclamationmark.triangle", primary: retry, secondary: drop,
+                            text: tr("\(name) 用得太密，到了限额。录音还在，稍等一会儿再重试",
+                                     "\(name)’s limit is reached. Your recording is kept. Retry shortly."))
+                    }
                     return KeyboardMessage(icon: "exclamationmark.triangle", primary: again, secondary: close,
                         text: tr("\(name) 用得太密，到了限额。稍等一会儿，再说一次",
                                  "\(name)’s limit is reached. Wait a bit, then speak again."))
                 }
+            }
+            if state.canRetry {
+                return KeyboardMessage(icon: "exclamationmark.triangle", bad: true, primary: retry, secondary: drop,
+                    text: tr("连不上服务商，录音还在", "Can’t reach the provider. Your recording is kept."))
             }
             let reason = text.hasPrefix("Recording interrupted")
                 ? tr("录音被电话或其他声音打断了", "A call or other audio interrupted the recording")
