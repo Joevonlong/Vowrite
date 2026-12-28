@@ -10,7 +10,8 @@ enum ToastPresenter {
     /// Show `message` centered above the Dock for ~3 seconds, then fade out.
     /// Safe to call from any polish/translate-failure or vocabulary-learn
     /// callback — builds and tears down its own `NSPanel` per call.
-    static func show(_ message: String) {
+    private static var inputPanel: NSPanel?
+    static func show(_ message: String, aboveOverlay: Bool = false) {
         guard let screen = NSScreen.main else { return }
 
         let panel = NSPanel(
@@ -20,6 +21,12 @@ enum ToastPresenter {
             defer: true
         )
         panel.isReleasedWhenClosed = false
+        if aboveOverlay {
+            panel.appearance = NSAppearance(named: .darkAqua)
+            inputPanel?.orderOut(nil)
+            inputPanel = panel
+            panel.ignoresMouseEvents = true
+        }
         panel.isFloatingPanel = true
         panel.level = .statusBar
         panel.backgroundColor = .clear
@@ -32,10 +39,15 @@ enum ToastPresenter {
         label.textColor = .white
         label.alignment = .center
 
-        let container = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 300, height: 40))
-        container.material = .hudWindow
-        container.state = .active
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 40)
+        let container: NSView = aboveOverlay ? NSView(frame: frame) : NSVisualEffectView(frame: frame)
         container.wantsLayer = true
+        if let effect = container as? NSVisualEffectView {
+            effect.material = .hudWindow
+            effect.state = .active
+        } else {
+            container.layer?.backgroundColor = NSColor(srgbRed: 0.035, green: 0.035, blue: 0.035, alpha: 1).cgColor
+        }
         container.layer?.cornerRadius = 10
         container.layer?.masksToBounds = true
 
@@ -48,12 +60,14 @@ enum ToastPresenter {
         let width = max(label.frame.width + 40, 200)
         let panelFrame = NSRect(
             x: screen.frame.midX - width / 2,
-            y: screen.frame.minY + 80,
+            y: aboveOverlay ? screen.visibleFrame.minY + 36 + (MacOverlayController.shared.waitSize?.height ?? 64)
+                : screen.frame.minY + 80,
             width: width,
             height: 40
         )
         panel.setFrame(panelFrame, display: true)
         label.frame = container.bounds
+        if aboveOverlay { label.frame = container.bounds.insetBy(dx: 4, dy: 10) }
 
         panel.alphaValue = 0
         panel.orderFrontRegardless()
@@ -68,6 +82,7 @@ enum ToastPresenter {
                 panel.animator().alphaValue = 0
             }) {
                 panel.close()
+                if inputPanel === panel { inputPanel = nil }
             }
         }
     }

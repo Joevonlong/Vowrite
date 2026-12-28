@@ -157,6 +157,7 @@ struct PiPRecordingGate {
 
 /// Sound of one recording. The audio thread appends, the main actor reads. Times are uptime in ns.
 final class PiPRecordingCapture: @unchecked Sendable {
+    @MainActor var formatFailed = false
     private let lock = NSLock()
     private let audio: DirectAudio
     private var sealed = false
@@ -257,6 +258,7 @@ final class PiPRecordingCapture: @unchecked Sendable {
 
     func tick(onFirstSound: () -> Void = {}) -> Verdict {
         guard let capture else { return .idle }
+        if capture.formatFailed { note(.failed); return .silent }
         guard let first = capture.firstReceived else {
             guard now() >= opened + 2 * second else { return .preparing }
             fail()

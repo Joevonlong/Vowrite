@@ -17,19 +17,15 @@ struct VowriteApp: App {
         APIConfig.migratePresetIDs()
         KimiBaseURLRepairMigration.runIfNeeded()
         ProviderModelMigration202608.runIfNeeded()
-        _appState = StateObject(wrappedValue: AppState())
+        let state = AppState()
+        _appState = StateObject(wrappedValue: state)
     }
 
     var body: some Scene {
         MenuBarExtra {
             VowriteMenuView()
                 .environmentObject(appState)
-                .onAppear {
-                    appState.refreshSetup()
-                    if OnboardingManager.shouldOffer() {
-                        OnboardingPresenter.shared.present(appState)
-                    }
-                }
+                .onAppear { appState.refreshSetup() }
         } label: {
             if appState.engine.state == .idle {
                 Image(nsImage: MenuBarLogo.image)
@@ -75,6 +71,7 @@ final class OnboardingPresenter: NSObject, NSWindowDelegate {
     private var window: NSWindow?
 
     func present(_ appState: AppState) {
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         if let window {
             window.makeKeyAndOrderFront(nil)
@@ -111,6 +108,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SoundFeedback.warmUp()
         // Clean up any legacy user-modified system prompt from UserDefaults
         PromptConfig.migrateLegacySystemPrompt()
+
+        // MenuBarExtra may build its contents only when the user opens the menu.
+        DispatchQueue.main.async {
+            guard let state = AppStateHolder.shared, OnboardingManager.shouldOffer() else { return }
+            OnboardingPresenter.shared.present(state)
+        }
 
         // F-025: Monitor window lifecycle for activation policy switching
         NotificationCenter.default.addObserver(

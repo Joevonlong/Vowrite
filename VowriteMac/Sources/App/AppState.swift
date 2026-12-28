@@ -81,6 +81,7 @@ final class AppState: ObservableObject {
 
         // Wire overlay to AppState reference
         overlay.appState = self
+        engine.onInputWarning = { ToastPresenter.show($0, aboveOverlay: true) }
 
         // BUG-017: any polish/translate failure that fell back to the raw
         // transcript must be visibly surfaced, not just noted in the menu-bar
@@ -136,7 +137,10 @@ final class AppState: ObservableObject {
     private func setupHotkey() {
         // Carbon dispatches on the main event target. Resolve this press now,
         // before any queued result can change the active recording.
-        hotkeyManager.onToggle = { [weak self] in self?.toggleRecording() }
+        hotkeyManager.onToggle = { [weak self] in
+            guard let self, self.engine.acceptRecordingShortcut() else { return }
+            self.toggleRecording()
+        }
         // F-018: Push to Talk — release stops recording
         hotkeyManager.onPushToTalkRelease = { [weak self] in
             Task { @MainActor in
@@ -160,7 +164,8 @@ final class AppState: ObservableObject {
         // it can't accidentally clobber an active normal-dictation session.
         hotkeyManager.onTranslateToggle = { [weak self] in
             Task { @MainActor in
-                self?.translate()
+                guard let self, self.engine.acceptRecordingShortcut() else { return }
+                self.translate()
             }
         }
         hotkeyManager.register()

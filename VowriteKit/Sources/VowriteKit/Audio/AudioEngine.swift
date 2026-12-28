@@ -3,6 +3,48 @@ import Foundation
 import os
 #if os(macOS)
 import CoreAudio
+
+struct InputProgress {
+    let start: TimeInterval
+    private(set) var last: TimeInterval?
+    private var position: TimeInterval = 0
+    var configurationChanged = false
+    init(start: TimeInterval) { self.start = start }
+    mutating func received(at now: TimeInterval) { last = now }
+    mutating func poll(_ time: TimeInterval, at now: TimeInterval) {
+        if time > position { position = time; received(at: now) }
+    }
+    func lost(at now: TimeInterval, running: Bool = true) -> Bool {
+        guard let last else { return now - start >= 5 }
+        return now - last >= (configurationChanged && !running ? 0.6 : 2)
+    }
+}
+
+private final class InputWatch {
+    let lock = NSLock()
+    var progress = InputProgress(start: ProcessInfo.processInfo.systemUptime)
+    var disconnected = false
+    var observers = [NSObjectProtocol]()
+    deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+
+    func observe(_ engine: AVAudioEngine?, uid: String?) {
+        let center = NotificationCenter.default
+        if let engine {
+            observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) {
+                [weak self, weak engine] _ in DispatchQueue.main.async { [weak self, weak engine] in
+                    guard let self, engine?.isRunning == false else { return }
+                    self.lock.withLock { self.progress.configurationChanged = true }
+                }
+            })
+        }
+        guard let uid else { return }
+        observers.append(center.addObserver(forName: AVCaptureDevice.wasDisconnectedNotification, object: nil, queue: nil) {
+            [weak self] note in
+            guard (note.object as? AVCaptureDevice)?.uniqueID == uid else { return }
+            DispatchQueue.main.async { [weak self] in self?.disconnected = true }
+        })
+    }
+}
 #endif
 
 public final class AudioEngine {
@@ -48,16 +90,19 @@ public final class AudioEngine {
     #if os(macOS)
     public private(set) var usedDefaultMicrophone = false
     private var preferredUID = ""
+    private var watch = InputWatch()
+    var inputLost: Bool {
+        let running = audioEngine?.isRunning ?? true
+        return watch.disconnected || watch.lock.withLock {
+            watch.progress.lost(at: ProcessInfo.processInfo.systemUptime, running: running)
+        }
+    }
 
     static func needsDefault<Device>(_ uid: String, resolve: (String) -> Device?,
                                      bind: (Device) -> Bool) -> Bool {
         guard !uid.isEmpty else { return false }
         guard let device = resolve(uid) else { return true }
         return !bind(device)
-    }
-
-    static func validHardwareFormat(rate: Double, channels: AVAudioChannelCount) -> Bool {
-        rate.isFinite && rate > 0 && channels > 0
     }
 
     private enum InputError: Error { case incompatibleFormat }
@@ -114,7 +159,48 @@ public final class AudioEngine {
         }
         return status == noErr && device != kAudioObjectUnknown ? device : nil
     }
+
+    // The engine's device can be a transient input/output aggregate. Its UID
+    // disappears on speaker changes even while the actual microphone streams.
+    private static func defaultInputUID() -> String? {
+        var source = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var id = AudioDeviceID(kAudioObjectUnknown)
+        var count = UInt32(MemoryLayout.size(ofValue: id))
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &source, 0, nil, &count, &id) == noErr,
+              id != kAudioObjectUnknown else { return nil }
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceUID,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var value: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout.size(ofValue: value))
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr,
+              let value else { return nil }
+        return value.takeRetainedValue() as String
+    }
     #endif
+
+    struct MissingMicrophone: LocalizedError {
+        var errorDescription: String? { interfaceText("没有找到麦克风", "No microphone found") }
+    }
+
+    static func validHardwareFormat(rate: Double, channels: AVAudioChannelCount) -> Bool {
+        rate.isFinite && rate > 0 && channels > 0
+    }
+
+    static func validateInput(hardware: AVAudioFormat, output: AVAudioFormat) throws {
+        guard validHardwareFormat(rate: hardware.sampleRate, channels: hardware.channelCount),
+              validHardwareFormat(rate: output.sampleRate, channels: output.channelCount),
+              hardware.sampleRate == output.sampleRate
+        else { throw MissingMicrophone() }
+    }
+
+    /// With no input hardware, the output bus can still advertise 44.1 kHz stereo.
+    /// Keep the original output format for valid devices. A bad tap raises NSException.
+    public static func checkedTapFormat(for node: AVAudioInputNode) throws -> AVAudioFormat {
+        let output = node.outputFormat(forBus: 0)
+        try validateInput(hardware: node.inputFormat(forBus: 0), output: output)
+        return output
+    }
 
     public init() {}
 
@@ -137,8 +223,10 @@ public final class AudioEngine {
 
         #if os(macOS)
         preferredUID = UserDefaults.standard.string(forKey: "selectedMicrophoneID") ?? ""
+        watch = InputWatch()
         #endif
         peakRMS = 0
+        outputURL = nil
         writeFailureLock.lock()
         writeFailureCount = 0
         writeFailureLock.unlock()
@@ -171,14 +259,14 @@ public final class AudioEngine {
             usedDefaultMicrophone = false
             engine = AVAudioEngine()
             inputNode = engine.inputNode
-            format = inputNode.outputFormat(forBus: 0)
+            format = try Self.checkedTapFormat(for: inputNode)
         } else {
             (engine, inputNode, format) = try Self.checkedInput(selectedInput)
         }
         #else
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
-        let format = inputNode.outputFormat(forBus: 0)
+        let format = try Self.checkedTapFormat(for: inputNode)
         #endif
 
         let tempDir = FileManager.default.temporaryDirectory
@@ -199,12 +287,29 @@ public final class AudioEngine {
         let file = try AVAudioFile(forWriting: url, settings: settings)
 
         // Open the file before installing the tap so unsupported AAC layouts can fall back cleanly.
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        #if os(macOS)
+        let session = watch
+        let uid = preferredUID.isEmpty || usedDefaultMicrophone ? Self.defaultInputUID() : preferredUID
+        session.observe(engine, uid: uid)
+        #endif
+        do {
+            try Self.validateInput(hardware: inputNode.inputFormat(forBus: 0), output: format)
+        } catch { try? FileManager.default.removeItem(at: url); throw error }
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self, weak file] buffer, _ in
+            #if os(macOS)
+            session.lock.lock()
+            defer { session.lock.unlock() }
+            if buffer.frameLength > 0 { session.progress.received(at: ProcessInfo.processInfo.systemUptime) }
+            #endif
+            guard let file else { return }
             do {
                 try file.write(from: buffer)
             } catch {
                 self?.recordWriteFailure()
             }
+            #if os(macOS)
+            if buffer.frameLength > 0 { session.progress.received(at: ProcessInfo.processInfo.systemUptime) }
+            #endif
             self?.updateLevel(buffer: buffer)
         }
 
@@ -212,7 +317,8 @@ public final class AudioEngine {
         do {
             try engine.start()
         } catch {
-            if !preferredUID.isEmpty { inputNode.removeTap(onBus: 0) }
+            inputNode.removeTap(onBus: 0)
+            try? FileManager.default.removeItem(at: url)
             throw error
         }
         #else
@@ -226,6 +332,13 @@ public final class AudioEngine {
     // MARK: - AVAudioRecorder fallback (keyboard extensions)
 
     private func startWithAudioRecorder() throws {
+        #if os(macOS)
+        // The preferred device may have disappeared. Recheck the current default.
+        let probe = AVAudioEngine()
+        let hardware = probe.inputNode.inputFormat(forBus: 0)
+        guard Self.validHardwareFormat(rate: hardware.sampleRate, channels: hardware.channelCount)
+        else { throw MissingMicrophone() }
+        #endif
         let tempDir = FileManager.default.temporaryDirectory
         let url = tempDir.appendingPathComponent("vowrite_\(UUID().uuidString).m4a")
 
@@ -236,6 +349,8 @@ public final class AudioEngine {
             AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue
         ]
 
+        var started = false
+        defer { if !started { try? FileManager.default.removeItem(at: url) } }
         let recorder = try AVAudioRecorder(url: url, settings: settings)
         recorder.isMeteringEnabled = true
 
@@ -244,9 +359,20 @@ public final class AudioEngine {
                           userInfo: [NSLocalizedDescriptionKey: "AVAudioRecorder.record() returned false"])
         }
 
+        started = true
+        #if os(macOS)
+        watch = InputWatch()
+        watch.observe(nil, uid: Self.defaultInputUID())
+        #endif
         // Poll meters for audio level
         let timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self, weak recorder] _ in
-            guard let self, let recorder = recorder, recorder.isRecording else { return }
+            guard let self, let recorder, self.audioRecorder === recorder else { return }
+            #if os(macOS)
+            if !recorder.isRecording { self.watch.disconnected = true; return }
+            self.watch.progress.poll(recorder.currentTime, at: ProcessInfo.processInfo.systemUptime)
+            #else
+            guard recorder.isRecording else { return }
+            #endif
             recorder.updateMeters()
             let db = recorder.averagePower(forChannel: 0)
             // Convert dB to linear RMS for silence detection (dB is negative, -160 = silence)
@@ -273,8 +399,15 @@ public final class AudioEngine {
             audioEngine?.inputNode.removeTap(onBus: 0)
             audioEngine?.stop()
             audioEngine = nil
+            #if os(macOS)
+            watch.lock.withLock { audioFile = nil }
+            #else
             audioFile = nil
+            #endif
         }
+        #if os(macOS)
+        watch = InputWatch()
+        #endif
 
         currentLevel = 0
 

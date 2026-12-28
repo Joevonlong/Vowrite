@@ -2,6 +2,7 @@
 import AVFoundation
 import AVKit
 import UIKit
+import VowriteKit
 
 // Adapted from type4me (iOS/App/Pipeline/PiPKeeper.swift and iOS/App/Audio), MIT License,
 // Copyright (c) 2026 Type4Me Contributors. Full text in VowriteKeyboard/THIRD_PARTY_LICENSES.txt.
@@ -124,7 +125,21 @@ import UIKit
         restarts = 0
         guard AVAudioApplication.shared.recordPermission == .granted else { throw MicError.unavailable }
         try prepareSession()
-        try run(capture)
+        try openWhenReady(capture, retries: 2)
+    }
+
+    private func openWhenReady(_ capture: PiPRecordingCapture, retries: Int) throws {
+        do { try run(capture) }
+        catch MicError.invalidFormat {
+            guard retries > 0 else { capture.formatFailed = true; return }
+            restarting = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self, engineRun] in
+                guard let self, self.engineRun == engineRun, self.core.capture === capture else { return }
+                self.restarting = false
+                do { try self.openWhenReady(capture, retries: retries - 1) }
+                catch { capture.formatFailed = true }
+            }
+        }
     }
 
     func cancelRecovery() {
@@ -140,15 +155,14 @@ import UIKit
         engine = nil
     }
 
-    private enum MicError: Error { case unavailable }
+    private enum MicError: Error { case unavailable, invalidFormat }
 
     /// Always a new engine: touching `inputNode` once keeps the input on for as long as that engine runs.
     private func run(_ capture: PiPRecordingCapture) throws {
         close()
         let engine = AVAudioEngine()
         let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else { throw MicError.unavailable }
+        guard let format = try? AudioEngine.checkedTapFormat(for: input) else { throw MicError.invalidFormat }
         input.installTap(onBus: 0, bufferSize: 2_048, format: format, block: Self.tap(capture))
         // Posted on the engine's own queue. Freeing the engine before that callback returns can deadlock.
         let recovery = EngineRecovery(generation: engineRun, engine: ObjectIdentifier(engine))

@@ -74,6 +74,18 @@ public final class DictationEngine: ObservableObject {
     private let logger = Logger(subsystem: "com.vowrite.kit", category: "dictation")
 
     public let audioEngine = AudioEngine()
+    public var onInputWarning: ((String) -> Void)?
+    private var ignoreShortcutUntil = ContinuousClock.now
+    private var lastDisconnectWarning = ""
+    public func acceptRecordingShortcut() -> Bool {
+        guard ContinuousClock.now < ignoreShortcutUntil else { return true }
+        onInputWarning?(lastDisconnectWarning)
+        return false
+    }
+    private var interruptedInput = false
+    private var disconnectMessage: String {
+        interfaceText("麦克风断开了，只识别断开前的话。", "Microphone disconnected. Only what you said before that was transcribed.")
+    }
     public let whisperService = WhisperService()
     public let aiPolishService = AIPolishService()
     private var speculativePolish = SpeculativePolish()
@@ -235,6 +247,7 @@ public final class DictationEngine: ObservableObject {
 
         do {
             try audioEngine.startRecording()
+            interruptedInput = false
             if interactive != nil {
                 discardAudio()
                 wait = nil
@@ -264,9 +277,17 @@ public final class DictationEngine: ObservableObject {
                     self.recordingDuration += 0.1
                 }
             }
-            levelTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+            levelTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] tick in
                 guard let self else { return }
                 Task { @MainActor [self] in
+                    guard tick === self.levelTimer, tick.isValid, self.state == .recording else { return }
+                    #if os(macOS)
+                    if self.audioEngine.inputLost {
+                        self.interruptedInput = true
+                        self.stopRecording()
+                        return
+                    }
+                    #endif
                     self.audioLevel = self.audioEngine.currentLevel
                     self.overlay.updateLevel(self.audioLevel)
                 }
@@ -275,7 +296,8 @@ public final class DictationEngine: ObservableObject {
             logger.error("startRecording failed: \(error.localizedDescription, privacy: .public)")
             let desc = error.localizedDescription
             let truncated = desc.count > 80 ? String(desc.prefix(80)) + "..." : desc
-            state = .error("录音失败: \(truncated)")
+            state = .error(error is AudioEngine.MissingMicrophone ? desc : "录音失败: \(truncated)")
+            if error is AudioEngine.MissingMicrophone { onInputWarning?(desc) }
             // F-063: clear oneshot translate override so the next normal hotkey
             // press doesn't accidentally inherit translate mode.
             sessionModeOverride = nil
@@ -288,9 +310,23 @@ public final class DictationEngine: ObservableObject {
         levelTimer?.invalidate()
 
         let ended = RecordingStamp()
+        let url = audioEngine.stopRecording()
         let wasSilent = audioEngine.wasSilent
         let hadWriteFailures = audioEngine.hadWriteFailures
-        guard let audioURL = audioEngine.stopRecording() else {
+        if interruptedInput {
+            let message = wasSilent || url == nil ? interfaceText("麦克风断开了。", "Microphone disconnected.") : disconnectMessage
+            lastDisconnectWarning = message
+            ignoreShortcutUntil = .now + .seconds(1)
+            onInputWarning?(message)
+            if wasSilent || url == nil {
+                if let url { try? FileManager.default.removeItem(at: url) }
+                sessionModeOverride = nil
+                state = .error(message)
+                overlay.hide()
+                return
+            }
+        }
+        guard let audioURL = url else {
             sessionModeOverride = nil   // F-063
             state = .error("未录到音频，请重试")
             overlay.hide()
@@ -302,7 +338,7 @@ public final class DictationEngine: ObservableObject {
         // detection below reports (that's computed from the in-memory buffer,
         // not the file) — surface this distinctly instead of silently sending a
         // partial recording to Whisper.
-        guard !hadWriteFailures else {
+        guard interruptedInput || !hadWriteFailures else {
             try? FileManager.default.removeItem(at: audioURL)
             sessionModeOverride = nil   // F-063
             state = .error("录音写入失败，请重试")
@@ -311,7 +347,7 @@ public final class DictationEngine: ObservableObject {
         }
 
         // Layer 2: Minimum duration check — block accidental taps
-        guard recordingDuration >= 0.5 else {
+        guard interruptedInput || recordingDuration >= 0.5 else {
             try? FileManager.default.removeItem(at: audioURL)
             sessionModeOverride = nil   // F-063
             state = .error("录音太短，请重试")
@@ -399,7 +435,7 @@ public final class DictationEngine: ObservableObject {
                         discardAudio()
                         wait = nil
                         sessionModeOverride = nil
-                        state = .error("未检测到语音，请重试")
+                        state = .error(interruptedInput ? interfaceText("麦克风断开了。", "Microphone disconnected.") : "未检测到语音，请重试")
                         overlay.hide()
                         return
                     }
@@ -490,6 +526,7 @@ public final class DictationEngine: ObservableObject {
 
                 // Step 5: Save to history via callback
                 saveRecord(rawTranscript, finalText, output.translation)
+                if interruptedInput { onInputWarning?(disconnectMessage) }
 
                 // Step 6: Update stats
                 if let recording { DictationStats.shared.record(recording, text: finalText, duration: seconds) }

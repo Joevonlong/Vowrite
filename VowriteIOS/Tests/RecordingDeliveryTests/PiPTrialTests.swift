@@ -167,6 +167,17 @@ import XCTest
 
     // MARK: - Opening and closing
 
+    func testTransientFormatFailureDoesNotBlockNextRequest() throws {
+        core.gate.pip = true
+        try core.openMic()
+        core.capture?.formatFailed = true
+        XCTAssertEqual(core.tick(), .silent)
+        _ = core.closeMic()
+        XCTAssertTrue(core.ready(busy: false))
+        try core.openMic()
+        XCTAssertEqual(core.tick(), .preparing)
+    }
+
     func testEveryOpenIsClosedOnceAndCanBeOpenedAgain() throws {
         for _ in 0..<2 {
             try core.openMic()
