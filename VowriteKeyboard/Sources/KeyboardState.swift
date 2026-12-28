@@ -287,12 +287,12 @@ final class KeyboardState: ObservableObject {
         translation?.targetLanguage.flatMap { SupportedLanguage(rawValue: $0) } ?? .en
     }
 
-    private static let recentTargetsKey = "keyboardRecentTranslationTargets"
-    /// The current target first, then the ones used before it.
+    var orderedTargets: [SupportedLanguage] {
+        KeyboardTranslationTargets.all(current: targetLanguage, in: VowriteStorage.defaults)
+    }
+
     var recentTargets: [SupportedLanguage] {
-        let stored = VowriteStorage.defaults.stringArray(forKey: Self.recentTargetsKey) ?? []
-        let all = [targetLanguage] + stored.compactMap { SupportedLanguage(rawValue: $0) } + [.de, .en, .zhHans]
-        return Array(all.reduce(into: [SupportedLanguage]()) { if !$0.contains($1) { $0.append($1) } }.prefix(3))
+        Array(KeyboardTranslationTargets.ordered(current: targetLanguage, in: VowriteStorage.defaults).prefix(3))
     }
 
     /// Same place as the app's setting. It applies from the next recording on.
@@ -300,12 +300,12 @@ final class KeyboardState: ObservableObject {
         let manager = ModeManager.shared
         manager.reload() // Do not write back what the app changed meanwhile.
         guard let id = translation?.id, var mode = manager.modes.first(where: { $0.id == id }) else { return }
-        let recent = recentTargets
+        let previous = mode.targetLanguage.flatMap(SupportedLanguage.init(rawValue:)) ?? .en
         mode.targetLanguage = language.rawValue
         manager.updateMode(mode)
         modes = manager.modes
         if currentMode.id == id { currentMode = mode }
-        VowriteStorage.defaults.set(([language] + recent).map(\.rawValue), forKey: Self.recentTargetsKey)
+        KeyboardTranslationTargets.switched(from: previous, to: language, in: VowriteStorage.defaults)
     }
 
     // MARK: - Recording via IPC

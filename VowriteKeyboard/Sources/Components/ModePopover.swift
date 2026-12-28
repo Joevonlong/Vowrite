@@ -141,17 +141,15 @@ struct ModePanel: View {
     }
 }
 
-/// The target of the next translation: the last three, then every language.
+/// The target of the next translation: ordered shortcuts, then every language.
 struct LanguagePanel: View {
     @ObservedObject var state: KeyboardState
     @Binding var isPresented: Bool
     @State private var showsAll = false
 
     var body: some View {
-        let recent = state.recentTargets
-        let others = (SupportedLanguage.familyRoots + [.zhHant]).filter { $0 != .auto && !recent.contains($0) }
         OptionPanel(title: tr("翻译成", "Translate to"), close: { isPresented = false }) {
-            ForEach(showsAll ? recent + others : recent) { language in
+            ForEach(showsAll ? state.orderedTargets : state.recentTargets) { language in
                 OptionTile(title: KeyboardText.name(of: language), isSelected: language == state.targetLanguage) {
                     state.setTarget(language)
                     isPresented = false

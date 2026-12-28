@@ -14,6 +14,8 @@ import Foundation
 /// This is constant extraction, not renaming: every value below is
 /// byte-identical to the string literal it replaces.
 public enum StorageKeys {
+    public static let keyboardTranslationTargets = "keyboardTranslationTargets"
+    public static let keyboardRecentTranslationTargets = "keyboardRecentTranslationTargets"
 
     // MARK: - Split API configuration (APIConfig)
 
@@ -161,4 +163,42 @@ public enum StorageKeys {
         soundFeedbackDisabled,
         storageMigrationV2Complete,
     ]
+}
+
+/// Shared by Settings and the keyboard. Reading never turns recents into preferences.
+public enum KeyboardTranslationTargets {
+    private static func read(_ key: String, in defaults: UserDefaults) -> [SupportedLanguage] {
+        (defaults.array(forKey: key) ?? []).compactMap { ($0 as? String).flatMap(SupportedLanguage.init(rawValue:)) }
+    }
+
+    private static func unique(_ languages: [SupportedLanguage]) -> [SupportedLanguage] {
+        var seen = Set<SupportedLanguage>()
+        return languages.filter { $0 != .auto && seen.insert($0).inserted }
+    }
+
+    public static func ordered(current: SupportedLanguage, in defaults: UserDefaults) -> [SupportedLanguage] {
+        let saved = unique(read(StorageKeys.keyboardTranslationTargets, in: defaults))
+        if !saved.isEmpty { return Array(saved.prefix(5)) }
+        let recent = read(StorageKeys.keyboardRecentTranslationTargets, in: defaults)
+        return Array(unique([current] + recent + [.de, .en, .zhHans]).prefix(3))
+    }
+
+    public static func all(current: SupportedLanguage, in defaults: UserDefaults) -> [SupportedLanguage] {
+        unique(ordered(current: current, in: defaults) + [current] + SupportedLanguage.familyRoots + [.zhHant])
+    }
+
+    public static func edit(current: SupportedLanguage, in defaults: UserDefaults,
+                            _ change: (inout [SupportedLanguage]) -> Void) {
+        let original = ordered(current: current, in: defaults)
+        var list = original
+        change(&list)
+        guard (1...5).contains(list.count), list == unique(list), list != original else { return }
+        defaults.set(list.map(\.rawValue), forKey: StorageKeys.keyboardTranslationTargets)
+    }
+
+    public static func switched(from previous: SupportedLanguage, to language: SupportedLanguage, in defaults: UserDefaults) {
+        guard unique(read(StorageKeys.keyboardTranslationTargets, in: defaults)).isEmpty else { return }
+        let recent = ordered(current: previous, in: defaults)
+        defaults.set(([language] + recent).map(\.rawValue), forKey: StorageKeys.keyboardRecentTranslationTargets)
+    }
 }
