@@ -1,6 +1,8 @@
 import SwiftUI
 import VowriteKit
 
+func sceneIcon(_ name: String) -> String { UIImage(systemName: name) == nil ? "pencil" : name }
+
 let sceneChinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
 func sceneCopy(_ zh: String, _ en: String) -> String { interfaceText(zh, en) }
 
@@ -70,7 +72,7 @@ struct ModeEditorSheet: View {
                 Section {
                     HStack {
                         Button { showIcons = true } label: {
-                            Image(systemName: icon).frame(width: 44, height: 44).contentShape(Rectangle())
+                            Image(systemName: sceneIcon(icon)).frame(width: 44, height: 44).contentShape(Rectangle())
                         }.buttonStyle(.borderless).accessibilityLabel(interfaceText("换图标", "Change icon"))
                         TextField(interfaceText("例如：周报", "For example: Weekly report"), text: $name, axis: .vertical)
                             .accessibilityLabel(interfaceText("名称", "Name"))
@@ -80,7 +82,7 @@ struct ModeEditorSheet: View {
                 }
                 Section(sceneCopy("改动多少", "How much to change")) {
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: VW.Spacing.xs) { levels }.fixedSize(horizontal: true, vertical: false)
+                        HStack(spacing: VW.Spacing.xs) { levels }
                         VStack(spacing: VW.Spacing.xs) { levels }
                     }.buttonStyle(.borderless)
                     Text(example).font(.footnote).foregroundStyle(VW.Colors.Text.secondary)

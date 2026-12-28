@@ -6,6 +6,9 @@ struct DictionaryView: View {
     @ObservedObject private var vocabulary = VocabularyManager.shared
     @ObservedObject private var replacements = ReplacementManager.shared
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.horizontalSizeClass) private var horizontal
+    @State private var wide = false
+    private var split: Bool { wide && horizontal == .regular }
     @State var rules = false
     @State private var query = ""
     @State private var editing = false
@@ -29,15 +32,24 @@ struct DictionaryView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section { segments.listRowInsets(EdgeInsets()).listRowBackground(VW.Colors.Surface.secondary) }
-                if !vocabulary.words.isEmpty || !manual.isEmpty || !query.isEmpty {
-                    Section { HistorySearch(text: $query, hint: interfaceText("搜词典", "Search dictionary")) }
-                        .listRowBackground(VW.Colors.Surface.panel)
+            Group {
+                if split {
+                    VStack {
+                        search.padding(.horizontal, VW.Spacing.xxxl)
+                        HStack(spacing: VW.Spacing.xxxl) {
+                            column(false)
+                            column(true)
+                        }
+                    }
+                } else {
+                    List {
+                        Section { segments.listRowInsets(EdgeInsets()).listRowBackground(VW.Colors.Surface.secondary) }
+                        search
+                        Section { entries(rules) }.listRowBackground(VW.Colors.Surface.panel)
+                    }
                 }
-                if !message.isEmpty { Text(message).foregroundStyle(VW.Colors.Text.secondary) }
-                Section { entries }.listRowBackground(VW.Colors.Surface.panel)
             }
+            .onGeometryChange(for: Bool.self) { $0.size.width >= 840 } action: { wide = $0 }
             .listSectionSpacing(VW.Spacing.xxl)
             .scrollDismissesKeyboard(.interactively)
             .scrollContentBackground(.hidden).background(VW.Colors.Surface.canvas)
@@ -48,7 +60,9 @@ struct DictionaryView: View {
                     Button(interfaceText("导出 CSV", "Export CSV"), systemImage: "square.and.arrow.up") { exporting = true }
                         .disabled(vocabulary.words.isEmpty)
                 } label: { Label(interfaceText("导入和导出", "Import and export"), systemImage: "ellipsis") }
-                Button(addTitle, systemImage: "plus") { edit() }
+                Button(split ? interfaceText("加一个词", "Add a word") : addTitle, systemImage: "plus") {
+                    edit(asRule: split ? false : rules)
+                }
             }
             .sheet(isPresented: $editing) { [title, valid] in editor(title: title, valid: valid) }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText]) { result in
@@ -91,7 +105,34 @@ struct DictionaryView: View {
         }.padding(VW.Spacing.xs)
     }
 
-    @ViewBuilder private var entries: some View {
+    @ViewBuilder private var search: some View {
+        if !vocabulary.words.isEmpty || !manual.isEmpty || !query.isEmpty {
+            let field = HistorySearch(text: $query, hint: interfaceText("搜词典", "Search dictionary"))
+            if split {
+                field.padding(.horizontal, VW.Spacing.xxl).padding(.vertical, VW.Spacing.md)
+                    .background(VW.Colors.Surface.panel, in: RoundedRectangle(cornerRadius: VW.Radius.overlay))
+            } else {
+                Section { field }.listRowBackground(VW.Colors.Surface.panel)
+            }
+        }
+        if !message.isEmpty { Text(message).foregroundStyle(VW.Colors.Text.secondary) }
+    }
+
+    private func column(_ rules: Bool) -> some View {
+        List {
+            Section { entries(rules) } header: {
+                HStack {
+                    Text(rules ? interfaceText("替换", "Replacements") : interfaceText("词", "Words"))
+                    Spacer()
+                    if rules {
+                        Button(interfaceText("加一条", "Add")) { edit(asRule: true) }.frame(minHeight: 44)
+                    }
+                }.frame(minHeight: 44).textCase(nil)
+            }.listRowBackground(VW.Colors.Surface.panel)
+        }
+    }
+
+    @ViewBuilder private func entries(_ rules: Bool) -> some View {
         let words = vocabulary.words.filter { query.isEmpty || $0.localizedStandardContains(query) }
         let matches = manual.filter { query.isEmpty || $0.trigger.localizedStandardContains(query) || $0.replacement.localizedStandardContains(query) }
         if rules ? manual.isEmpty : vocabulary.words.isEmpty {
@@ -101,7 +142,11 @@ struct DictionaryView: View {
             } description: {
                 Text(rules ? interfaceText("听错的词自动改对，或者用一个短词换出一整段。", "Fix words that are misheard, or expand a short phrase into a long one.") :
                         interfaceText("加上人名、公司名、专业词，识别会更准。", "Add names, companies and terms so they are recognised correctly."))
-            } actions: { Button(addTitle) { edit() }.buttonStyle(.borderedProminent).tint(VW.Colors.Ink.fill).controlSize(.large) }
+            } actions: {
+                Button(rules ? interfaceText("加一条替换", "Add a replacement") : interfaceText("加一个词", "Add a word")) {
+                    edit(asRule: rules)
+                }.buttonStyle(.borderedProminent).tint(VW.Colors.Ink.fill).controlSize(.large)
+            }
         } else if rules ? matches.isEmpty : words.isEmpty {
             Text(interfaceText("没有找到", "Nothing found"))
         } else if rules {
@@ -128,7 +173,8 @@ struct DictionaryView: View {
         }.buttonStyle(.plain).accessibilityHint(interfaceText("编辑", "Edit"))
     }
 
-    private func edit(word: String? = nil, rule: ReplacementRule? = nil) {
+    private func edit(word: String? = nil, rule: ReplacementRule? = nil, asRule: Bool = false) {
+        rules = rule != nil || asRule
         self.word = word
         self.rule = rule
         first = word ?? rule?.trigger ?? ""

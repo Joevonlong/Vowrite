@@ -2,6 +2,7 @@ import SwiftUI
 import VowriteKit
 
 struct ProvidersView: View {
+    let onUpdate: () -> Void
     @State private var config = APIConfig.current
     @State private var recovery = APIConfig.pendingPresetRecovery
     @State private var key: APIProvider?
@@ -95,6 +96,7 @@ struct ProvidersView: View {
         config = APIConfig.current
         recovery = APIConfig.pendingPresetRecovery
         result = nil
+        onUpdate()
     }
 
     private func apply(_ plan: BuiltInAPIPreset) {

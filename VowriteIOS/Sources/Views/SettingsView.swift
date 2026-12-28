@@ -4,6 +4,40 @@ import VowriteKit
 
 enum SettingsTarget: Equatable { case scenes, voice, keyboard, provider }
 
+// Keep the same detail subtree (including any presented editors) across folds.
+struct AdaptiveColumns<Item: Hashable, Sidebar: View, Detail: View>: View {
+    @Environment(\.horizontalSizeClass) private var horizontal
+    @Binding var selection: Item?
+    let first: Item?
+    var layoutChanged: (Bool) -> Void = { _ in }
+    @ViewBuilder let sidebar: (Bool) -> Sidebar
+    @ViewBuilder let detail: (Item) -> Detail
+
+    var body: some View {
+        GeometryReader { proxy in
+            let split = horizontal == .regular && proxy.size.width >= 840
+            let column = Binding<NavigationSplitViewColumn>(
+                get: { selection == nil ? .sidebar : .detail },
+                set: { if !split && $0 == .sidebar { selection = nil } }
+            )
+            NavigationSplitView(columnVisibility: .constant(.all), preferredCompactColumn: column) {
+                sidebar(split)
+                    .navigationSplitViewColumnWidth(min: 320, ideal: 391, max: 420)
+                    .toolbar(removing: .sidebarToggle)
+            } detail: {
+                if let selection { detail(selection).id(selection) }
+                else { VW.Colors.Surface.canvas }
+            }
+            .navigationSplitViewStyle(.balanced)
+            .environment(\.horizontalSizeClass, split ? .regular : .compact)
+            .onChange(of: split, initial: true) { _, wide in
+                layoutChanged(wide)
+                if wide && selection == nil { selection = first }
+            }
+        }
+    }
+}
+
 private enum Page: Hashable {
     case scenes, preferences, language, voice, keyboard, provider, diagnostics, about
 
@@ -27,17 +61,20 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var phase
     @ObservedObject private var modes = ModeManager.shared
     @AppStorage("keyboard_full_access", store: VowriteStorage.defaults) private var fullAccess: Bool?
-    @State private var path: [Page] = []
+    @State private var selection: Page?
     @State private var sound = SoundFeedback.isEnabled
     @State private var access = KeyboardAccess()
     @State private var config = APIConfig.current
     @State private var prompt = PromptConfig.userPrompt
+    @State private var preferenceDraft = PromptConfig.userPrompt
+    @State private var split = false
+    @State private var providerIssue: String?
 
     init(target: Binding<SettingsTarget?> = .constant(nil)) { _target = target }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            Form {
+        AdaptiveColumns(selection: $selection, first: .scenes, layoutChanged: { split = $0 }) { _ in
+            List(selection: $selection) {
                 Section(interfaceText("写作", "Writing")) {
                     link(.scenes, "pencil", String(modes.pencilScenes.count))
                     link(.preferences, "note.text", prompt.isEmpty ? interfaceText("未填写", "None") : interfaceText("已填写", "Added"))
@@ -53,30 +90,31 @@ struct SettingsView: View {
                         .onChange(of: sound) { _, value in SoundFeedback.isEnabled = value }
                 }.listRowBackground(VW.Colors.Surface.panel)
                 Section(interfaceText("服务商", "Provider")) {
-                    let issues = config.keyboardIssues(modes)
-                    let missing = issues.dictation ?? issues.translation
-                    link(.provider, "key", missing ?? config.summary, missing != nil)
+                    link(.provider, "key", providerIssue ?? config.summary, providerIssue != nil)
                 }.listRowBackground(VW.Colors.Surface.panel)
                 Section(interfaceText("帮助", "Help")) {
                     link(.about, "info.circle", AppVersion.current)
                     link(.diagnostics, "clock.arrow.circlepath")
                 }.listRowBackground(VW.Colors.Surface.panel)
             }
+            .listStyle(.insetGrouped)
             .onAppear(perform: refresh)
             .textCase(nil).vwIOSForm()
             .navigationTitle(interfaceText("设置", "Settings"))
-            .navigationDestination(for: Page.self) { page in
-                destination(page).textCase(nil).vwIOSForm().navigationTitle(page.title).navigationBarTitleDisplayMode(.inline)
-            }
+        } detail: { page in
+            destination(page).textCase(nil).vwIOSForm().navigationTitle(page.title).navigationBarTitleDisplayMode(.inline)
         }
         .onChange(of: phase) { _, value in if value == .active { refresh() } }
+        .onReceive(modes.$modes.dropFirst()) { _ in
+            Task { @MainActor in refreshProvider() }
+        }
         .onChange(of: target, initial: true) { _, value in
             guard let value else { return }
             switch value {
-            case .scenes: path = [.scenes]
-            case .voice: path = [.voice]
-            case .keyboard: path = [.keyboard]
-            case .provider: path = [.provider]
+            case .scenes: selection = .scenes
+            case .voice: selection = .voice
+            case .keyboard: selection = .keyboard
+            case .provider: selection = .provider
             }
             target = nil
         }
@@ -86,12 +124,24 @@ struct SettingsView: View {
         modes.reload()
         access = KeyboardAccess()
         sound = SoundFeedback.isEnabled
+        refreshProvider()
+        let latest = PromptConfig.userPrompt
+        if preferenceDraft == prompt { preferenceDraft = latest }
+        prompt = latest
+    }
+
+    private func refreshProvider() {
         config = APIConfig.current
-        prompt = PromptConfig.userPrompt
+        let issues = config.keyboardIssues(modes)
+        providerIssue = issues.dictation ?? issues.translation
     }
 
     private func link(_ page: Page, _ icon: String, _ value: String = "", _ bad: Bool = false) -> some View {
-        NavigationLink(value: page) { SettingsRow(icon: icon, title: page.title, value: value, bad: bad, disclosure: false) }
+        NavigationLink(value: page) {
+            SettingsRow(icon: icon, title: page.title, value: value, bad: bad, disclosure: false)
+        }
+        .listRowBackground(selection == page ? VW.Colors.Action.soft : VW.Colors.Surface.panel)
+        .accessibilityAddTraits(selection == page ? .isSelected : [])
     }
 
     private func external(_ title: String, _ detail: String, _ url: String) -> some View {
@@ -108,11 +158,11 @@ struct SettingsView: View {
     @ViewBuilder private func destination(_ page: Page) -> some View {
         switch page {
         case .scenes: WritingView()
-        case .preferences: WritingPreferences()
+        case .preferences: WritingPreferences(saved: $prompt, draft: $preferenceDraft, split: split)
         case .language: LanguageView()
         case .voice: VoiceServiceView()
-        case .keyboard: KeyboardStatusView()
-        case .provider: ProvidersView()
+        case .keyboard: KeyboardStatusView(access: $access)
+        case .provider: ProvidersView(onUpdate: refreshProvider)
         case .diagnostics: RecordingDiagnosticsView(log: app.backgroundService.session.log)
         case .about:
             Form {

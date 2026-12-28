@@ -105,8 +105,11 @@ struct DoubaoSTTAdapter: STTAdapter {
     /// Response bodies and headers other than the numeric status are deliberately
     /// excluded because they can echo audio metadata or credentials.
     private func publicError(httpStatus: Int?, providerStatus: String?) -> VowriteError {
-        if let httpStatus, httpStatus == 401 || httpStatus == 403 {
-            return .apiError("Doubao Speech rejected the APP Key or its service permission (HTTP \(httpStatus)). Check the Speech console APP Key and access.")
+        if httpStatus == 401 {
+            return .apiError("Doubao Speech rejected the APP Key (HTTP 401). Check the Speech console APP Key.")
+        }
+        if httpStatus == 403 {
+            return .apiError("Doubao Speech rejected the APP Key or its service permission (HTTP 403). Check the Speech console APP Key and access.")
         }
         if httpStatus == 429 {
             return .limited(.minute, "Doubao Speech quota or concurrency limit was reached (HTTP 429). Try again after capacity is available.")

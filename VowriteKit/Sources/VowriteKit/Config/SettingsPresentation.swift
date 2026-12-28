@@ -7,6 +7,7 @@ public enum SettingsField: String, Identifiable {
 
 public extension APIProvider {
     func keyCheckMessage(_ error: Error) -> String {
+        if self == .doubaoSpeech, error.localizedDescription.contains("HTTP 403") { return doubaoAccessMessage }
         if canKeepUncheckedKey(after: error) { return checkMessage(error) }
         return interfaceText("\(settingsName) 不接受这个密钥。确认复制完整、服务商没选错，再粘贴一次。",
                              "\(settingsName) didn’t accept this key. Check that it is complete and for the right provider, then paste it again.")
@@ -104,8 +105,15 @@ public func canKeepUncheckedKey(after error: Error) -> Bool {
     error.localizedDescription.range(of: #"HTTP (401|403)\b"#, options: .regularExpression) == nil
 }
 
+private var doubaoAccessMessage: String {
+    interfaceText("密钥不对，或没有开通这个服务", "Invalid key or service not enabled.")
+}
+
 public func checkMessage(_ error: Error) -> String {
     let reason = error.localizedDescription
+    if reason.contains("Doubao Speech rejected"), reason.contains("HTTP 403") {
+        return doubaoAccessMessage
+    }
     if !canKeepUncheckedKey(after: error) { return interfaceText("密钥无效，请重新复制", "Invalid key. Copy it again.") }
     if reason.contains("HTTP 429") { return interfaceText("额度受限，请稍后重试", "Rate or quota limit. Retry later.") }
     if case VowriteError.networkError = error { return interfaceText("没连上，稍后再查", "Couldn’t connect. Check again later.") }

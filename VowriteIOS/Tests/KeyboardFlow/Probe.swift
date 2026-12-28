@@ -168,6 +168,27 @@ import Network
         XCTAssertEqual(a.textFields.firstMatch.value as? String, "Dictated")
     }
 
+    #if DUO_CYCLE
+    func testDuoRecording() {
+        enter(false)
+        mic.tap()
+        let recording = a.staticTexts["app-open"]
+        XCTAssertTrue(recording.waitForExistence(timeout: 3))
+        for pose in ["closed", "open", "portrait", "landscape"] {
+            print("DUO_POSE \(pose)")
+            let wide = pose == "open" || pose == "landscape"
+            expectation(for: NSPredicate { _, _ in
+                (self.a.windows.firstMatch.frame.width >= 840) == wide
+            }, evaluatedWith: a)
+            waitForExpectations(timeout: 25)
+            XCTAssertTrue(recording.exists)
+        }
+        finish.tap()
+        XCTAssertTrue(a.staticTexts["app-closed"].waitForExistence(timeout: 3))
+        XCTAssertEqual(a.textFields.firstMatch.value as? String, "Dictated")
+    }
+    #endif
+
     func testLateSignal() {
         enter(false, flags: ["lag"])
         mic.tap()

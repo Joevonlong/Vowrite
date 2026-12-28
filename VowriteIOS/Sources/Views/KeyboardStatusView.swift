@@ -30,7 +30,7 @@ import VowriteKit
 struct KeyboardStatusView: View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("keyboard_full_access", store: VowriteStorage.defaults) private var fullAccess: Bool?
-    @State private var access = KeyboardAccess()
+    @Binding var access: KeyboardAccess
     @State private var sample = ""
 
     var body: some View {

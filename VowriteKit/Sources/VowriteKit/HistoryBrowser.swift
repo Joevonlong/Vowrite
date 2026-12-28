@@ -13,7 +13,9 @@ public struct HistoryEntry: Identifiable, Sendable {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: interfaceText("zh_CN", "en_US"))
         formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.dateFormat = interfaceText("M 月 d 日，EEE", "EEE, MMM d")
+        let current = formatter.calendar.isDate(date, equalTo: Date(), toGranularity: .year)
+        formatter.dateFormat = current ? interfaceText("M 月 d 日，EEE", "EEE, MMM d")
+            : interfaceText("y 年 M 月 d 日，EEE", "EEE, MMM d, y")
         return formatter.string(from: date)
     }
     public init(_ record: DictationRecord) {

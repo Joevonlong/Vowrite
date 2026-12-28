@@ -3,6 +3,15 @@ import XCTest
 @testable import VowriteKit
 
 final class HistoryBrowserTests: XCTestCase {
+    func testDayTitleIncludesYearOnlyOutsideCurrentYear() throws {
+        let calendar = Calendar(identifier: .gregorian)
+        let record = DictationRecord(rawTranscript: "a", polishedText: "b", duration: 1, detectedLanguage: nil)
+        let year = calendar.component(.year, from: record.createdAt)
+        XCTAssertFalse(HistoryEntry(record).dayTitle.contains(String(year)))
+        record.createdAt = try XCTUnwrap(calendar.date(byAdding: .year, value: -1, to: record.createdAt))
+        XCTAssertTrue(HistoryEntry(record).dayTitle.contains(String(year - 1)))
+    }
+
     @MainActor func testVisibleDeletionAndSearch() async throws {
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         let store = try ModelContainer(for: DictationRecord.self, configurations: config)

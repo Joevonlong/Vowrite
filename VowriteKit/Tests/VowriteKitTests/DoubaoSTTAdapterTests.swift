@@ -217,7 +217,12 @@ final class DoubaoSTTAdapterTests: XCTestCase {
                 XCTFail("Expected rejection")
             } catch {
                 XCTAssertFalse(canKeepUncheckedKey(after: error))
-                XCTAssertEqual(checkMessage(error), interfaceText("密钥无效，请重新复制", "Invalid key. Copy it again."))
+                if status == 403 {
+                    XCTAssertEqual(APIProvider.doubaoSpeech.keyCheckMessage(error), checkMessage(error))
+                }
+                XCTAssertEqual(checkMessage(error), status == 403
+                    ? interfaceText("密钥不对，或没有开通这个服务", "Invalid key or service not enabled.")
+                    : interfaceText("密钥无效，请重新复制", "Invalid key. Copy it again."))
             }
         }
     }

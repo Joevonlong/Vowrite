@@ -13,6 +13,7 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 
 ### Added
 
+- Choose As is, Light, Smooth, or Rewrite for each Mac writing scene. Existing scenes keep their current prompts until you choose a level.
 - **Home** shows daily activity, totals, frequently used words and recent dictations. Counting starts on the date shown, and earlier history stays available for search and word frequency analysis.
 - **History** groups dictations by day and lets you search original and polished text or delete several entries at once.
 - **Cancel while processing**: Esc now cancels transcription, polish or translation as well as recording. Vowrite takes over Esc only while it is working and returns it afterwards.

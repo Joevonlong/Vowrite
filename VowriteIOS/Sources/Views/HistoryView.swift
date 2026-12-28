@@ -11,7 +11,9 @@ struct HistoryView: View {
     @State private var groups = [[HistoryEntry]]()
     @State private var visible = Set<UUID>()
     @State private var expanded = Set<Int>()
-    @State private var path = [UUID]()
+    @State private var current: UUID?
+    @State private var automatic = true
+    @State private var split = false
     @State private var selecting = false
     @State private var selected = Set<UUID>()
     @State private var pending = Set<UUID>()
@@ -20,7 +22,7 @@ struct HistoryView: View {
     @State private var deleted = [String: Int]()
     init(target: Binding<HistoryTarget?> = .constant(nil)) { _target = target }
     var body: some View {
-        NavigationStack(path: $path) {
+        AdaptiveColumns(selection: $current, first: groups.first?.first?.id, layoutChanged: layoutChanged) { wide in
             List {
                 if app.historyUnavailable {
                     Label(interfaceText("历史暂时存不了，新说的话不会留下记录。重新打开 App 试试。",
@@ -45,7 +47,7 @@ struct HistoryView: View {
                         Section {
                             let shown = displayed(rows)
                             ForEach(shown) { row in
-                                entry(row).listRowBackground(VW.Colors.Surface.panel)
+                                entry(row).listRowBackground(wide && row.id == current ? VW.Colors.Action.soft : VW.Colors.Surface.panel)
                             }
                             let more = rows.count - shown.count
                             if more > 0 {
@@ -59,6 +61,7 @@ struct HistoryView: View {
                     }
                 }
             }
+            .listStyle(.insetGrouped)
             .safeAreaInset(edge: .top) { failureNotice }
             .scrollContentBackground(.hidden).background(VW.Colors.Surface.canvas)
             .scrollDismissesKeyboard(.interactively)
@@ -72,21 +75,22 @@ struct HistoryView: View {
                 }
             }
             .safeAreaInset(edge: .bottom) { if selecting { selectionBar } }
-            .navigationDestination(for: UUID.self) { id in
-                if let row = groups.lazy.flatMap({ $0 }).first(where: { $0.id == id }) {
-                    ResultView(rawTranscript: row.raw, polishedText: row.text, duration: row.duration,
-                               createdAt: row.date, translation: row.translation, recordID: id) { delete([id]) }
-                        .safeAreaInset(edge: .top) { failureNotice }
-                }
-            }
             .historyConfirmation(pending: $pending, multiple: selecting) { ids in
                 if !selecting || ids == selected { delete(ids) }
+            }
+        } detail: { id in
+            if let row = groups.lazy.flatMap({ $0 }).first(where: { $0.id == id }) {
+                ResultView(rawTranscript: row.raw, polishedText: row.text, duration: row.duration,
+                           createdAt: row.date, translation: row.translation, recordID: id) { delete([id]) }
+                    .safeAreaInset(edge: .top) { if !split { failureNotice } }
+                    .disabled(loaded != filter || selecting)
             }
         }
         .tint(VW.Colors.Action.primary)
         .onChange(of: target, initial: true) { _, value in
             guard let value else { return }
-            path = []
+            current = nil
+            automatic = true
             selecting = false
             selected = []
             pending = []
@@ -102,14 +106,21 @@ struct HistoryView: View {
                 let result = try await request.load(context.container)
                 guard !Task.isCancelled, request == filter else { return }
                 failure = nil
+                let newQuery = groups.isEmpty || loaded?.query != request.query || loaded?.day != request.day || target != nil
                 groups = result
-                if case .entry(let id) = target, let row = result.joined().first(where: { $0.id == id }) { expanded.insert(row.day) }
+                if case .entry(let id) = target { current = id; automatic = false }
+                if let current, let rows = result.first(where: { $0.contains(where: { $0.id == current }) }),
+                   let day = rows.first?.day, !displayed(rows).contains(where: { $0.id == current }) {
+                    expanded.insert(day)
+                }
                 visible = Set(result.lazy.flatMap { displayed($0) }.map(\.id))
                 selected.formIntersection(visible)
                 deleted = UserDefaults.standard.dictionary(forKey: HistoryFilter.deletionKey) as? [String: Int] ?? [:]
                 loaded = request
-                if case .entry(let id) = target, visible.contains(id) { path = [id] }
-                if let id = path.last, !result.joined().contains(where: { $0.id == id }) { path = [] }
+                if current.map(visible.contains) == false || (current == nil && newQuery) {
+                    current = split ? result.first?.first?.id : nil
+                    automatic = true
+                }
                 target = nil
             } catch {
                 if !Task.isCancelled && request == filter {
@@ -118,24 +129,37 @@ struct HistoryView: View {
             }
         }
     }
+    private func layoutChanged(_ wide: Bool) {
+        split = wide
+        if wide && current == nil { automatic = true }
+        if !wide && (automatic || selecting) { current = nil }
+    }
+
     @ViewBuilder private var failureNotice: some View {
         if let failure {
             Label(failure, systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(VW.Colors.Status.error).padding(VW.Spacing.md)
+                .frame(maxWidth: .infinity).background(VW.Colors.Surface.canvas)
         }
     }
     private func displayed(_ rows: [HistoryEntry]) -> ArraySlice<HistoryEntry> {
         rows.prefix(filter.query.isEmpty && !expanded.contains(rows.first?.day ?? 0) ? 3 : rows.count)
     }
     private func delete(_ ids: Set<UUID>) {
-        let allowed = path.last.map { Set([$0]) } ?? visible
+        let allowed = split ? visible : current.map { Set([$0]) } ?? visible
         guard loaded == filter, (try? HistoryFilter.remove(ids, visible: allowed, container: context.container,
                                          start: app.stats.startDay)) == true else {
-            failure = interfaceText("没删掉，再试一次。", "Couldn’t delete. Try again.")
+            failure = interfaceText("没删掉。现在存不了，重新打开 App 再试。", "Couldn’t delete. Changes can’t be saved right now. Reopen the app and try again.")
             return
         }
         failure = nil
-        path = []
+        if let current, ids.contains(current) {
+            let rows = groups.joined()
+            let next = rows.drop(while: { $0.id != current }).first { !ids.contains($0.id) }
+            self.current = split ? (next ?? groups.reversed().lazy.flatMap { $0.reversed() }
+                .first { !ids.contains($0.id) })?.id : nil
+            automatic = true
+        }
         selected = []
         selecting = false
         filter.revision += 1
@@ -183,14 +207,14 @@ struct HistoryView: View {
     private func entry(_ row: HistoryEntry) -> some View {
         HStack(spacing: VW.Spacing.md) {
             Button {
-                if !selecting { path = [row.id] }
+                if !selecting { current = row.id; automatic = false }
                 else if !selected.insert(row.id).inserted { selected.remove(row.id) }
             } label: {
                 HStack {
                     if selecting { Image(systemName: selected.contains(row.id) ? "checkmark.square.fill" : "square") }
                     HistoryRow(row: row).multilineTextAlignment(.leading)
                 }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-            }.accessibilityAddTraits(selected.contains(row.id) ? .isSelected : [])
+            }.accessibilityAddTraits((selecting ? selected.contains(row.id) : split && current == row.id) ? .isSelected : [])
             if !selecting {
                 Button {
                     UIPasteboard.general.string = row.text

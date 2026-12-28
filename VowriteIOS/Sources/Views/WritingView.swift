@@ -11,7 +11,7 @@ struct WritingView: View {
             Section {
                 ForEach(manager.pencilScenes) { mode in
                     Button { editing = mode } label: {
-                        SettingsRow(icon: mode.icon, title: mode.sceneTitle(chinese: sceneChinese),
+                        SettingsRow(icon: sceneIcon(mode.icon), title: mode.sceneTitle(chinese: sceneChinese),
                                     value: mode.sceneLevel.label(chinese: sceneChinese))
                     }.accessibilityHint(interfaceText("编辑场景", "Edit scene"))
                 }
@@ -24,8 +24,9 @@ struct WritingView: View {
 }
 
 struct WritingPreferences: View {
-    @State private var saved = PromptConfig.userPrompt
-    @State private var draft = PromptConfig.userPrompt
+    @Binding var saved: String
+    @Binding var draft: String
+    let split: Bool
     @State private var clear = false
     @State private var discard = false
     @Environment(\.dismiss) private var dismiss
@@ -63,7 +64,7 @@ struct WritingPreferences: View {
         }
         .navigationBarBackButtonHidden(draft != saved)
         .toolbar {
-            if draft != saved {
+            if !split && draft != saved {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { leaving = true } label: {
                         Label(interfaceText("返回", "Back"), systemImage: "chevron.left").labelStyle(.iconOnly)
@@ -72,13 +73,15 @@ struct WritingPreferences: View {
             }
         }
         .simultaneousGesture(DragGesture(coordinateSpace: .local).onEnded { drag in
-            if draft != saved, drag.startLocation.x < VW.Spacing.pageXL,
+            if !split, draft != saved, drag.startLocation.x < VW.Spacing.pageXL,
                drag.translation.width > max(44, abs(drag.translation.height)) { leaving = true }
         })
-        .accessibilityAction(.escape) { if draft != saved { leaving = true } else { dismiss() } }
+        .accessibilityAction(.escape) {
+            if !split { if draft != saved { leaving = true } else { dismiss() } }
+        }
         .alert(interfaceText("保存写作偏好？", "Save writing preferences?"), isPresented: $leaving) {
             Button(interfaceText("保存", "Save")) { save(draft); dismiss() }
-            Button(interfaceText("不保存", "Don’t save"), role: .destructive) { dismiss() }
+            Button(interfaceText("不保存", "Don’t save"), role: .destructive) { draft = saved; dismiss() }
             Button(interfaceText("继续写", "Keep writing"), role: .cancel) {}
         }
     }

@@ -132,6 +132,10 @@ if [[ ${DUO:-0} == 1 ]]; then device=iPhone-Duo; runtime=iOS-27-2-iPhone19-4; fi
 id=$(xcrun simctl create StopFlow "com.apple.CoreSimulator.SimDeviceType.$device" "com.apple.CoreSimulator.SimRuntime.$runtime")
 if [[ -n ${SIM_LITE:-} ]]; then python3 "$SIM_LITE" on "$id"; fi
 args=(-project Walk.xcodeproj -scheme Walk -derivedDataPath dd -jobs 4 -destination "platform=iOS Simulator,id=$id" -parallel-testing-enabled NO)
+if [[ ${DUO_CYCLE:-0} == 1 ]]; then
+    [[ ${DUO_POSE:-} == open && ${DUO:-0} == 1 ]] || { echo "Use DUO=1 DUO_POSE=open for DUO_CYCLE"; exit 1; }
+    args+=('OTHER_SWIFT_FLAGS=$(inherited) -DDUO_CYCLE')
+fi
 if [[ ${UPGRADE_DAY:-0} == 1 ]]; then
     xcodebuild -project legacy/VowriteIOS/VowriteIOS.xcodeproj -scheme VowriteIOS -configuration Debug \
         -destination "platform=iOS Simulator,id=$id" -derivedDataPath baseline -jobs 4 -skipPackageUpdates build
@@ -153,4 +157,14 @@ if [[ ${UPGRADE_DAY:-0} == 1 ]]; then
     xcrun simctl terminate "$id" com.vowrite.ios
     args+=(-only-testing:Probe/Probe/testAdd -only-testing:Probe/Probe/testUpgradeDay)
 fi
-xcodebuild "${args[@]}" test-without-building
+if [[ ${DUO_CYCLE:-0} == 1 ]]; then
+    xcodebuild "${args[@]}" test-without-building 2>&1 | while IFS= read -r line; do
+        echo "$line"
+        case "$line" in
+            "DUO_POSE closed"|"DUO_POSE open") bash "$DUO_TOOL" pose "$id" "${line##* }" ;;
+            "DUO_POSE portrait"|"DUO_POSE landscape") bash "$DUO_TOOL" rotate "$id" "${line##* }" ;;
+        esac
+    done
+else
+    xcodebuild "${args[@]}" test-without-building
+fi

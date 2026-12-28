@@ -419,7 +419,7 @@ struct OnboardingView: View {
                 let keep = !invalid && !saved && candidate.map { KeyVault.saveKey($0, for: provider) } == true
                 if (candidate == nil && invalid) || keep { UserDefaults.standard.set(true, forKey: pending) }
                 let message: String
-                if invalid { message = copyForSetup("密钥无效，请重新复制", "Invalid key. Copy it again.") }
+                if invalid { message = checkMessage(error) }
                 else if limited { message = copyForSetup("额度受限，请稍后重试", "Rate or quota limit. Retry later.") }
                 else if error is URLError { message = copyForSetup("没连上，稍后再查", "Couldn’t connect. Check again later.") }
                 else { message = copyForSetup("检查失败，请重试", "Check failed. Try again.") }
@@ -658,6 +658,10 @@ private struct FirstSentence: View {
                 let provider = transcript == nil ? APIConfig.sttProvider : APIConfig.polishProvider
                 let invalid = error.localizedDescription.contains("HTTP 401") || error.localizedDescription.contains("HTTP 403")
                 if invalid { UserDefaults.standard.set(true, forKey: KeyVault.pendingCheckKey(for: provider)) }
+                if provider == .doubaoSpeech && error.localizedDescription.contains("HTTP 403") {
+                    failure = provider.rawValue + " " + checkMessage(error)
+                    return
+                }
                 failure = provider.rawValue + (invalid
                     ? copyForSetup(" 拒绝了密钥，请返回重新粘贴。", " rejected the key. Go back and paste it again.")
                     : copyForSetup(" 没有回应，密钥没有问题。录音还在，可以重试。", " didn’t respond. Your key is fine and the recording is kept."))
