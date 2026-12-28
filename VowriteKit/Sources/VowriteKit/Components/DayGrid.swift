@@ -57,7 +57,18 @@ struct GridDays {
     }
 }
 
+#if os(macOS)
+enum MacGrid {
+    static let pitch: CGFloat = 24
+    static func weeks(_ width: CGFloat) -> Int { max(1, Int(width / pitch) - 1) }
+    static let steps: [KeyEquivalent: Int] = [.leftArrow: -7, .rightArrow: 7, .upArrow: -1, .downArrow: 1]
+}
+#endif
+
 public struct DayGrid: View {
+    #if os(macOS)
+    @FocusState private var gridFocused: Bool
+    #endif
     private let stats: StatsSnapshot
     private let hasHistory: Bool
     private let earlierHistory: Bool
@@ -118,6 +129,22 @@ public struct DayGrid: View {
                     }
                 }
                 grid(days, day)
+                    #if os(macOS)
+                    .focusable()
+                    .focused($gridFocused)
+                    .focusEffectDisabled()
+                    .overlay {
+                        if gridFocused {
+                            RoundedRectangle(cornerRadius: VW.DayTile.radius)
+                                .strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false)
+                        }
+                    }
+                    .onKeyPress(keys: Set(MacGrid.steps.keys)) { press in
+                        guard let step = MacGrid.steps[press.key] else { return .ignored }
+                        move(step, days, day)
+                        return .handled
+                    }
+                    #endif
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(interfaceText("每天说了多少字", "Words per day"))
                     .accessibilityValue([day.formatted(Self.dateStyle.year().month().day().weekday()),
@@ -250,11 +277,18 @@ public struct DayGrid: View {
 
     private func grid(_ days: GridDays, _ day: Date) -> some View {
         let scale = DayScale(stats.days(in: StatsSnapshot.day(days.start)...StatsSnapshot.day(days.today)).values.map(\.words))
+        #if !os(macOS)
         let visible = size.isAccessibilitySize ? 7 : 12
-        let count = max(visible, days.week(days.today) + 1)
+        #endif
         let labels = Array(interfaceText("一二三四五六日", "MTWTFSS"))
         return GeometryReader { proxy in
+            #if os(macOS)
+            let visible = MacGrid.weeks(proxy.size.width)
+            let side = MacGrid.pitch
+            #else
             let side = proxy.size.width / CGFloat(visible + 1)
+            #endif
+            let count = max(visible, days.week(days.today) + 1)
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     Color.clear.frame(width: side, height: side)
@@ -286,12 +320,25 @@ public struct DayGrid: View {
                         }
                     }
                     .defaultScrollAnchor(.trailing)
+                    #if os(macOS)
+                    .frame(width: CGFloat(visible) * side)
+                    .onChange(of: [visible, count, days.week(day), StatsSnapshot.day(day), StatsSnapshot.day(days.today)], initial: true) { _, _ in
+                        // Keep today in view whenever it fits alongside the selection.
+                        let last = min(count - 1, days.week(day) + visible - 1)
+                        reader.scrollTo(last, anchor: .trailing)
+                    }
+                    #else
                     .onChange(of: day) { _, target in reader.scrollTo(days.week(target)) }
                     .onChange(of: count) { _, _ in reader.scrollTo(days.week(day)) }
+                    #endif
                 }
             }
         }
+        #if os(macOS)
+        .frame(height: MacGrid.pitch * 8)
+        #else
         .aspectRatio(CGFloat(visible + 1) / 8, contentMode: .fit)
+        #endif
         .font(.caption).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
@@ -316,7 +363,12 @@ public struct DayGrid: View {
                     }
                 }
                 .padding(S.xxs).contentShape(Rectangle())
-                .onTapGesture { picked = date == days.today ? nil : date }
+                .onTapGesture {
+                    #if os(macOS)
+                    gridFocused = true
+                    #endif
+                    picked = date == days.today ? nil : date
+                }
                 .help(date.formatted(date: .abbreviated, time: .omitted) + ", " + words(count))
         }
     }

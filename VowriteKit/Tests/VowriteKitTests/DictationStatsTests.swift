@@ -149,4 +149,19 @@ final class DictationStatsTests: XCTestCase {
         XCTAssertEqual(try context.fetch(FetchDescriptor<DictationRecord>()).map(\.id), [old.id])
         XCTAssertEqual(legacy.integer(forKey: "totalWords"), 12345)
     }
+
+    @MainActor func testFillersUseRawContextPerRecord() async throws {
+        let container = try ModelContainer(for: DictationRecord.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        for text in ["Uh, um, erm, HMM, meeting", "um", "Um, 明天开会", "Wir treffen uns um drei Uhr", "um 9 Uhr"] {
+            container.mainContext.insert(DictationRecord(rawTranscript: text, polishedText: "Um sieben Uhr",
+                                                         duration: 1, detectedLanguage: nil))
+        }
+        try container.mainContext.save()
+        let words = try await DictationStats.frequentWords(in: container, limit: 50)
+        let counts = Dictionary(uniqueKeysWithValues: words.map { ($0.word, $0.count) })
+        XCTAssertEqual(counts["um"], 2)
+        XCTAssertEqual(counts["meeting"], 1)
+        XCTAssertTrue(["uh", "erm", "hmm", "sieben"].allSatisfy { counts[$0] == nil })
+    }
 }

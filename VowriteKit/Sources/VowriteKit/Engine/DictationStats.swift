@@ -186,10 +186,22 @@ public final class DictationStats: @unchecked Sendable {
             try context.enumerate(FetchDescriptor<DictationRecord>(), batchSize: 128) { record in
                 try Task.checkCancellation()
                 let text = record.rawTranscript
+                // Classify only records containing "um", without letting the filler itself bias detection.
+                var german: Bool?
                 tokenizer.string = text
                 tokenizer.enumerateTokens(in: text.startIndex..<text.endIndex) { range, _ in
                     let word = text[range].lowercased()
                     if word.count > 1, word.contains(where: \.isLetter), !stopWords.contains(word) {
+                        if word == "uh" || word == "erm" || word == "hmm" { return true }
+                        if word == "um" {
+                            if german == nil {
+                                let context = text.replacingOccurrences(of: #"(?i)\bum\b"#, with: " ", options: .regularExpression)
+                                german = NLLanguageRecognizer.dominantLanguage(for: context) == .german ||
+                                    context.range(of: #"(?i)\b(ich|wir|der|die|das|und|ist|treffen|morgen|uhr|heute|bitte)\b"#,
+                                                  options: .regularExpression) != nil
+                            }
+                            if german != true { return true }
+                        }
                         counts[word, default: 0] += 1
                     }
                     return true

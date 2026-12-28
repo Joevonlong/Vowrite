@@ -1,7 +1,19 @@
+import SwiftUI
 import XCTest
 @testable import VowriteKit
 
 final class DayGridTests: XCTestCase {
+    #if os(macOS)
+    func testMacWeekColumnsAndNavigation() {
+        XCTAssertEqual(MacGrid.weeks(532), 21)
+        for width in 300...800 {
+            let columns = MacGrid.weeks(CGFloat(width)) + 1
+            XCTAssertLessThanOrEqual(CGFloat(columns) * MacGrid.pitch, CGFloat(width))
+        }
+        XCTAssertEqual(MacGrid.steps, [.leftArrow: -7, .rightArrow: 7, .upArrow: -1, .downArrow: 1])
+    }
+    #endif
+
     func testFixedScaleExcludesEmptyDays() {
         let scale = DayScale(Array(1...13) + [0, 0, 0])
         XCTAssertEqual([0, 1, 499, 500, 999, 1000, 1499, 1500].map(scale.level), [0, 1, 1, 2, 2, 3, 3, 4])
