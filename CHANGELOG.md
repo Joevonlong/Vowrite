@@ -23,6 +23,7 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 
 ### Changed
 
+- First launch now opens setup directly.
 - Improved Mac keyboard navigation, microphone status, onboarding, settings and recording overlay clarity.
 - General settings can reopen the first-run guide; the Chinese interface now includes the missing scene names and recording overlay text.
 - **Navigation and setup** now use a redesigned sidebar, menu bar controls and first-run guide. Settings are organized by task, and Dictionary brings vocabulary and replacements together.
@@ -34,6 +35,7 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 
 ### Fixed
 
+- Starting without a microphone now shows a message, so you can reconnect and try again without restarting. If the microphone disconnects while recording, Vowrite transcribes what it captured and lets you know.
 - **Microphone selection now controls recording**: If the selected microphone is unplugged or unavailable, Vowrite uses the system default and reports the fallback in the menu. The microphone list can also switch back to System default.
 - **ChatGPT sign-in and hotkey conflicts are safer**: If a refreshed ChatGPT sign-in can’t be saved, Vowrite keeps the existing one. When a shortcut conflicts with another shortcut, Vowrite explains the conflict and keeps the existing shortcut.
 - A rejected Doubao Speech key now prompts you to correct it and no longer offers Save anyway.
