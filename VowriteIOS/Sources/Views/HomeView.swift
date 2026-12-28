@@ -20,6 +20,7 @@ struct HomeView: View {
     @State private var requests: AsyncStream<Void>.Continuation?
     @State private var access = KeyboardAccess()
     @State private var issue: String?
+    @State private var translationIssue: String?
     @State private var copied: UUID?
     @State private var frequent: [(word: String, count: Int)] = []
 
@@ -107,10 +108,7 @@ struct HomeView: View {
 
     private func refresh() {
         access = KeyboardAccess()
-        let config = APIConfig.current
-        let names = config.missingKeys.map(\.settingsName).joined(separator: interfaceText("、", ", "))
-        issue = config.settingsIssue?.message ?? (names.isEmpty ? nil :
-            interfaceText("还没填 \(names) 的密钥，现在说话不会出字", "Missing API key for \(names). Dictation won’t work."))
+        (issue, translationIssue) = APIConfig.current.keyboardIssues(.shared)
     }
 
     @ViewBuilder private var notices: some View {
@@ -138,6 +136,7 @@ struct HomeView: View {
             if let hint = access.hint(fullAccess) { warning(hint) { settings(.keyboard) } }
             if let issue { warning(issue) { settings(.provider) } }
         }
+        if let translationIssue { warning(translationIssue) { settings(.provider) } }
         if app.historyUnavailable {
             warning(interfaceText("历史暂时存不了，新说的话不会留下记录",
                                   "History can’t be saved right now. New dictations won’t be kept.")) { history(.all) }

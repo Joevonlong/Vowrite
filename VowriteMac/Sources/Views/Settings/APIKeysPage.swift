@@ -111,7 +111,7 @@ struct KeyEditor: View {
                     Text(interfaceText("讯飞没法自动检查，保存后请录一句试试。", "iFlytek can’t be checked automatically. Try dictating after saving."))
                 }
                 if !saved {
-                    Text(interfaceText("登录 \(provider.settingsName) 网站，新建并复制密钥，再回到这里粘贴。", "Sign in to \(provider.settingsName), create and copy a key, then paste it here."))
+                    ForEach(provider.keyInstructions, id: \.self) { Text($0).fixedSize(horizontal: false, vertical: true) }
                 }
                 if provider == .doubaoSpeech {
                     Text(interfaceText("请用豆包语音控制台的密钥，先开通 BigASR Flash。", "Use a Doubao Speech console key with BigASR Flash enabled."))
@@ -124,15 +124,15 @@ struct KeyEditor: View {
                 SecureField(saved ? interfaceText("已保存，粘贴新的会替换", "Saved. Paste a new one to replace it.") : interfaceText("粘贴密钥", "Paste your key"), text: $draft)
                     .privacySensitive().autocorrectionDisabled().accessibilityLabel(interfaceText("密钥", "Key"))
                 if let error { Text(error).foregroundStyle(VW.Colors.Status.error) }
-                Button(interfaceText("粘贴", "Paste")) { draft = NSPasteboard.general.string(forType: .string) ?? "" }
-                if let url = URL(string: provider.keyURL), url.scheme == "https" { Link(interfaceText("获取密钥", "Get a key"), destination: url) }
-                Button(checking ? interfaceText("正在检查…", "Checking…") : provider == .iflytek ? interfaceText("保存", "Save") : interfaceText("检查并保存", "Check and save")) { save() }
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .onChange(of: draft) { _, _ in failedConfig = nil; error = nil }
+                HStack {
+                    Button(interfaceText("粘贴", "Paste")) { draft = NSPasteboard.general.string(forType: .string) ?? "" }
+                    if let url = URL(string: provider.keyURL), url.scheme == "https" { Link(interfaceText("获取密钥", "Get a key"), destination: url) }
+                }
                 if let failedConfig {
                     Button(interfaceText("仍然保存", "Save anyway")) { save(override: failedConfig) }
                 }
                 if saved {
+                    Divider()
                     Button(interfaceText("删除密钥", "Delete key"), role: .destructive) { deleting = true }
                         .confirmationDialog(interfaceText("删除密钥？", "Delete this key?"), isPresented: $deleting, titleVisibility: .visible) {
                             Button(interfaceText("删除密钥", "Delete key"), role: .destructive) {
@@ -142,7 +142,15 @@ struct KeyEditor: View {
                         } message: { Text(interfaceText("用到它的功能会停下来，直到重新填写。", "Features that use it stop until you add a new one.")) }
                 }
             }.disabled(checking)
-            Button(interfaceText("取消", "Cancel")) { dismiss() }.disabled(checking)
+            HStack {
+                Spacer()
+                Button(interfaceText("取消", "Cancel")) { dismiss() }
+                    .buttonStyle(SettingsPrimaryButton(secondary: true)).keyboardShortcut(.cancelAction)
+                Button(checking ? interfaceText("正在检查…", "Checking…") : provider == .iflytek ? interfaceText("保存", "Save") : interfaceText("检查并保存", "Check and save")) { save() }
+                    .buttonStyle(SettingsPrimaryButton()).keyboardShortcut(.defaultAction)
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .onChange(of: draft) { _, _ in failedConfig = nil; error = nil }
+            }.disabled(checking)
         }.padding(VW.Spacing.section).frame(width: 440).interactiveDismissDisabled(checking || !draft.isEmpty)
     }
 
@@ -183,7 +191,7 @@ struct KeyEditor: View {
                 savedOffline = provider == .iflytek
                 dismiss()
             } catch {
-                self.error = checkMessage(error)
+                self.error = provider.keyCheckMessage(error)
                 if canKeepUncheckedKey(after: error) { failedConfig = current }
             }
         }

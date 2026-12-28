@@ -63,6 +63,21 @@ final class SettingsPresentationTests: XCTestCase {
 }
 
 extension SettingsPresentationTests {
+    func testRawMicAndTranslationCheckDifferentRequirements() throws {
+        var config = SplitAPIConfiguration.recommended
+        let raw = Mode.legacyModes[0]
+        let translation = try XCTUnwrap(Mode.legacyModes.first { $0.isTranslation })
+        let speechOnly: (APIEndpointConfiguration) -> Bool = { $0.provider == .groq }
+        let issues = config.keyboardIssues(mic: raw, translation: translation, hasKey: speechOnly)
+        XCTAssertNil(issues.dictation)
+        XCTAssertTrue(issues.translation?.contains(interfaceText("翻译和润色用不了", "Translation and polish are unavailable")) == true)
+        XCTAssertNotNil(config.keyboardIssues(mic: translation, translation: translation, hasKey: speechOnly).dictation)
+        XCTAssertNotNil(config.keyboardIssues(mic: raw, translation: translation) { _ in false }.dictation)
+        config.polish.model = ""
+        XCTAssertNil(config.keyboardIssues(mic: raw, translation: translation) { _ in true }.dictation)
+        XCTAssertNotNil(config.keyboardIssues(mic: raw, translation: translation) { _ in true }.translation)
+    }
+
     func testMacAcceptsLocalCustomHTTP() {
         XCTAssertTrue(SplitAPIConfiguration.allowedSchemes(for: .custom, mobile: false).contains("http"))
         #if os(macOS)

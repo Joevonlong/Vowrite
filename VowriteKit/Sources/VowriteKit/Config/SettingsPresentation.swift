@@ -6,6 +6,25 @@ public enum SettingsField: String, Identifiable {
 }
 
 public extension APIProvider {
+    func keyCheckMessage(_ error: Error) -> String {
+        if canKeepUncheckedKey(after: error) { return checkMessage(error) }
+        return interfaceText("\(settingsName) 不接受这个密钥。确认复制完整、服务商没选错，再粘贴一次。",
+                             "\(settingsName) didn’t accept this key. Check that it is complete and for the right provider, then paste it again.")
+    }
+
+    var keyInstructions: [String] {
+        let use = hasSTTSupport
+            ? (hasPolishSupport ? interfaceText("识别语音、整理文字", "recognise speech and polish text") : interfaceText("识别语音", "recognise speech"))
+            : interfaceText("整理和翻译文字，不管识别语音", "polish and translate text, not to recognise speech")
+        return [
+            interfaceText("密钥是一串字符，让 Vowrite 用你自己的 \(settingsName) 账号\(use)。",
+                          "A key is a line of characters that lets Vowrite use your own \(settingsName) account to \(use)."),
+            interfaceText("1. 打开 \(settingsName) 网站，登录或注册", "1. Open the \(settingsName) website and sign in or sign up"),
+            interfaceText("2. 新建一个密钥，复制", "2. Create a key and copy it"),
+            interfaceText("3. 回到这里粘贴", "3. Come back and paste it here")
+        ]
+    }
+
     var settingsName: String {
         switch self {
         case .custom: interfaceText("自定义服务", "Custom service")
@@ -46,6 +65,27 @@ public extension SplitAPIConfiguration {
         }
         return nil
     }
+    @MainActor func keyboardIssues(_ modes: ModeManager) -> (dictation: String?, translation: String?) {
+        let translation = modes.currentMode.isTranslation ? modes.currentMode : modes.modes.first { $0.isTranslation }
+        return keyboardIssues(mic: modes.dictationMode, translation: translation ?? modes.currentMode)
+    }
+
+    func keyboardIssues(mic: Mode, translation: Mode, hasKey: (APIEndpointConfiguration) -> Bool = { $0.hasKey })
+        -> (dictation: String?, translation: String?) {
+        let issue = settingsIssue
+        if let issue, issue.speech { return (issue.message, nil) }
+        if stt.requiresAPIKey && !hasKey(stt) {
+            let name = stt.provider.settingsName
+            return (interfaceText("还没填 \(name) 的密钥，现在说话不会出字", "Missing API key for \(name). Dictation won’t work."), nil)
+        }
+        guard mic.polishEnabled || translation.polishEnabled else { return (nil, nil) }
+        let missing = polish.requiresAPIKey && !hasKey(polish)
+        guard issue != nil || missing else { return (nil, nil) }
+        let reason = issue?.message ?? interfaceText("还没填 \(polish.provider.settingsName) 的密钥", "Missing key for \(polish.provider.settingsName)")
+        let message = reason + interfaceText("，翻译和润色用不了", ". Translation and polish are unavailable.")
+        return mic.polishEnabled ? (message, nil) : (nil, message)
+    }
+
     var providers: [APIProvider] { stt.provider == polish.provider ? [stt.provider] : [stt.provider, polish.provider] }
     var missingKeys: [APIProvider] { providers.filter { $0.requiresAPIKey && ($0 == stt.provider ? !stt.hasKey : !polish.hasKey) } }
     var summary: String { providers.map(\.settingsName).joined(separator: " + ") }

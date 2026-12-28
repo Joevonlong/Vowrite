@@ -53,7 +53,8 @@ struct SettingsView: View {
                         .onChange(of: sound) { _, value in SoundFeedback.isEnabled = value }
                 }.listRowBackground(VW.Colors.Surface.panel)
                 Section(interfaceText("服务商", "Provider")) {
-                    let missing = config.settingsIssue?.message ?? (config.missingKeys.isEmpty ? nil : interfaceText("缺密钥", "Key missing"))
+                    let issues = config.keyboardIssues(modes)
+                    let missing = issues.dictation ?? issues.translation
                     link(.provider, "key", missing ?? config.summary, missing != nil)
                 }.listRowBackground(VW.Colors.Surface.panel)
                 Section(interfaceText("帮助", "Help")) {

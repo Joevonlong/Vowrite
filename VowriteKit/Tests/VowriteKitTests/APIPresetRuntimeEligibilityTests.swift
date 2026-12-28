@@ -179,14 +179,39 @@ final class VoiceSetupTests: XCTestCase {
         config.protocolClasses = [SetupProbe.self]
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
+        let qwen = APIEndpointConfiguration(provider: .qwen, model: "qwen3-asr-flash", baseURL: "http://127.0.0.1:1/qwen")
+        try await APIConnectionTester.testSTTConnection(configuration: qwen, apiKeyOverride: "silent", session: session)
+        let legacy = APIEndpointConfiguration(provider: .together, model: "whisper-large-v3", baseURL: "http://127.0.0.1:1")
+        try await APIConnectionTester.testSTTConnection(configuration: legacy, apiKeyOverride: "legacy", session: session)
+        let start = ContinuousClock.now
+        do {
+            try await APIConnectionTester.testSTTConnection(configuration: qwen, apiKeyOverride: "stall", session: session)
+            XCTFail("Expected timeout")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .timedOut)
+            XCTAssertLessThan(start.duration(to: .now), .seconds(17))
+            XCTAssertTrue(canKeepUncheckedKey(after: error))
+        }
         // Even a regression to the shared session cannot reach a provider.
-        for provider in [APIProvider.groq, .deepgram, .claude] {
+        for provider in [APIProvider.groq, .custom, .deepgram, .claude] {
             let endpoint = APIEndpointConfiguration(provider: provider, model: "fake", baseURL: "http://127.0.0.1:1")
             if provider != .claude {
                 try await APIConnectionTester.testSTTConnection(configuration: endpoint, apiKeyOverride: "fake-speech", session: session)
             }
             if provider != .deepgram {
                 try await APIConnectionTester.testChatCompletion(configuration: endpoint, apiKeyOverride: "fake-polish", session: session)
+            }
+        }
+        for (model, key, status) in [("wrong", "fake-speech", 400), ("fake", "wrong", 401),
+                                     ("fake", "limited", 429), ("fake", "offline", 0)] {
+            let endpoint = APIEndpointConfiguration(provider: .custom, model: model, baseURL: "http://127.0.0.1:1")
+            do {
+                try await APIConnectionTester.testSTTConnection(configuration: endpoint, apiKeyOverride: key, session: session)
+                XCTFail("Expected failure for \(status)")
+            } catch {
+                if status == 0 { XCTAssertEqual((error as? URLError)?.code, .notConnectedToInternet) }
+                else { XCTAssertTrue(error.localizedDescription.contains("HTTP \(status)")) }
+                XCTAssertEqual(canKeepUncheckedKey(after: error), status != 401)
             }
         }
     }
@@ -196,19 +221,47 @@ private final class SetupProbe: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        let valid: Bool
+        var status = 401
         let auth = request.value(forHTTPHeaderField: "Authorization")
         switch request.url?.path {
-        case "/models": valid = auth == "Bearer fake-speech"
-        case "/projects": valid = auth == "Token fake-speech"
-        case "/chat/completions": valid = auth == "Bearer fake-polish"
-        case "/messages": valid = request.value(forHTTPHeaderField: "x-api-key") == "fake-polish"
-        default: valid = false
+        case "/qwen":
+            if auth == "Bearer stall" { return }
+            if auth == "Bearer silent" { status = 200 }
+        case "/audio/transcriptions", "/listen":
+            XCTAssertEqual(request.httpMethod, "POST")
+            var body = request.httpBody ?? Data()
+            if let stream = request.httpBodyStream {
+                stream.open()
+                defer { stream.close() }
+                var bytes = [UInt8](repeating: 0, count: 4096)
+                while stream.hasBytesAvailable {
+                    let count = stream.read(&bytes, maxLength: bytes.count)
+                    guard count > 0 else { break }
+                    body.append(bytes, count: count)
+                }
+            }
+            let wav = SoundFeedback.wavData(samples: Array(repeating: 0, count: 1600), sampleRate: 16000, channels: 1, bitsPerSample: 16)
+            XCTAssertNotNil(body.range(of: wav))
+            if request.url?.path == "/listen" {
+                XCTAssertEqual(request.url?.query, "model=fake")
+                if auth == "Token fake-speech" { status = 200 }
+            } else if auth == "Bearer offline" {
+                client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+                return
+            } else if auth == "Bearer limited" { status = 429 }
+            else if auth == "Bearer legacy" { status = body.range(of: Data("openai/whisper-large-v3".utf8)) == nil ? 400 : 200 }
+            else if auth == "Bearer fake-speech" {
+                status = body.range(of: Data("name=\"model\"\r\n\r\nfake\r\n".utf8)) == nil ? 400 : 200
+            }
+        case "/chat/completions": if auth == "Bearer fake-polish" { status = 200 }
+        case "/messages": if request.value(forHTTPHeaderField: "x-api-key") == "fake-polish" { status = 200 }
+        default: status = 404
         }
         guard let url = request.url, let response = HTTPURLResponse(
-            url: url, statusCode: valid ? 200 : 401, httpVersion: nil, headerFields: nil
+            url: url, statusCode: status, httpVersion: nil, headerFields: nil
         ) else { client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(#"{"text":"","output":{"choices":[{"message":{"content":[]}}]}}"#.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}

@@ -18,13 +18,11 @@ struct ProvidersView: View {
                     Text(interfaceText("已保存。这家没法自动检查，录一句试试。", "Saved. This one can’t be checked automatically. Try a dictation."))
                 }
                 if let issue = config.settingsIssue {
-                    Label(issue.message, systemImage: "exclamationmark.triangle").foregroundStyle(VW.Colors.Status.warning)
-                    EndpointSettings(endpoint: issue.speech ? config.stt : config.polish, speech: issue.speech, reload: reload, repair: issue.field)
+                    EndpointSettings(endpoint: issue.speech ? config.stt : config.polish, speech: issue.speech, reload: reload, repair: issue.field, warning: issue.message)
                 } else if let first = config.missingKeys.first {
                     let names = config.missingKeys.map(\.settingsName).joined(separator: interfaceText("、", ", "))
-                    Label(interfaceText("还没填 \(names) 的密钥", "The \(names) key is missing"), systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(VW.Colors.Status.warning)
-                    Button(interfaceText("填密钥", "Add key")) { key = first }
+                    WarningBanner(interfaceText("还没填 \(names) 的密钥", "The \(names) key is missing"),
+                                  button: interfaceText("填密钥", "Add key")) { key = first }
                 } else {
                     Text(result ?? interfaceText("密钥都齐了", "All keys are in place"))
                     Button(interfaceText("检查连接", "Check connection"), action: check).disabled(checking)
@@ -55,7 +53,14 @@ struct ProvidersView: View {
                     }.accessibilityAddTraits(selected ? .isSelected : [])
                 }
                 if !plans.contains(where: { $0.configuration == config }) {
-                    SettingsRow(icon: "checkmark", title: interfaceText("自己选的", "Custom"), value: config.summary, disclosure: false)
+                    HStack {
+                        VStack(alignment: .leading, spacing: VW.Spacing.xs) {
+                            Text(interfaceText("自己选的", "Custom"))
+                            Text(config.summary).font(.footnote).foregroundStyle(VW.Colors.Text.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "checkmark").foregroundStyle(.tint)
+                    }.accessibilityElement(children: .combine).accessibilityAddTraits(.isSelected)
                 }
             }
             Section {
@@ -126,6 +131,7 @@ struct EndpointSettings: View {
     let reload: () -> Void
     typealias Field = SettingsField
     var repair: Field? = nil
+    var warning: String? = nil
     @State private var field: Field?
     @State private var draft = ""
     private var choices: [APIProvider] { speech ? APIProvider.availableSTTCases : APIProvider.availablePolishCases }
@@ -138,8 +144,11 @@ struct EndpointSettings: View {
     }
 
     var body: some View {
-        if let repair {
-            opener(repair) { Text(speech ? interfaceText("修正语音识别", "Fix speech recognition") : interfaceText("修正整理和翻译", "Fix polish and translation")) }
+        if let repair, let warning {
+            WarningBanner(warning, button: interfaceText("去处理", "Fix")) {
+                draft = repair == .url ? endpoint.baseURL : ""
+                field = repair
+            }.sheet(item: $field) { editor($0) }
         } else { controls }
     }
 
@@ -227,7 +236,7 @@ private struct KeyEditor: View {
         NavigationStack {
             Form {
                 if !saved {
-                    Text(interfaceText("登录 \(provider.settingsName) 网站，新建并复制密钥，再回到这里粘贴。", "Sign in to \(provider.settingsName), create and copy a key, then paste it here."))
+                    ForEach(provider.keyInstructions, id: \.self) { Text($0).fixedSize(horizontal: false, vertical: true) }
                 }
                 if provider == .doubaoSpeech {
                     Text(interfaceText("请用豆包语音控制台的密钥，先开通 BigASR Flash。", "Use a Doubao Speech console key with BigASR Flash enabled."))
@@ -235,27 +244,38 @@ private struct KeyEditor: View {
                 SecureField(saved ? interfaceText("已保存，粘贴新的会替换", "Saved. Paste a new one to replace it.") : interfaceText("粘贴密钥", "Paste your key"), text: $draft)
                     .privacySensitive().textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel(interfaceText("密钥", "Key"))
                 if let error { Text(error).foregroundStyle(VW.Colors.Status.error) }
-                Button(interfaceText("粘贴", "Paste")) { draft = UIPasteboard.general.string ?? "" }
-                if let url = URL(string: provider.keyURL), url.scheme == "https" { Link(interfaceText("获取密钥", "Get a key"), destination: url) }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: VW.Spacing.xl) { keyActions.fixedSize() }
+                    VStack(alignment: .leading, spacing: VW.Spacing.md) { keyActions }
+                }.buttonStyle(.borderless)
                 Button(checking ? interfaceText("正在检查…", "Checking…") : provider == .iflytek ? interfaceText("保存", "Save") : interfaceText("检查并保存", "Check and save")) { save() }
+                    .buttonStyle(.borderedProminent).tint(VW.Colors.Ink.fill)
+                    .foregroundStyle(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? VW.Colors.Text.secondary : VW.Colors.Ink.onFill)
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .onChange(of: draft) { _, _ in failedConfig = nil; error = nil }
                 if let failedConfig {
                     Button(interfaceText("仍然保存", "Save anyway")) { save(override: failedConfig) }
                 }
                 if saved {
-                    Button(interfaceText("删除密钥", "Delete key"), role: .destructive) { deleting = true }
-                        .confirmationDialog(interfaceText("删除密钥？", "Delete this key?"), isPresented: $deleting, titleVisibility: .visible) {
-                            Button(interfaceText("删除密钥", "Delete key"), role: .destructive) {
-                                if KeyVault.deleteKey(for: provider) { savedOffline = false; dismiss() }
-                                else { error = interfaceText("删除失败，请重试。", "Could not delete the key. Try again.") }
-                            }
-                        } message: { Text(interfaceText("用到它的功能会停下来，直到重新填写。", "Features that use it stop until you add a new one.")) }
+                    Section {
+                        Button(interfaceText("删除密钥", "Delete key"), role: .destructive) { deleting = true }
+                            .confirmationDialog(interfaceText("删除密钥？", "Delete this key?"), isPresented: $deleting, titleVisibility: .visible) {
+                                Button(interfaceText("删除密钥", "Delete key"), role: .destructive) {
+                                    if KeyVault.deleteKey(for: provider) { savedOffline = false; dismiss() }
+                                    else { error = interfaceText("删除失败，请重试。", "Could not delete the key. Try again.") }
+                                }
+                            } message: { Text(interfaceText("用到它的功能会停下来，直到重新填写。", "Features that use it stop until you add a new one.")) }
+                    }
                 }
             }.disabled(checking).vwIOSForm().navigationTitle(provider.settingsName + interfaceText(" 的密钥", " key"))
             .navigationBarTitleDisplayMode(.inline).toolbar { Button(interfaceText("取消", "Cancel")) { dismiss() }.disabled(checking) }
             .interactiveDismissDisabled(checking)
         }
+    }
+
+    @ViewBuilder private var keyActions: some View {
+        Button(interfaceText("粘贴", "Paste")) { draft = UIPasteboard.general.string ?? "" }
+        if let url = URL(string: provider.keyURL), url.scheme == "https" { Link(interfaceText("获取密钥", "Get a key"), destination: url) }
     }
 
     private func save(override: SplitAPIConfiguration? = nil) {
@@ -276,7 +296,7 @@ private struct KeyEditor: View {
                 savedOffline = provider == .iflytek
                 dismiss()
             } catch {
-                self.error = checkMessage(error)
+                self.error = provider.keyCheckMessage(error)
                 if canKeepUncheckedKey(after: error) { failedConfig = current }
             }
         }

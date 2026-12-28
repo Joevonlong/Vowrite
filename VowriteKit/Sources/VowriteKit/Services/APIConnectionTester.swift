@@ -114,13 +114,21 @@ public enum APIConnectionTester {
 
     // MARK: - STT Connection Test
 
-    /// Validates an STT provider key. OpenAI-compatible providers use `/models`;
-    /// providers with non-OpenAI contracts use their own safe probe instead.
+    /// User-initiated probe. Only synthetic silence is sent, never a recording.
     public static func testSTTConnection(
         configuration: APIEndpointConfiguration,
         apiKeyOverride: String? = nil,
         session: URLSession = .shared
     ) async throws {
+        _ = try await PolishDeadline.run(seconds: 15) {
+            do { try await probeSpeech(configuration, apiKeyOverride, session) }
+            catch VowriteError.apiError("Qwen ASR: failed to parse transcription from response") where configuration.provider == .qwen {
+                // The adapter only reaches transcription parsing after HTTP 200. Silence may have no text.
+            }
+            return ""
+        }
+    }
+    private static func probeSpeech(_ configuration: APIEndpointConfiguration, _ apiKeyOverride: String?, _ session: URLSession) async throws {
         guard configuration.provider.hasSTTSupport else {
             throw VowriteError.apiError("\(configuration.provider.rawValue) doesn't support STT")
         }
@@ -134,24 +142,48 @@ public enum APIConnectionTester {
             return
         }
 
-        if configuration.provider == .deepgram {
-            try await testDeepgramConnection(configuration: configuration, apiKeyOverride: apiKeyOverride, session: session)
+        let provider = configuration.provider
+        let key = apiKeyOverride?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? configuration.key
+        let base = configuration.resolvedBaseURL
+        let model = ProviderModelSafetyRules.safeModel(providerID: provider.providerID, capability: .stt, storedModel: configuration.resolvedModel)
+        if provider == .qwen {
+            let probe = try DoubaoSTTAdapter.makeSilentProbeWAV()
+            defer { try? FileManager.default.removeItem(at: probe) }
+            _ = try await QwenSTTAdapter(session: session).transcribe(
+                audioURL: probe, model: model, language: nil, prompt: nil,
+                apiKey: key, baseURL: base, provider: provider)
             return
         }
-
-        let endpoint = "\(configuration.resolvedBaseURL)/models"
-        guard let url = URL(string: endpoint) else {
-            throw VowriteError.apiError("Invalid base URL")
+        guard provider != .iflytek, provider != .sherpa else {
+            throw VowriteError.apiError("Automatic speech check unavailable")
         }
 
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
+        let wav = SoundFeedback.wavData(samples: Array(repeating: 0, count: 1600),
+                                        sampleRate: 16000, channels: 1, bitsPerSample: 16)
+        var request: URLRequest
+        if provider == .deepgram {
+            var components = URLComponents(string: "\(base)/listen")
+            components?.queryItems = [URLQueryItem(name: "model", value: model)]
+            guard let url = components?.url else { throw VowriteError.apiError("Invalid Deepgram URL") }
+            request = URLRequest(url: url)
+            if let key { request.setValue("Token \(key)", forHTTPHeaderField: "Authorization") }
+            request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+            request.httpBody = wav
+        } else {
+            request = URLRequest(url: try URL.validated("\(base)/audio/transcriptions", label: "STT endpoint"))
+            if let key { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+            provider.applyHeaders(to: &request)
+            let boundary = UUID().uuidString
+            request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+            var body = Data()
+            body.appendMultipart(boundary: boundary, name: "model", value: model)
+            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"probe.wav\"\r\nContent-Type: audio/wav\r\n\r\n".utf8))
+            body.append(wav)
+            body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+            request.httpBody = body
+        }
+        request.httpMethod = "POST"
         request.timeoutInterval = 15
-
-        if let apiKey = apiKeyOverride?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? configuration.key {
-            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        }
-
         let (data, response) = try await session.data(for: request)
 
         guard let httpResponse = response as? HTTPURLResponse else {
@@ -193,39 +225,4 @@ public enum APIConnectionTester {
             provider: .doubaoSpeech
         )
     }
-
-    // MARK: - Deepgram Connection Test
-
-    /// Deepgram has no /models endpoint; validate via GET /projects with Token auth.
-    private static func testDeepgramConnection(
-        configuration: APIEndpointConfiguration, apiKeyOverride: String?, session: URLSession
-    ) async throws {
-        let endpoint = "\(configuration.resolvedBaseURL)/projects"
-        guard let url = URL(string: endpoint) else {
-            throw VowriteError.apiError("Invalid Deepgram base URL")
-        }
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.timeoutInterval = 15
-
-        if let apiKey = apiKeyOverride?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? configuration.key {
-            request.setValue("Token \(apiKey)", forHTTPHeaderField: "Authorization")
-        }
-
-        let (data, response) = try await session.data(for: request)
-
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw VowriteError.networkError("Invalid response")
-        }
-
-        guard httpResponse.statusCode == 200 else {
-            throw ProviderHTTPErrorPolicy.publicError(
-                context: .deepgramConnectionTest,
-                response: httpResponse,
-                discardingResponseBody: data
-            )
-        }
-    }
-
 }
