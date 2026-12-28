@@ -1290,6 +1290,28 @@ extension RecordingDeliveryTests {
         XCTAssertTrue(RecordingRetry.acceptsTap(after: first, now: first + .milliseconds(500)))
     }
 
+    @MainActor func testIflytekFailuresRetainAudioForRetry() async throws {
+        for error in [IflytekError.timedOut, .incompleteResult] {
+            let pair = try Pair()
+            defer { pair.clean() }
+            let request = try pair.start(Mode.builtinModes[1])
+            let folder = pair.file.appendingPathExtension("audio")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let audio = DirectAudio()
+            let file = try audio.write(in: folder)
+            let retry = RecordingRetry(request, file: file, audio: audio)
+            defer { retry.clear() }
+            await withCheckedContinuation { done in
+                retry.run({ _, _ in
+                    (LimitNotice.failure(error, provider: .iflytek, translation: false), "")
+                }, owns: { true }) { _, _, _ in done.resume() }
+            }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+            XCTAssertTrue(retry.resume(request.retry(with: pair.keyboard.request(request.source.intent))))
+        }
+    }
+
     @MainActor func testWhichFailuresCanKeepSpeech() {
         for error: Error in [URLError(.notConnectedToInternet), URLError(.timedOut), VowriteError.apiError("private"),
                              VowriteError.limited(.quota, "private"), VowriteError.limited(.minute, "private")] {

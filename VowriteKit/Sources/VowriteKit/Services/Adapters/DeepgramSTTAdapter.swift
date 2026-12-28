@@ -13,11 +13,16 @@ struct DeepgramSTTAdapter: STTAdapter {
         baseURL: String,
         provider: APIProvider
     ) async throws -> String {
+        defer { try? FileManager.default.removeItem(at: audioURL) }
         guard let apiKey = apiKey, !apiKey.isEmpty else {
             throw VowriteError.apiError("Deepgram API key is required for STT.")
         }
 
-        var components = URLComponents(string: "\(baseURL)/listen")!
+        guard var components = URLComponents(string: "\(baseURL)/listen"),
+              let scheme = components.scheme?.lowercased(), ["https", "http"].contains(scheme),
+              let host = components.host, !host.isEmpty else {
+            throw VowriteError.apiError("Invalid Deepgram URL")
+        }
         var queryItems = [
             URLQueryItem(name: "model", value: model),
             URLQueryItem(name: "smart_format", value: "true"),
@@ -37,7 +42,11 @@ struct DeepgramSTTAdapter: STTAdapter {
         request.httpMethod = "POST"
         request.setValue("audio/mp4", forHTTPHeaderField: "Content-Type")
         request.setValue("Token \(apiKey)", forHTTPHeaderField: "Authorization")
+        #if os(macOS)
+        request.timeoutInterval = TimeInterval(DictationWait.recognitionCap)
+        #else
         request.timeoutInterval = 60
+        #endif
 
         let audioData = try Data(contentsOf: audioURL)
         request.httpBody = audioData
@@ -66,7 +75,6 @@ struct DeepgramSTTAdapter: STTAdapter {
             throw VowriteError.apiError("Failed to parse Deepgram response")
         }
 
-        try? FileManager.default.removeItem(at: audioURL)
         return transcript.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

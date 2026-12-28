@@ -4,6 +4,14 @@ import AVFoundation
 import CommonCrypto
 #endif
 
+protocol IflytekSocket: Sendable {
+    func send(_ message: URLSessionWebSocketTask.Message) async throws
+    func receive() async throws -> URLSessionWebSocketTask.Message
+    func cancel(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?)
+}
+
+extension URLSessionWebSocketTask: IflytekSocket {}
+
 /// STT adapter for iFlytek (讯飞) Streaming Voice Dictation API.
 /// Uses WebSocket protocol with HMAC-SHA256 authentication.
 /// Supports Chinese (+ simple English), 23 Chinese dialects, and minor languages.
@@ -58,38 +66,60 @@ public final class IflytekSTTAdapter: STTAdapter {
         )
 
         // 3. Connect and transcribe
-        return try await withCheckedThrowingContinuation { continuation in
-            let session = URLSession(configuration: .default)
-            let task = session.webSocketTask(with: wsURL)
-            task.resume()
-
-            Task {
-                do {
-                    let result = try await self.performTranscription(
-                        task: task,
-                        pcmData: pcmData,
-                        appID: credentials.appID,
-                        language: language ?? "zh_cn",
-                        domain: model.isEmpty ? "iat" : model
-                    )
-                    continuation.resume(returning: result)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-                task.cancel(with: .normalClosure, reason: nil)
-            }
-        }
+        let session = URLSession(configuration: .default)
+        defer { session.invalidateAndCancel() }
+        let task = session.webSocketTask(with: wsURL)
+        task.resume()
+        return try await performTranscription(
+            task: task, pcmData: pcmData, appID: credentials.appID,
+            language: language ?? "zh_cn", domain: model.isEmpty ? "iat" : model
+        )
     }
 
     // MARK: - WebSocket Transcription
 
-    private func performTranscription(
-        task: URLSessionWebSocketTask,
+    func performTranscription(
+        task: IflytekSocket,
         pcmData: Data,
         appID: String,
         language: String,
-        domain: String
+        domain: String,
+        receiveTimeout: Duration = .seconds(30),
+        maxMessages: Int = 2_000
     ) async throws -> String {
+        defer { task.cancel(with: .normalClosure, reason: nil) }
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            try await sendFrames(task: task, pcmData: pcmData, appID: appID, language: language, domain: domain)
+            // Start the deadline only after the paced audio upload finishes.
+            return try await withThrowingTaskGroup(of: String.self) { group in
+                group.addTask {
+                    try await self.receiveResults(task: task, maxMessages: maxMessages)
+                }
+                group.addTask {
+                    try await Task.sleep(for: receiveTimeout)
+                    throw IflytekError.timedOut
+                }
+                defer { group.cancelAll() }
+                do {
+                    guard let text = try await group.next() else { throw IflytekError.incompleteResult }
+                    try Task.checkCancellation()
+                    return text
+                } catch {
+                    // Unblock receive before the group waits for its children.
+                    task.cancel(with: .goingAway, reason: nil)
+                    try Task.checkCancellation()
+                    throw error
+                }
+            }
+        } onCancel: {
+            task.cancel(with: .goingAway, reason: nil)
+        }
+    }
+
+    private func sendFrames(
+        task: IflytekSocket, pcmData: Data, appID: String, language: String, domain: String
+    ) async throws {
         let frameSize = 1280 // 40ms of 16kHz 16bit mono PCM
         let chunks = stride(from: 0, to: pcmData.count, by: frameSize).map { offset in
             pcmData[offset..<min(offset + frameSize, pcmData.count)]
@@ -123,10 +153,12 @@ public final class IflytekSTTAdapter: STTAdapter {
             let lastFrame = buildLastFrame(audioData: Data())
             try await task.send(.string(lastFrame))
         }
+    }
 
-        // Receive results
+    private func receiveResults(task: IflytekSocket, maxMessages: Int) async throws -> String {
         var fullText = ""
-        while true {
+        for _ in 0..<maxMessages {
+            try Task.checkCancellation()
             let message = try await task.receive()
             switch message {
             case .string(let text):
@@ -158,6 +190,7 @@ public final class IflytekSTTAdapter: STTAdapter {
                 continue
             }
         }
+        throw IflytekError.incompleteResult
     }
 
     // MARK: - Frame Builders
@@ -361,6 +394,8 @@ private struct IflytekCharWord: Codable {
 // MARK: - Errors
 
 public enum IflytekError: LocalizedError {
+    case timedOut
+    case incompleteResult
     case invalidCredentials
     case invalidBaseURL
     case invalidAuthURL
@@ -370,6 +405,10 @@ public enum IflytekError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
+        case .timedOut:
+            return "Timed out waiting for the iFlytek transcription"
+        case .incompleteResult:
+            return "iFlytek did not send a final transcription"
         case .invalidCredentials:
             return "Invalid iFlytek credentials. Expected format: AppID:APIKey:APISecret"
         case .invalidBaseURL:

@@ -190,7 +190,7 @@ struct LimitNotice {
             case .invalidCredentials: return .failure(RecordingRejection.invalidKey.rawValue)
             case .invalidBaseURL, .invalidAuthURL: return .missingConfiguration
             case .audioConversionError, .audioConversionFailed: return .failure("Unknown error")
-            case .apiError: return .failure(RecordingRetry.providerFailure)
+            case .apiError, .timedOut, .incompleteResult: return .failure(RecordingRetry.providerFailure)
             }
         }
         if error is SherpaError { return .failure("Unknown error") }
