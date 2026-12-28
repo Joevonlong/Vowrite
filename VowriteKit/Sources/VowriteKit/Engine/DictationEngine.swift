@@ -2,6 +2,60 @@ import SwiftUI
 import Combine
 import os
 
+/// Adapters may delete their input. Only the recording owner discards the original.
+public struct RetryRecording: Sendable {
+    private let source: URL
+    public init(_ url: URL) { source = url }
+    public func discard() { try? FileManager.default.removeItem(at: source) }
+
+    public struct CopyFailure: LocalizedError {
+        public var errorDescription: String? {
+            interfaceText("无法复制录音，请检查可用空间后重试。", "Couldn’t copy the recording. Check free space and retry.")
+        }
+    }
+
+    public func transcribe(_ recognize: (URL) async throws -> String) async throws -> String {
+        try await transcribe(copy: FileManager.default.copyItem(at:to:), recognize)
+    }
+
+    // Initialize once per process, before any uploads. Originals live outside this directory.
+    public static let mobileUploads = prepareUploads(in: FileManager.default.temporaryDirectory)
+    static func prepareUploads(in root: URL) -> URL {
+        let directory = root.appendingPathComponent("vowrite-transcription-uploads", isDirectory: true)
+        try? FileManager.default.removeItem(at: directory)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    func transcribe(copy: (URL, URL) throws -> Void, center: NotificationCenter = .default,
+                    _ recognize: (URL) async throws -> String) async throws -> String {
+        try Task.checkCancellation()
+        #if os(iOS)
+        let directory = Self.mobileUploads
+        #else
+        let directory = source.deletingLastPathComponent()
+        #endif
+        let input = directory.appendingPathComponent("vowrite_\(UUID())").appendingPathExtension(source.pathExtension)
+        #if os(macOS)
+        let observer = center.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+            try? FileManager.default.removeItem(at: input)
+        }
+        defer { center.removeObserver(observer) }
+        #endif
+        defer { try? FileManager.default.removeItem(at: input) }
+        do {
+            try copy(source, input)
+            #if os(iOS)
+            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: input.path)
+            #endif
+        } catch { throw CopyFailure() }
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await recognize(input)
+        } onCancel: { try? FileManager.default.removeItem(at: input) }
+    }
+}
+
 public enum VowriteState: Equatable {
     case idle
     case recording
@@ -423,9 +477,10 @@ public final class DictationEngine: ObservableObject {
                 case .translation(let text): rawTranscript = text
                 case .audio(let url):
                     let language = LanguageConfig.resolvedLanguageTag(modeLanguage: modeConfig.language, globalLanguage: LanguageConfig.globalLanguage)
-                    rawTranscript = try await whisperService.transcribe(
-                        audioURL: url, language: language, prompt: VocabularyManager.whisperPrompt, model: modeConfig.sttModel
-                    )
+                    rawTranscript = try await RetryRecording(url).transcribe { input in
+                        try await self.whisperService.transcribe(audioURL: input, language: language,
+                            prompt: VocabularyManager.whisperPrompt, model: modeConfig.sttModel)
+                    }
                     guard current(token) else { return }
                     lastRawTranscript = rawTranscript
                     let empty = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -648,7 +703,7 @@ public final class DictationEngine: ObservableObject {
     }
 
     public func discardAudio() {
-        if let audioFile { try? FileManager.default.removeItem(at: audioFile) }
+        if let audioFile { RetryRecording(audioFile).discard() }
         audioFile = nil
     }
     public func yieldEscape() {
@@ -763,7 +818,7 @@ public struct DictationWait {
     public enum Phase { case recognizing, polishing, translating, cancelled, audioFailed, audioTimeout, translationFailed, permission, moved, inserted, saved, retained }
     public enum Action { case cancel, original, retry, here, close, timeout }
     enum Decision { case ignore, cancel, original, retry, here, close, retryAudio, retryTranslation }
-    static let slow = 10, undo = 8, stop = 60
+    static let slow = 10, undo = 8, stop = 60, recognitionCap = 180
     public private(set) var phase: Phase = .recognizing
     public private(set) var id = UUID()
     public private(set) var start = ContinuousClock.now
@@ -782,7 +837,7 @@ public struct DictationWait {
     public var card: Bool { phase == .moved || phase == .permission || phase == .translationFailed }
     public var canRetryAudio: Bool { [.retained, .audioFailed, .audioTimeout].contains(phase) || (phase == .cancelled && text.isEmpty) }
     // Allow half the audio duration for long recordings, up to three minutes.
-    var limit: Int { phase == .recognizing ? max(Self.stop, min(180, Int(duration / 2))) : Self.stop }
+    var limit: Int { phase == .recognizing ? max(Self.stop, min(Self.recognitionCap, Int(duration / 2))) : Self.stop }
     var delay: Int? {
         switch phase {
         case .cancelled: return Self.undo

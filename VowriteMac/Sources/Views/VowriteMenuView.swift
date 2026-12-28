@@ -25,12 +25,18 @@ struct VowriteMenuView: View {
 
     private func refreshMicrophone() {
         let device = mic.isEmpty ? nil : AVCaptureDevice(uniqueID: mic)
-        microphone = (device?.isConnected == true ? device : AVCaptureDevice.default(for: .audio))?.localizedName
-            ?? interfaceText("未连接", "Disconnected")
+        guard let current = device?.isConnected == true ? device : AVCaptureDevice.default(for: .audio) else {
+            microphone = interfaceText("未连接", "Disconnected")
+            return
+        }
+        microphone = MicrophoneFallback.visible(current) ? current.localizedName : SystemMicrophoneButton.title
     }
 
     var body: some View {
         let hotkey = appState.hotkeyManager
+        if KeyVault.preferredAuthMethod(for: .openai) == "oauth", let warning = OAuthTokenStore.loginWarning {
+            Button(warning) { WindowHelper.openMainWindow(destination: .models) }
+        }
         if let issue = appState.setup.issue ?? appState.setup.translationIssue {
             Button(issue + interfaceText("，去处理", " — Fix")) { WindowHelper.openMainWindow(destination: .models) }
             Divider()
@@ -187,6 +193,12 @@ struct MicrophoneFallback: View {
     var menu = false
     @AppStorage("selectedMicrophoneName") private var savedName = ""
 
+    static func visible(_ id: String) -> Bool { !id.hasPrefix("CADefaultDeviceAggregate-") }
+
+    static func visible(_ device: AVCaptureDevice) -> Bool {
+        visible(device.uniqueID) && visible(device.localizedName)
+    }
+
     static func select(_ device: AVCaptureDevice) {
         UserDefaults.standard.set(device.localizedName, forKey: "selectedMicrophoneName")
         UserDefaults.standard.set(device.uniqueID, forKey: "selectedMicrophoneID")
@@ -199,7 +211,7 @@ struct MicrophoneFallback: View {
     }
 
     var body: some View {
-        if !selectedID.isEmpty && !devices.contains(where: { $0.uniqueID == selectedID }) {
+        if !selectedID.isEmpty, Self.visible(selectedID), Self.visible(savedName), !devices.contains(where: { $0.uniqueID == selectedID }) {
             let title = Self.name(selectedID, savedName)
             let note = interfaceText("已拔下，先用系统默认", "Disconnected. Using the system default for now.")
             if menu {
@@ -222,7 +234,7 @@ extension View {
     func microphoneDevices(_ devices: Binding<[AVCaptureDevice]>) -> some View {
         func refresh() {
             devices.wrappedValue = AVCaptureDevice.DiscoverySession(
-                deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified).devices
+                deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified).devices.filter(MicrophoneFallback.visible)
         }
         return onAppear(perform: refresh)
             .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasConnectedNotification)) { _ in refresh() }

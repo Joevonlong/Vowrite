@@ -105,6 +105,9 @@ final class STTRequestContractTests: XCTestCase {
         )
 
         XCTAssertEqual(text, "hello world")
+        #if os(macOS)
+        XCTAssertEqual(STTURLProtocol.requests.first?.timeoutInterval, 180)
+        #endif
         let body = String(data: try XCTUnwrap(STTURLProtocol.requests.first?.httpBody), encoding: .utf8)!
         XCTAssertTrue(body.contains("name=\"response_format\"\r\n\r\ntext"))
         XCTAssertTrue(body.contains("name=\"languages[]\"\r\n\r\nzh-tw"))
@@ -186,3 +189,100 @@ final class STTRequestContractTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: long.path))
     }
 }
+
+extension STTRequestContractTests {
+    func testReleaseLongRecognitionKeepsStageControls() {
+        var wait = DictationWait(translation: false, duration: 600)
+        XCTAssertEqual(wait.limit, 180)
+        XCTAssertEqual(wait.decision(.cancel, id: wait.id), .cancel)
+        XCTAssertEqual(wait.decision(.timeout, id: wait.id, at: wait.start + .seconds(60)), .ignore)
+        XCTAssertEqual(wait.decision(.timeout, id: wait.id, at: wait.start + .seconds(180)), .retryAudio)
+        wait.change(.audioTimeout)
+        XCTAssertEqual(wait.decision(.retry, id: wait.id), .retry)
+        wait.recognized("text")
+        XCTAssertEqual(wait.limit, 60)
+        XCTAssertEqual(wait.decision(.original, id: wait.id, at: wait.start + .seconds(1)), .original)
+    }
+}
+
+extension STTRequestContractTests {
+    func testRetryRecordingSurvivesDeletingAdapter() async throws {
+        let url = try audioFile(), original = try Data(contentsOf: url)
+        let recording = RetryRecording(url)
+        defer { recording.discard() }
+        var attempts = [URL]()
+        func adapter(_ input: URL) throws -> String {
+            attempts.append(input)
+            XCTAssertNotEqual(input, url)
+            XCTAssertEqual(try Data(contentsOf: input), original)
+            try FileManager.default.removeItem(at: input)
+            if attempts.count == 1 { throw URLError(.notConnectedToInternet) }
+            return "recognized"
+        }
+        do { _ = try await recording.transcribe { try adapter($0) }; XCTFail() }
+        catch let error as URLError { XCTAssertEqual(error.code, .notConnectedToInternet) }
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        let text = try await recording.transcribe { try adapter($0) }
+        XCTAssertEqual(text, "recognized")
+        XCTAssertEqual(Set(attempts).count, 2)
+        XCTAssertEqual(try Data(contentsOf: url), original) // Still readable by HallucinationFilter.
+        _ = try await recording.transcribe { attempts.append($0); return "non-deleting adapter" }
+        recording.discard()
+        for file in attempts + [url] { XCTAssertFalse(FileManager.default.fileExists(atPath: file.path)) }
+    }
+
+    func testRetryRecordingCancellationAndCopyFailure() async throws {
+        let url = try audioFile(), recording = RetryRecording(url)
+        defer { recording.discard() }
+        try await Task {
+            do {
+                _ = try await recording.transcribe { input in
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    XCTAssertFalse(FileManager.default.fileExists(atPath: input.path))
+                    throw CancellationError()
+                }
+                XCTFail()
+            } catch is CancellationError {}
+        }.value
+        var partial: URL?
+        do {
+            _ = try await recording.transcribe(copy: { _, dest in
+                partial = dest
+                try Data().write(to: dest)
+                throw CocoaError(.fileWriteOutOfSpace)
+            }) { _ in XCTFail(); return "" }
+            XCTFail()
+        } catch is RetryRecording.CopyFailure {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(partial).path))
+        XCTAssertEqual(try Data(contentsOf: url).count, 32)
+    }
+}
+
+#if os(macOS)
+import AppKit
+extension STTRequestContractTests {
+    func testReleaseExitAndOrphanCleanup() async throws {
+        let fm = FileManager.default, center = NotificationCenter()
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let source = root.appendingPathComponent("vowrite_\(UUID()).m4a")
+        try Data([1]).write(to: source)
+        let uploads = RetryRecording.prepareUploads(in: root)
+        _ = try await RetryRecording(source).transcribe(copy: fm.copyItem(at:to:), center: center) { input in
+            XCTAssertTrue(input.lastPathComponent.hasPrefix("vowrite_"))
+            XCTAssertNotNil(UUID(uuidString: String(input.deletingPathExtension().lastPathComponent.dropFirst(8))))
+            XCTAssertEqual(input.pathExtension, "m4a")
+            let orphan = uploads.appendingPathComponent(input.lastPathComponent)
+            try fm.copyItem(at: input, to: orphan)
+            _ = RetryRecording.prepareUploads(in: root)
+            XCTAssertFalse(fm.fileExists(atPath: orphan.path))
+            XCTAssertTrue(fm.fileExists(atPath: input.path))
+            center.post(name: NSApplication.willTerminateNotification, object: nil)
+            XCTAssertFalse(fm.fileExists(atPath: input.path))
+            XCTAssertTrue(fm.fileExists(atPath: source.path))
+            return "text"
+        }
+    }
+}
+#endif

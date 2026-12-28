@@ -89,3 +89,49 @@ extension MacFixTests {
     }
 }
 #endif
+
+#if os(macOS)
+extension MacFixTests {
+    @MainActor func testReleaseSceneDefaultsOnlyOnFirstLaunch() throws {
+        let suite = UUID().uuidString
+        let store = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { store.removePersistentDomain(forName: suite) }
+        store.set(true, forKey: StorageKeys.splitAPIMigrationV1Complete)
+        ModeManager.seedMacScenes(in: store)
+        XCTAssertEqual(ModeManager(store: store, mobile: false).modes, Mode.legacyModes)
+        store.removeObject(forKey: StorageKeys.splitAPIMigrationV1Complete)
+        ModeManager.seedMacScenes(in: store)
+        let manager = ModeManager(store: store, mobile: false)
+        XCTAssertEqual(manager.modes.map(\.macPolishLevel), [nil, .smooth, .smooth, .light, .smooth, .smooth, nil, nil])
+        let command = ModeConfig(from: manager.modes[6], mobile: false, store: store)
+        let prompt = SpeculativePolish.messages(for: command, transcript: "speech",
+            context: PromptContext(selectedText: "sample selection", clipboardText: "clip")).system
+        XCTAssertTrue(prompt.contains("sample selection"))
+        XCTAssertFalse(prompt.contains("{selected}"))
+        manager.modes[3].systemPrompt = "custom"
+        manager.modes[3].selectMacLevel(.rewrite)
+        let before = try XCTUnwrap(store.data(forKey: StorageKeys.vowriteModes))
+        ModeManager.seedMacScenes(in: store)
+        XCTAssertEqual(store.data(forKey: StorageKeys.vowriteModes), before)
+    }
+}
+#endif
+
+#if os(macOS)
+extension MacFixTests {
+    func testReleaseRotatedLoginSurvivesWriteFailure() {
+        let pending = PendingLogin()
+        let token = OAuthToken(accessToken: "fixture", refreshToken: "rotated", expiresAt: nil, email: nil)
+        XCTAssertFalse(pending.persist(token) { _ in false })
+        XCTAssertEqual(pending.token?.refreshToken, "rotated")
+        XCTAssertFalse(pending.retry { _ in false })
+        XCTAssertEqual(pending.token?.accessToken, "fixture")
+        XCTAssertTrue(pending.retry { $0.refreshToken == "rotated" })
+        XCTAssertNil(pending.token)
+        XCTAssertFalse(pending.persist(token) { _ in false })
+        let (oldSession, _) = pending.snapshot { pending.clear(); return token }
+        XCTAssertFalse(pending.persist(token, session: oldSession) { _ in XCTFail(); return true })
+        XCTAssertNil(pending.token)
+    }
+}
+#endif

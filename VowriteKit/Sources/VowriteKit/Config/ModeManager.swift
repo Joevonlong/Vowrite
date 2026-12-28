@@ -52,6 +52,19 @@ public final class ModeManager: ObservableObject {
         currentModeId = level == .raw ? Mode.legacyModes[0].id : Self.defaultModeId
     }
 
+    /// Run once, before startup migrations create keys even on a clean install.
+    public static func seedMacScenes(in store: UserDefaults) {
+        guard VoiceSetup.isNewInstallation(shared: store, legacy: store),
+              StorageKeys.all.allSatisfy({ store.object(forKey: $0) == nil }) else { return }
+        var modes = Mode.legacyModes
+        for index in modes.indices where modes[index].polishEnabled && !modes[index].isTranslation {
+            guard !modes[index].hasMacTemplateVariables else { continue }
+            let level: PolishLevel = modes[index].id == WritingScene.message.modeID ? .light : .smooth
+            modes[index].selectMacLevel(level)
+        }
+        if let data = try? JSONEncoder().encode(modes) { store.set(data, forKey: modesKey) }
+    }
+
     private convenience init() {
         let defaults = VowriteStorage.defaults
         if Mode.isMobile {

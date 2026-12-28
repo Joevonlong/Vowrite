@@ -297,3 +297,42 @@ import Network
         sequence(field: field, route: nil, modes: [translation])
     }
 }
+
+extension Probe {
+    func testReplaySetup() {
+        continueAfterFailure = false
+        for zh in [false, true] {
+            let language = zh ? "zh-Hans" : "en"
+            a.launchArguments = ["-AppleLanguages", "(\(language))", "-hasCompletedOnboarding", "YES"]
+            a.launch()
+            func shot(_ page: String) {
+                let image = XCTAttachment(screenshot: a.screenshot())
+                image.name = "\(language)-\(page)"
+                image.lifetime = .keepAlways
+                add(image)
+            }
+            a.buttons[zh ? "设置" : "Settings"].firstMatch.tap()
+            let entry = a.buttons[zh ? "重新打开使用引导" : "Open the setup guide"].firstMatch
+            let window = a.windows.firstMatch
+            for _ in 0..<3 where !entry.isHittable {
+                window.coordinate(withNormalizedOffset: .init(dx: 0.2, dy: 0.8)).press(forDuration: 0.05,
+                    thenDragTo: window.coordinate(withNormalizedOffset: .init(dx: 0.2, dy: 0.3)))
+            }
+            shot("settings")
+            XCTAssertTrue(entry.isHittable)
+            entry.tap()
+            let start = a.staticTexts[zh ? "用说话代替打字" : "Speak instead of typing"]
+            XCTAssertTrue(start.waitForExistence(timeout: 3))
+            shot("guide")
+            let next = a.buttons[zh ? "继续" : "Continue"]
+            next.tap()
+            a.buttons[zh ? "关闭" : "Close"].firstMatch.tap()
+            XCTAssertTrue(entry.waitForExistence(timeout: 3))
+            entry.tap()
+            XCTAssertTrue(start.waitForExistence(timeout: 3))
+            for _ in 0..<5 { next.tap() }
+            a.buttons[zh ? "完成" : "Done"].firstMatch.tap()
+            XCTAssertTrue(entry.waitForExistence(timeout: 3))
+        }
+    }
+}

@@ -68,6 +68,7 @@ struct SettingsView: View {
     @State private var prompt = PromptConfig.userPrompt
     @State private var preferenceDraft = PromptConfig.userPrompt
     @State private var split = false
+    @State private var showGuide = false
     @State private var providerIssue: String?
 
     init(target: Binding<SettingsTarget?> = .constant(nil)) { _target = target }
@@ -93,6 +94,9 @@ struct SettingsView: View {
                     link(.provider, "key", providerIssue ?? config.summary, providerIssue != nil)
                 }.listRowBackground(VW.Colors.Surface.panel)
                 Section(interfaceText("帮助", "Help")) {
+                    Button { showGuide = true } label: {
+                        SettingsRow(icon: "book", title: interfaceText("重新打开使用引导", "Open the setup guide"))
+                    }
                     link(.about, "info.circle", AppVersion.current)
                     link(.diagnostics, "clock.arrow.circlepath")
                 }.listRowBackground(VW.Colors.Surface.panel)
@@ -103,6 +107,9 @@ struct SettingsView: View {
             .navigationTitle(interfaceText("设置", "Settings"))
         } detail: { page in
             destination(page).textCase(nil).vwIOSForm().navigationTitle(page.title).navigationBarTitleDisplayMode(.inline)
+        }
+        .fullScreenCover(isPresented: $showGuide) {
+            OnboardingView(reopening: true, replay: true) { showGuide = false }
         }
         .onChange(of: phase) { _, value in if value == .active { refresh() } }
         .onReceive(modes.$modes.dropFirst()) { _ in

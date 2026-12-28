@@ -92,6 +92,8 @@ struct SetupChecklist: View {
 
 struct OnboardingView: View {
     let reopening: Bool
+    var replay = false
+    @State private var previewStep = Step.uses
     let finish: () -> Void
     @EnvironmentObject private var appState: AppState
     @Environment(\.scenePhase) private var phase
@@ -112,7 +114,7 @@ struct OnboardingView: View {
     @State private var quota = false
     @State private var replacement: BuiltInAPIPreset?
 
-    private var step: Step { Step(rawValue: index) ?? .uses }
+    private var step: Step { replay ? previewStep : (Step(rawValue: index) ?? .uses) }
     private var nextLabel: String { copyForSetup("继续", "Continue") }
     private var later: String { copyForSetup("以后再说", "Not now") }
 
@@ -127,6 +129,18 @@ struct OnboardingView: View {
                         case .uses: uses
                         case .microphone: microphone
                         case .keys: keys
+                        case .first where replay:
+                            title(copyForSetup("照着念一句", "Read this out loud"))
+                            Text(copyForSetup("呃，明天下午三点，不对，四点开会，你跟小李说一声",
+                                              "Um, meeting tomorrow at three, no, four, let Xiao Li know"))
+                            example("mic.fill", copyForSetup("点一下，听写", "Tap to dictate"))
+                            primary(nextLabel, advance)
+                        case .practice where replay:
+                            title(Step.practice.label)
+                            Label(copyForSetup("长按地球，选 Vowrite", "Hold the globe and select Vowrite"), systemImage: "globe")
+                            example("mic.fill", copyForSetup("点一下话筒，说一句", "Tap the mic and speak"))
+                            example("mic.fill", copyForSetup("按住话筒说一句，再往上滑", "Hold the mic, speak, slide up"), slide: true)
+                            primary(copyForSetup("完成", "Done"), finish)
                         case .first: FirstSentence(raw: setup.raw, next: advance, wide: wide, height: proxy.size.height)
                         case .keyboard: keyboard
                         case .practice:
@@ -142,6 +156,7 @@ struct OnboardingView: View {
         .frame(maxWidth: .infinity).background(Ink.canvas.ignoresSafeArea())
         .foregroundStyle(Ink.text).tint(Ink.text)
         .onAppear {
+            _ = RetryRecording.mobileUploads
             repairing = reopening && step != .uses
             refresh()
             animate = !reduced
@@ -166,6 +181,7 @@ struct OnboardingView: View {
         denied = AVAudioApplication.shared.recordPermission == .denied
         setup = .current()
         if setup.fullAccess == true { recheck = false }
+        guard !replay else { return }
         let safe = setup.resume(step)
         if safe != step { go(safe) }
     }
@@ -179,6 +195,10 @@ struct OnboardingView: View {
     }
 
     private func advance() {
+        if replay {
+            previewStep = Step(rawValue: step.rawValue + 1) ?? .uses
+            return
+        }
         setup = .current()
         if let target = setup.next(after: step, repairing: repairing) { go(target) }
         else { finish() }
@@ -192,7 +212,10 @@ struct OnboardingView: View {
                     .accessibilityLabel("Vowrite")
             }
             if step != .uses && step != .remaining {
-                Button { go(setup.back(from: step)) } label: {
+                Button {
+                    if replay { previewStep = Step(rawValue: step.rawValue - 1) ?? .uses }
+                    else { go(setup.back(from: step)) }
+                } label: {
                     Image(systemName: "chevron.left").frame(width: 44, height: 44)
                 }.accessibilityLabel(copyForSetup("返回", "Back"))
             }
@@ -225,7 +248,7 @@ struct OnboardingView: View {
                 example("pencil", copyForSetup("点铅笔，按场景写", "Tap the pencil to write for a scene"))
             }.setupDetail()
             Spacer(minLength: 0)
-            primary(copyForSetup("开始设置", "Start setup"), advance)
+            primary(replay ? nextLabel : copyForSetup("开始设置", "Start setup"), advance)
         }
     }
 
@@ -265,7 +288,7 @@ struct OnboardingView: View {
                 else if denied { Text(copyForSetup("麦克风已关闭", "Microphone is off")) }
             }.foregroundStyle(setup.microphone ? Ink.good : denied ? Ink.error : Ink.text).frame(maxWidth: .infinity).setupDetail()
             Spacer(minLength: 0)
-            if setup.microphone { primary(nextLabel, advance) }
+            if replay || setup.microphone { primary(nextLabel, advance) }
             else {
                 if denied { primary(copyForSetup("去设置打开", "Open Settings"), settings) }
                 else {
@@ -304,7 +327,7 @@ struct OnboardingView: View {
                         .background(Ink.panel, in: RoundedRectangle(cornerRadius: 14))
                         .overlay(RoundedRectangle(cornerRadius: 14).stroke(current ? Ink.text : Ink.line, lineWidth: current ? 2 : 1))
                     }
-                    .disabled(quota && plan.configuration.stt.provider == .groq && !current)
+                    .disabled(replay || (quota && plan.configuration.stt.provider == .groq && !current))
                     .accessibilityAddTraits(current ? .isSelected : [])
                 }
             }
@@ -312,11 +335,13 @@ struct OnboardingView: View {
                 Text(copyForSetup("当前方案", "Current setup") + " · " + APIPresetStore.summary(for: selected))
                 Text(copyForSetup("请在设置中管理自定义方案的密钥。", "Manage custom keys in Settings."))
             }
-            ForEach(KeyVault.requiredProviders(for: selected)) { provider in
-                keyRow(provider).setupDetail()
+            if !replay {
+                ForEach(KeyVault.requiredProviders(for: selected)) { provider in
+                    keyRow(provider).setupDetail()
+                }
             }
             Spacer(minLength: 0)
-            if setup.speech && setup.polish { primary(nextLabel, advance) }
+            if replay || (setup.speech && setup.polish) { primary(nextLabel, advance) }
             else if setup.raw { primary(copyForSetup("先只用听写原文", "Use verbatim dictation only"), advance) }
             else { secondary(later, advance) }
         }.disabled(checking)
@@ -465,7 +490,8 @@ struct OnboardingView: View {
                         access == true ? copyForSetup("已打开", "On") : copyForSetup("还没打开", "Off"))
             }
             Spacer(minLength: 0)
-            if setup.keyboard && setup.fullAccess != false {
+            if replay { primary(nextLabel, advance) }
+            else if setup.keyboard && setup.fullAccess != false {
                 primary(nextLabel, advance)
                 if setup.fullAccess == nil {
                     secondary(copyForSetup("打开设置", "Open Settings"), settings)
@@ -473,7 +499,7 @@ struct OnboardingView: View {
             } else {
                 primary(copyForSetup("打开设置", "Open Settings"), settings)
             }
-            if setup.keyboard && setup.fullAccess == false && setup.canSpeak {
+            if !replay && setup.keyboard && setup.fullAccess == false && setup.canSpeak {
                 if recheck {
                     TextField(copyForSetup("长按地球，选 Vowrite", "Hold the globe and select Vowrite"), text: $keyboardSample)
                         .textFieldStyle(.roundedBorder).focused($checkingKeyboard)
@@ -482,7 +508,7 @@ struct OnboardingView: View {
                     secondary(copyForSetup("打开键盘重新检查", "Open the keyboard to recheck")) { recheck = true }
                 }
             }
-            if !setup.keyboard || setup.fullAccess != true {
+            if !replay && (!setup.keyboard || setup.fullAccess != true) {
                 HStack(spacing: 24) {
                     if !help && (!setup.keyboard || setup.fullAccess == false) {
                         secondary(copyForSetup("找不到“键盘”", "No “Keyboards” row?")) { help = true }
@@ -642,7 +668,9 @@ private struct FirstSentence: View {
             defer { work = nil }
             do {
                 if transcript == nil {
-                    let text = try await WhisperService().transcribe(audioURL: recording)
+                    let text = try await RetryRecording(recording).transcribe { input in
+                        try await WhisperService().transcribe(audioURL: input)
+                    }
                     try Task.checkCancellation()
                     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                         cleanUp()
@@ -660,6 +688,7 @@ private struct FirstSentence: View {
                 cleanUp()
             } catch {
                 guard !Task.isCancelled else { return }
+                if error is RetryRecording.CopyFailure { failure = error.localizedDescription; return }
                 let provider = transcript == nil ? APIConfig.sttProvider : APIConfig.polishProvider
                 let invalid = error.localizedDescription.contains("HTTP 401") || error.localizedDescription.contains("HTTP 403")
                 if invalid { UserDefaults.standard.set(true, forKey: KeyVault.pendingCheckKey(for: provider)) }

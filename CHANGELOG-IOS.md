@@ -31,6 +31,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com).
 
 ### Added
 
+- Replay the setup guide from Settings → Help without changing keys, history or preferences. Close it at any step to return to Settings.
+
 - **Recording diagnostics** now combine the app and keyboard timeline on this device. Copy up to 2,000 events from the past seven days, without speech, typed text or credentials.
 - **Writing scenes on the pencil key**: X post, message, email, instructions for AI and notes, plus your own, each with a polish level (as is, light, smooth, rewrite). Existing scenes are kept. Long X posts are split into a numbered thread that you insert one post at a time.
 - **Retry with the same recording**: when speech recognition or translation fails, Retry uses the recording you already made. It is kept for up to ten minutes in a protected temporary file and deleted when it is used, discarded, or you leave the keyboard.
@@ -40,6 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com).
 
 ### Fixed
 
+- Retrying the first sentence during setup now keeps the recording available after a failed transcription.
 - A rejected Doubao Speech key now prompts you to correct it and no longer offers Save anyway.
 
 - **Finish and cancel** now respond in the recording keyboard, including while the microphone opens. Finish keeps speech captured before the tap, even if the keyboard still says it is getting ready. A quick double tap starts just one recording.

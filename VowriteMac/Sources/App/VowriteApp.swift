@@ -11,6 +11,7 @@ struct VowriteApp: App {
     init() {
         // Configuration compatibility migrations must finish before AppState
         // creates services that read APIConfig.
+        ModeManager.seedMacScenes(in: VowriteStorage.defaults)
         MiniMaxMigration.runIfNeeded()
         MiniMaxOAuthPurge.runIfNeeded()
         APIConfigMigration.runIfNeeded()

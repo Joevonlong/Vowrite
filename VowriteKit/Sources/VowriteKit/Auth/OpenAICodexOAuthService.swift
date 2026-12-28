@@ -149,6 +149,12 @@ public enum OpenAICodexOAuthService {
 
     @discardableResult
     public static func refresh(refreshToken: String) async -> Bool {
+        let (session, token) = OAuthTokenStore.pending.snapshot { OAuthTokenStore.load(for: "openai") }
+        guard token?.refreshToken == refreshToken else { return false }
+        return await refresh(refreshToken: refreshToken, session: session)
+    }
+
+    static func refresh(refreshToken: String, session: UUID) async -> Bool {
         guard let url = URL(string: tokenEndpoint) else { return false }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -179,7 +185,7 @@ public enum OpenAICodexOAuthService {
                 email: stored?.email,
                 baseURL: nil
             )
-            return OAuthTokenStore.save(newToken, for: "openai")
+            return OAuthTokenStore.pending.persist(newToken, session: session, save: OAuthTokenStore.writeRefresh)
         }
 
         // Decode failed — only delete the token when the server explicitly says
@@ -188,7 +194,7 @@ public enum OpenAICodexOAuthService {
         // next refresh attempt can retry instead of forcing a silent re-auth.
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if OAuthErrorClassifier.shouldInvalidateToken(status: status, body: data) {
-            OAuthTokenStore.delete(for: "openai")
+            OAuthTokenStore.pending.clear(session: session) { OAuthTokenStore.remove("openai") }
         }
         return false
     }

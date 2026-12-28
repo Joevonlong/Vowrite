@@ -11,6 +11,7 @@ struct OpenAICodexOAuthSection: View {
     @State private var isAuthenticating = false
     @State private var authError: String?
 
+    @State private var warning = OAuthTokenStore.loginWarning
     private var hasOAuth: Bool { KeyVault.hasValidOAuthToken(for: .openai) }
     private var isOAuthMode: Bool { KeyVault.preferredAuthMethod(for: .openai) == "oauth" }
     private var storedToken: OAuthToken? { OAuthTokenStore.load(for: "openai") }
@@ -21,6 +22,12 @@ struct OpenAICodexOAuthSection: View {
             Text(interfaceText("用 ChatGPT Plus 或 Pro 订阅登录。", "Connect with your ChatGPT Plus or Pro subscription."))
                 .font(.system(size: 13))
                 .foregroundStyle(VW.Colors.Text.secondary)
+                .onReceive(NotificationCenter.default.publisher(for: OAuthTokenStore.loginChanged).receive(on: RunLoop.main)) { _ in
+                    warning = OAuthTokenStore.loginWarning
+                }
+            if isOAuthMode, let warning, OAuthTokenStore.loginWarning != nil {
+                Text(warning).foregroundStyle(VW.Colors.Status.warning)
+            }
             if isOAuthMode && hasOAuth {
                 // Active OAuth session
                 HStack(spacing: VW.Spacing.md) {

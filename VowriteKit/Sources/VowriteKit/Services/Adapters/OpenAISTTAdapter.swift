@@ -31,7 +31,11 @@ struct OpenAISTTAdapter: STTAdapter {
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         }
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        #if os(macOS)
+        request.timeoutInterval = TimeInterval(DictationWait.recognitionCap)
+        #else
         request.timeoutInterval = 60
+        #endif
         provider.applyHeaders(to: &request)
 
         let audioData = try Data(contentsOf: audioURL)

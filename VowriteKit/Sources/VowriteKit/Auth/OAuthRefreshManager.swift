@@ -39,8 +39,12 @@ public actor OAuthRefreshManager {
     /// Concurrent calls for the same providerID join the single in-flight Task —
     /// only one HTTP refresh request is ever sent per expiry cycle.
     public func refreshIfNeeded(for providerID: String) async {
+        if providerID == "openai", OAuthTokenStore.pending.retry(OAuthTokenStore.writeRefresh) {
+            NotificationCenter.default.post(name: OAuthTokenStore.loginChanged, object: nil)
+        }
         // Fast path: token is fresh or has no refresh token — no work needed.
-        guard let token = OAuthTokenStore.load(for: providerID),
+        let (session, token) = OAuthTokenStore.pending.snapshot { OAuthTokenStore.load(for: providerID) }
+        guard let token,
               let refreshToken = token.refreshToken,
               token.expiresWithin(minutes: refreshThreshold(for: providerID)) else { return }
 
@@ -52,7 +56,7 @@ public actor OAuthRefreshManager {
 
         // We are the first caller — create the task and register it.
         let task = Task<Void, Never> {
-            await self.performRefresh(providerID: providerID, refreshToken: refreshToken)
+            await self.performRefresh(providerID: providerID, refreshToken: refreshToken, session: session)
         }
         inFlightTasks[providerID] = task
 
@@ -63,12 +67,15 @@ public actor OAuthRefreshManager {
 
     // MARK: - Private
 
-    private func performRefresh(providerID: String, refreshToken: String) async {
+    private func performRefresh(providerID: String, refreshToken: String, session: UUID) async {
         switch providerID {
         case "kimi":
             await KimiCodeOAuthService.refresh(refreshToken: refreshToken)
         case "openai":
-            await OpenAICodexOAuthService.refresh(refreshToken: refreshToken)
+            let saved = await OpenAICodexOAuthService.refresh(refreshToken: refreshToken, session: session)
+            if !saved && OAuthTokenStore.loginWarning != nil {
+                NotificationCenter.default.post(name: OAuthTokenStore.loginChanged, object: nil)
+            }
         default:
             break
         }

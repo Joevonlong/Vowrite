@@ -23,6 +23,8 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 
 ### Changed
 
+- New Mac installations start Chat at Light and Clean, Email, Note and Code Comment at Smooth. Command keeps its template variables. Existing scenes keep their previous behavior.
+
 - First launch now opens setup directly.
 - Improved Mac keyboard navigation, microphone status, onboarding, settings and recording overlay clarity.
 - General settings can reopen the first-run guide; the Chinese interface now includes the missing scene names and recording overlay text.
@@ -34,6 +36,13 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 - **New default hotkeys**: Dictation now defaults to ⌃⇧Space and Translate to ⌃⌥⇧Space. The previous ⌥Space default collided with the Claude and ChatGPT desktop apps, so Vowrite never received it. Hotkeys you have customized are kept; you can rebind either one in Settings → General → Keyboard Shortcuts.
 
 ### Fixed
+
+- Transcription retries now use the original recording even if a failed request removed its upload. Short replies can still be checked against the audio.
+- Mac transcription requests through the OpenAI-compatible audio endpoint now allow up to three minutes for long recordings.
+
+- If Keychain cannot save a refreshed ChatGPT login, keep it in memory, show a warning and retry saving on the next credential check.
+
+- Hide internal CADefaultDeviceAggregate inputs in the menu and microphone settings. User-created aggregate inputs remain available.
 
 - Starting without a microphone now shows a message, so you can reconnect and try again without restarting. If the microphone disconnects while recording, Vowrite transcribes what it captured and lets you know.
 - **Microphone selection now controls recording**: If the selected microphone is unplugged or unavailable, Vowrite uses the system default and reports the fallback in the menu. The microphone list can also switch back to System default.

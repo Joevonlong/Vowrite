@@ -44,16 +44,72 @@ public struct OAuthToken: Codable {
     }
 }
 
+// Keep a rotated login in memory only until Keychain becomes writable again.
+final class PendingLogin {
+    private let lock = NSLock()
+    private var value: OAuthToken?
+    private var generation = UUID()
+    var token: OAuthToken? { lock.withLock { value } }
+    var session: UUID { lock.withLock { generation } }
+
+    func snapshot(_ load: () -> OAuthToken?) -> (UUID, OAuthToken?) {
+        let beforeRead = session
+        return (beforeRead, load())
+    }
+
+    func persist(_ token: OAuthToken, session: UUID? = nil, save: (OAuthToken) -> Bool) -> Bool {
+        lock.withLock {
+            guard session == nil || generation == session else { return false }
+            let saved = save(token)
+            value = saved ? nil : token
+            return saved
+        }
+    }
+
+    func retry(_ save: (OAuthToken) -> Bool) -> Bool {
+        lock.withLock {
+            guard let value, save(value) else { return false }
+            self.value = nil
+            return true
+        }
+    }
+
+    @discardableResult
+    func clear(session: UUID? = nil, keepOnFailure: Bool = false, replacing: () -> Bool = { true }) -> Bool {
+        lock.withLock {
+            guard session == nil || generation == session else { return false }
+            let success = replacing()
+            if !success && keepOnFailure { return false }
+            value = nil
+            generation = UUID()
+            return success
+        }
+    }
+}
+
 // MARK: - OAuthTokenStore
 
 public enum OAuthTokenStore {
+
+    static let pending = PendingLogin()
+    public static let loginChanged = Notification.Name("VowriteChatGPTLoginChanged")
+    public static var loginWarning: String? {
+        guard pending.token != nil else { return nil }
+        return interfaceText("ChatGPT 登录信息未存入钥匙串。退出应用后可能需要重新登录。",
+                             "Couldn’t save your ChatGPT sign-in to Keychain. You may need to sign in again after quitting.")
+    }
+
+    static func writeRefresh(_ token: OAuthToken) -> Bool {
+        save(token, for: "openai", service: service, update: SecItemUpdate)
+    }
 
     private static let service = "com.vowrite.oauth"
 
     /// Saves an OAuth token for a provider. Overwrites any existing token.
     @discardableResult
     public static func save(_ token: OAuthToken, for providerID: String) -> Bool {
-        save(token, for: providerID, service: service, update: SecItemUpdate)
+        if providerID == "openai" { return pending.clear(keepOnFailure: true) { writeRefresh(token) } }
+        return save(token, for: providerID, service: service, update: SecItemUpdate)
     }
 
     static func save(_ token: OAuthToken, for providerID: String, service: String,
@@ -77,6 +133,7 @@ public enum OAuthTokenStore {
 
     /// Loads the stored OAuth token for a provider. Returns nil if none exists.
     public static func load(for providerID: String) -> OAuthToken? {
+        if providerID == "openai", let token = pending.token { return token }
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -100,6 +157,11 @@ public enum OAuthTokenStore {
     /// Deletes the stored OAuth token for a provider.
     @discardableResult
     public static func delete(for providerID: String) -> Bool {
+        if providerID == "openai" { return pending.clear { remove(providerID) } }
+        return remove(providerID)
+    }
+
+    static func remove(_ providerID: String) -> Bool {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -108,6 +170,7 @@ public enum OAuthTokenStore {
         #if os(iOS)
         query[kSecAttrAccessGroup as String] = "C2H6PL267S.com.vowrite.shared"
         #endif
-        return SecItemDelete(query as CFDictionary) == errSecSuccess
+        let status = SecItemDelete(query as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 }

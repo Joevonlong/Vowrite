@@ -63,3 +63,11 @@ extension MacFixUITests {
         XCTAssertEqual(state.sessionModeTitle, "Email")
     }
 }
+
+extension MacFixUITests {
+    func testReleaseMicrophoneFilter() {
+        XCTAssertFalse(MicrophoneFallback.visible("CADefaultDeviceAggregate-123"))
+        XCTAssertTrue(MicrophoneFallback.visible("com.apple.audio.aggregate-123"))
+        XCTAssertTrue(MicrophoneFallback.visible("USB-CADefaultDeviceAggregate-123"))
+    }
+}
