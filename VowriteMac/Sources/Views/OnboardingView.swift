@@ -32,8 +32,7 @@ struct OnboardingView: View {
                     case 0:
                         Text(interfaceText("说话代替打字", "Speak instead of typing")).font(.title.bold())
                         Text(interfaceText("在任何 App 里按快捷键，说完文字就出现在光标处。", "Press the shortcut in any app. Your words appear at the cursor."))
-                        Text(shortcut).font(.largeTitle.monospaced()).padding(VW.Spacing.section)
-                            .background(VW.Colors.Surface.panel, in: RoundedRectangle(cornerRadius: VW.Radius.panel))
+                        HotkeyRecorderButton(translate: false)
                         LanguageContent().setupPanel()
                     case 1:
                         Text(interfaceText("允许两项权限", "Allow two permissions")).font(.title.bold())

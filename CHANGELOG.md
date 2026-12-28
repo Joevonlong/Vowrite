@@ -34,9 +34,13 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 
 - The app and installer now show a cream V and coral speech bubble on deep navy. The idle menu bar uses an adaptive monochrome version at 16 points. Recording, processing, and error indicators retain their existing status symbols.
 - Reduced the classic recording bar's compact and normal sizes, including its controls and waveform. All five indicator styles remain available in General settings, with bar size alongside the style picker; changing either immediately updates an active overlay without moving its bottom-center anchor.
-- **New default hotkeys**: Dictation now defaults to ⌃⇧Space and Translate to ⌃⌥⇧Space. The previous ⌥Space default collided with the Claude and ChatGPT desktop apps, so Vowrite never received it. Hotkeys you have customized are kept; you can rebind either one in Settings → General → Keyboard Shortcuts.
+- **New default hotkeys**: Dictation now defaults to ⌃⇧Space and Translate to ⌃⌥⇧Space. The previous ⌥Space default collided with the Claude and ChatGPT desktop apps, so Vowrite never received it. Hotkeys you have customized are kept; you can rebind either one in Settings → Recording → Keyboard Shortcuts.
 
 ### Fixed
+
+- Change or reset either Mac shortcut in Recording settings, or change Dictate during setup. The recorder explains unavailable shortcuts and keeps the previous binding on conflict.
+
+- Press Translate again to finish translating, or release it in Hold to Talk mode. Holding a shortcut no longer triggers repeated actions.
 
 - Deepgram handles invalid URLs and cleans up failed recordings, and iFlytek stops waiting for missing final results.
 - Deepgram now allows up to three minutes for long recordings.

@@ -2,15 +2,14 @@ import VowriteKit
 import SwiftUI
 import AppKit
 import Carbon.HIToolbox
-
-// MARK: - Hotkey Recorder Button (opens a capture panel)
+import Combine
 
 struct HotkeyRecorderButton: View {
-    let currentKeyCode: UInt32
-    let currentModifiers: UInt32
-    let onSave: (UInt32, UInt32) -> Void
-
-    @State private var isShowingPanel = false
+    @EnvironmentObject private var appState: AppState
+    let translate: Bool
+    private var manager: MacHotkeyManager { appState.hotkeyManager }
+    private var currentKeyCode: UInt32 { translate ? manager.translateKeyCode : manager.keyCode }
+    private var currentModifiers: UInt32 { translate ? manager.translateModifiers : manager.modifiers }
 
     var body: some View {
         Button {
@@ -29,13 +28,20 @@ struct HotkeyRecorderButton: View {
                 )
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(interfaceText("录制快捷键", "Record shortcut"))
+        .help(interfaceText("点击更改快捷键", "Click to change shortcut"))
+        .accessibilityLabel(translate
+            ? interfaceText("翻译快捷键", "Translate shortcut")
+            : interfaceText("听写快捷键", "Dictate shortcut"))
         .accessibilityValue(HotkeyDisplay.string(keyCode: currentKeyCode, modifiers: currentModifiers))
     }
 
     private func showCapturePanel() {
-        let panel = HotkeyCapturePanel(currentKeyCode: currentKeyCode, currentModifiers: currentModifiers) { code, mods in
-            onSave(code, mods)
+        let panel = HotkeyCapturePanel(translate: translate) { code, mods in
+            if let conflict = manager.assign(code, mods, translate: translate) {
+                showHotkeyConflictAlert(against: conflict)
+            } else {
+                appState.objectWillChange.send()
+            }
         }
         panel.showCapture()
     }
@@ -45,12 +51,13 @@ struct HotkeyRecorderButton: View {
 
 final class HotkeyCapturePanel: NSPanel {
     private let captureView: HotkeyCaptureView
-    private var onComplete: ((UInt32, UInt32) -> Void)?
+    private static var active: HotkeyCapturePanel?
+    private var keyMonitor: Any?
+    private var activationObservers = Set<AnyCancellable>()
 
-    init(currentKeyCode: UInt32, currentModifiers: UInt32, onComplete: @escaping (UInt32, UInt32) -> Void) {
-        self.onComplete = onComplete
+    init(translate: Bool, onComplete: @escaping (UInt32, UInt32) -> Void) {
 
-        let viewFrame = NSRect(x: 0, y: 0, width: 400, height: 190)
+        let viewFrame = NSRect(x: 0, y: 0, width: 440, height: 220)
         self.captureView = HotkeyCaptureView(frame: viewFrame)
 
         super.init(
@@ -60,7 +67,9 @@ final class HotkeyCapturePanel: NSPanel {
             defer: false
         )
 
-        self.title = interfaceText("录制快捷键", "Record Shortcut")
+        self.title = translate
+            ? interfaceText("翻译快捷键", "Translate shortcut")
+            : interfaceText("听写快捷键", "Dictate shortcut")
         let appearanceMode = AppearanceMode(rawValue: UserDefaults.standard.string(forKey: "appearanceMode") ?? "System") ?? .system
         switch appearanceMode {
         case .system: self.appearance = nil
@@ -75,8 +84,13 @@ final class HotkeyCapturePanel: NSPanel {
         self.hidesOnDeactivate = false
 
         captureView.onCapture = { [weak self] code, mods in
-            self?.close()
+            guard let self, self === Self.active else { return }
+            self.close()
             onComplete(code, mods)
+        }
+        captureView.onReset = { [weak self] in
+            let (code, mods) = MacHotkeyManager.defaultShortcut(translate: translate)
+            self?.captureView.onCapture?(code, mods)
         }
         captureView.onCancel = { [weak self] in
             self?.close()
@@ -84,21 +98,47 @@ final class HotkeyCapturePanel: NSPanel {
     }
 
     func showCapture() {
+        Self.active?.close()
+        Self.active = self
         center()
-        makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        // Make the captureView first responder so it gets keyDown
+        makeKeyAndOrderFront(nil)
         makeFirstResponder(captureView)
+        // Status and hotkey capture follow the app, not this panel: any Vowrite window's keys count.
+        for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
+            NotificationCenter.default.publisher(for: name).sink { [weak self] note in
+                self?.listen(note.name == NSApplication.didBecomeActiveNotification)
+            }.store(in: &activationObservers)
+        }
+        listen(NSApp.isActive)
+        // Every key sent to this app is recorded, before a field editor or input method.
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
+            guard let self, self === Self.active else { return event }
+            if event.type == .flagsChanged {
+                self.captureView.showModifiers(event.modifierFlags)
+                return event
+            }
+            self.captureView.keyDown(with: event)
+            return nil
+        }
     }
 
-    override func becomeKey() {
-        super.becomeKey()
-        MacHotkeyManager.capture = captureView.onCapture
+    override func close() {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+        activationObservers.removeAll()
+        if Self.active === self {
+            MacHotkeyManager.capture = nil
+            Self.active = nil
+        }
+        super.close()
     }
 
-    override func resignKey() {
-        MacHotkeyManager.capture = nil
-        super.resignKey()
+    private func listen(_ appIsActive: Bool) {
+        MacHotkeyManager.capture = appIsActive ? captureView.onCapture : nil
+        if appIsActive { captureView.showWaiting() } else { captureView.showInterruption() }
     }
 
     override var canBecomeKey: Bool { true }
@@ -110,11 +150,35 @@ final class HotkeyCapturePanel: NSPanel {
 final class HotkeyCaptureView: NSView {
     var onCapture: ((UInt32, UInt32) -> Void)?
     var onCancel: (() -> Void)?
+    var onReset: (() -> Void)?
 
     private let label = NSTextField(labelWithString: "")
     private let sublabel = NSTextField(labelWithString: "")
     private let currentLabel = NSTextField(labelWithString: "")
-    private let cancelButton = NSButton()
+    @objc private func reset() { onReset?() }
+    @objc private func cancel() { onCancel?() }
+
+    func showWaiting() {
+        currentLabel.stringValue = interfaceText("等待按键…", "Waiting for your shortcut…")
+        currentLabel.textColor = .secondaryLabelColor
+    }
+
+    func showInterruption() {
+        currentLabel.stringValue = interfaceText("点这里再按键", "Click here, then press your shortcut.")
+        currentLabel.textColor = .secondaryLabelColor
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+        window?.makeFirstResponder(self)
+    }
+
+    func showModifiers(_ flags: NSEvent.ModifierFlags) {
+        let modifiers = carbonModifiers(flags)
+        showWaiting()
+        if modifiers != 0 { currentLabel.stringValue = HotkeyDisplay.modifierString(modifiers) }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -140,11 +204,14 @@ final class HotkeyCaptureView: NSView {
         addSubview(label)
 
         // Sub instruction
-        sublabel.stringValue = interfaceText("同时按住修饰键（⌘⌥⌃⇧）和另一个键\n按 Esc 取消", "Use a modifier key (⌘⌥⌃⇧) + another key\nPress Esc to cancel")
+        sublabel.stringValue = interfaceText(
+            "请加上 ⌘、⌥ 或 ⌃。按 Esc 取消。\n没有反应？macOS 或其他应用可能已占用这个组合。",
+            "Include ⌘, ⌥ or ⌃. Press Esc to cancel.\nNo response? macOS or another app may use these keys.")
+        sublabel.lineBreakMode = .byWordWrapping
         sublabel.font = .systemFont(ofSize: 14)
         sublabel.textColor = .secondaryLabelColor
         sublabel.alignment = .center
-        sublabel.maximumNumberOfLines = 2
+        sublabel.maximumNumberOfLines = 3
         sublabel.isEditable = false
         sublabel.isBezeled = false
         sublabel.drawsBackground = false
@@ -152,9 +219,8 @@ final class HotkeyCaptureView: NSView {
         addSubview(sublabel)
 
         // Waiting indicator
-        currentLabel.stringValue = interfaceText("等待按键…", "Waiting for your shortcut…")
+        showWaiting()
         currentLabel.font = .systemFont(ofSize: 14, weight: .medium)
-        currentLabel.textColor = .secondaryLabelColor
         currentLabel.alignment = .center
         currentLabel.isEditable = false
         currentLabel.isBezeled = false
@@ -162,7 +228,16 @@ final class HotkeyCaptureView: NSView {
         currentLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(currentLabel)
 
+        let actions = NSStackView(views: [
+            NSButton(title: interfaceText("恢复默认", "Restore default"), target: self, action: #selector(reset)),
+            NSButton(title: interfaceText("取消", "Cancel"), target: self, action: #selector(cancel))
+        ])
+        actions.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(actions)
         NSLayoutConstraint.activate([
+            actions.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+            actions.centerXAnchor.constraint(equalTo: centerXAnchor),
+            sublabel.widthAnchor.constraint(equalTo: widthAnchor, constant: -32),
             label.centerXAnchor.constraint(equalTo: centerXAnchor),
             label.topAnchor.constraint(equalTo: topAnchor, constant: 24),
             label.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 16),
@@ -180,6 +255,7 @@ final class HotkeyCaptureView: NSView {
     override func becomeFirstResponder() -> Bool { true }
 
     override func keyDown(with event: NSEvent) {
+        guard !event.isARepeat else { return }
         let code = UInt32(event.keyCode)
 
         // Escape = cancel
@@ -196,23 +272,27 @@ final class HotkeyCaptureView: NSView {
 
         // Must have at least one modifier
         guard flags.contains(.command) || flags.contains(.option) ||
-              flags.contains(.control) || flags.contains(.shift) else {
-            currentLabel.stringValue = interfaceText("请加上修饰键", "Include a modifier key")
+              flags.contains(.control) else {
+            currentLabel.stringValue = interfaceText("请加上 ⌘、⌥ 或 ⌃", "Include ⌘, ⌥ or ⌃")
             currentLabel.textColor = .systemRed
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                self?.currentLabel.stringValue = interfaceText("等待按键…", "Waiting for your shortcut…")
-                self?.currentLabel.textColor = .secondaryLabelColor
+                guard let self, self.currentLabel.textColor == .systemRed else { return }
+                self.showWaiting()
             }
             return
         }
 
+        onCapture?(code, carbonModifiers(flags))
+    }
+
+    private func carbonModifiers(_ flags: NSEvent.ModifierFlags) -> UInt32 {
         var carbonMods: UInt32 = 0
         if flags.contains(.command) { carbonMods |= UInt32(cmdKey) }
         if flags.contains(.option) { carbonMods |= UInt32(optionKey) }
         if flags.contains(.control) { carbonMods |= UInt32(controlKey) }
         if flags.contains(.shift) { carbonMods |= UInt32(shiftKey) }
 
-        onCapture?(code, carbonMods)
+        return carbonMods
     }
 
     // Prevent the "bonk" system sound for unhandled keys
@@ -226,12 +306,15 @@ final class HotkeyCaptureView: NSView {
 
 enum HotkeyDisplay {
     static func string(keyCode: UInt32, modifiers: UInt32) -> String {
+        modifierString(modifiers) + keyName(for: keyCode)
+    }
+
+    static func modifierString(_ modifiers: UInt32) -> String {
         var parts: [String] = []
         if modifiers & UInt32(controlKey) != 0 { parts.append("⌃") }
         if modifiers & UInt32(optionKey) != 0 { parts.append("⌥") }
         if modifiers & UInt32(shiftKey) != 0 { parts.append("⇧") }
         if modifiers & UInt32(cmdKey) != 0 { parts.append("⌘") }
-        parts.append(keyName(for: keyCode))
         return parts.joined()
     }
 

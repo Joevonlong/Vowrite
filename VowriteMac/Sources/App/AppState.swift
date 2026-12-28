@@ -142,12 +142,9 @@ final class AppState: ObservableObject {
             self.toggleRecording()
         }
         // F-018: Push to Talk — release stops recording
-        hotkeyManager.onPushToTalkRelease = { [weak self] in
-            Task { @MainActor in
-                if self?.state == .recording {
-                    self?.stopRecording()
-                }
-            }
+        hotkeyManager.onPushToTalkRelease = { [weak self] translate in
+            guard let self, self.isRecording, !translate || self.engine.isInTranslateSession else { return }
+            self.stopRecording()
         }
         // F-018: Mode switching via ⌃1-⌃9
         // F-081: this is a manual Mode switch — note it so a per-app mapping
@@ -159,12 +156,12 @@ final class AppState: ObservableObject {
                 PerAppModeManager.shared.noteManualModeSwitch()
             }
         }
-        // F-063: Translate hotkey — start recording in Translate mode (oneshot
-        // session override). Ignored if a recording is already in progress so
-        // it can't accidentally clobber an active normal-dictation session.
+        // A translation press must never interrupt ordinary dictation.
         hotkeyManager.onTranslateToggle = { [weak self] in
-            Task { @MainActor in
-                guard let self, self.engine.acceptRecordingShortcut() else { return }
+            guard let self, self.engine.acceptRecordingShortcut() else { return }
+            if self.isRecording {
+                if self.engine.isInTranslateSession { self.stopRecording() }
+            } else {
                 self.translate()
             }
         }

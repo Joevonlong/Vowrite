@@ -53,25 +53,11 @@ struct RecordingPageView: View {
             SettingsSection(icon: "keyboard", title: interfaceText("快捷键", "Keyboard Shortcuts"), rows: true) {
                 VStack(spacing: 0) {
                     SettingsRow(title: interfaceText("听写", "Dictate"), description: "") {
-                        HotkeyRecorderButton(
-                            currentKeyCode: appState.hotkeyManager.keyCode,
-                            currentModifiers: appState.hotkeyManager.modifiers
-                        ) { code, mods in
-                            if let conflict = appState.hotkeyManager.assign(code, mods, translate: false) {
-                                showHotkeyConflictAlert(against: conflict)
-                            } else { revision += 1 }
-                        }.accessibilityLabel(interfaceText("听写快捷键", "Dictate shortcut"))
+                        HotkeyRecorderButton(translate: false)
                     }
                     // F-063: Dedicated translate hotkey row
                     SettingsRow(title: interfaceText("翻译", "Translate"), description: interfaceText("译成", "Into ") + ModeManager.shared.settingsTarget.settingsName) {
-                        HotkeyRecorderButton(
-                            currentKeyCode: appState.hotkeyManager.translateKeyCode,
-                            currentModifiers: appState.hotkeyManager.translateModifiers
-                        ) { code, mods in
-                            if let conflict = appState.hotkeyManager.assign(code, mods, translate: true) {
-                                showHotkeyConflictAlert(against: conflict)
-                            } else { revision += 1 }
-                        }.accessibilityLabel(interfaceText("翻译快捷键", "Translate shortcut"))
+                        HotkeyRecorderButton(translate: true)
                     }
                     SettingsRow(title: interfaceText("按住说话，松开结束", "Hold to talk, release to stop"), description: "") {
                         Toggle(interfaceText("按住说话", "Hold to talk"), isOn: Binding(
@@ -115,7 +101,7 @@ struct RecordingPageView: View {
 
 // F-063: Reject hotkey assignments that collide with another existing shortcut.
 @MainActor
-fileprivate func showHotkeyConflictAlert(against conflict: MacHotkeyManager.Conflict) {
+func showHotkeyConflictAlert(against conflict: MacHotkeyManager.Conflict) {
     let otherName = switch conflict {
     case .scene: interfaceText("切换场景（⌃1–9）", "scene switching (⌃1–9)")
     case .dictate: interfaceText("听写", "Dictate")
@@ -124,7 +110,9 @@ fileprivate func showHotkeyConflictAlert(against conflict: MacHotkeyManager.Conf
     }
     let alert = NSAlert()
     alert.messageText = interfaceText("快捷键已被占用", "Shortcut already in use")
-    alert.informativeText = interfaceText("这个组合已用于\(otherName)，请换一个。", "Already assigned to \(otherName). Choose another shortcut.")
+    alert.informativeText = interfaceText(
+        "这个组合已用于「\(otherName)」。原快捷键未改变，请换一个组合。",
+        "Already used by \(otherName). Your shortcut is unchanged. Choose another combination.")
     alert.alertStyle = .warning
     alert.addButton(withTitle: interfaceText("好", "OK"))
     alert.runModal()

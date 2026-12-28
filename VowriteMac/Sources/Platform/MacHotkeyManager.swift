@@ -25,6 +25,10 @@ final class MacHotkeyManager: HotkeyProvider {
     private static let defaultTranslateKeyCode: UInt32 = UInt32(kVK_Space)
     private static let defaultTranslateModifiers: UInt32 = UInt32(controlKey | optionKey | shiftKey)
 
+    static func defaultShortcut(translate: Bool) -> (UInt32, UInt32) {
+        translate ? (defaultTranslateKeyCode, defaultTranslateModifiers) : (defaultKeyCode, defaultModifiers)
+    }
+
     // UserDefaults keys
     private static let keyCodeKey = "hotkeyKeyCode"
     private static let modifiersKey = "hotkeyModifiers"
@@ -106,7 +110,8 @@ final class MacHotkeyManager: HotkeyProvider {
     private var escapeRef: EventHotKeyRef?
     private var chordRef: EventHotKeyRef?
     private var cancelID: UInt32 = 200
-    private var dictateHeld = false
+    private var held = Set<UInt32>()
+    private var captured = Set<UInt32>()
     var chordRegistered: Bool { chordRef != nil }
     private var heldCancel: UInt32?
     private var requestedEscape = false
@@ -122,6 +127,8 @@ final class MacHotkeyManager: HotkeyProvider {
                     guard let self else { return }
                     if name == off {
                         self.suspended.insert(off)
+                        self.held.removeAll()
+                        self.captured.removeAll()
                         self.heldCancel = nil // key-up can be lost when the session changes
                     } else { self.suspended.remove(off) }
                     self.refreshCancellation()
@@ -175,18 +182,25 @@ final class MacHotkeyManager: HotkeyProvider {
 
                     let kind = Int(GetEventKind(event))
 
-                    if kind == kEventHotKeyPressed, hotkeyID.signature == 0x564F5841,
-                       let manager = MacHotkeyManager.shared, let capture = MacHotkeyManager.capture {
-                        switch hotkeyID.id {
+                    guard hotkeyID.signature == 0x564F5841, let manager = MacHotkeyManager.shared else {
+                        return OSStatus(eventNotHandledErr)
+                    }
+                    let id = hotkeyID.id
+                    if kind == kEventHotKeyReleased {
+                        if manager.captured.remove(id) != nil { return noErr }
+                    } else if manager.captured.contains(id) {
+                        return noErr
+                    } else if let capture = MacHotkeyManager.capture {
+                        manager.captured.insert(id)
+                        switch id {
                         case 1: capture(manager.keyCode, manager.modifiers)
                         case 2: capture(manager.translateKeyCode, manager.translateModifiers)
-                        case 100...108: capture(MacHotkeyManager.sceneKeys[Int(hotkeyID.id - 100)], UInt32(controlKey))
+                        case 100...108: capture(MacHotkeyManager.sceneKeys[Int(id - 100)], UInt32(controlKey))
                         default: break
                         }
                         return noErr
                     }
-                    if let manager = MacHotkeyManager.shared, hotkeyID.signature == 0x564F5841,
-                       hotkeyID.id == manager.cancelID || hotkeyID.id == manager.cancelID + 1 {
+                    if id == manager.cancelID || id == manager.cancelID + 1 {
                         if kind == kEventHotKeyPressed, manager.heldCancel == nil {
                             manager.heldCancel = hotkeyID.id
                             manager.cancelWait?()
@@ -194,24 +208,12 @@ final class MacHotkeyManager: HotkeyProvider {
                             manager.heldCancel = nil
                             manager.refreshCancellation()
                         }
-                    } else if hotkeyID.id == 1 {
-                        // Main recording hotkey
+                    } else if id == 1 || id == 2 {
                         if kind == kEventHotKeyPressed {
-                            guard let manager = MacHotkeyManager.shared, !manager.dictateHeld else { return noErr }
-                            manager.dictateHeld = true
-                            manager.onToggle?()
-                        } else if kind == kEventHotKeyReleased {
-                            guard MacHotkeyManager.shared?.dictateHeld == true else { return noErr }
-                            MacHotkeyManager.shared?.dictateHeld = false
-                            // Push to Talk: release stops recording
-                            if MacHotkeyManager.shared?.pushToTalkEnabled == true {
-                                MacHotkeyManager.shared?.onPushToTalkRelease?()
-                            }
-                        }
-                    } else if hotkeyID.id == 2 {
-                        // F-063: Translate hotkey (toggle-only; release ignored in v1)
-                        if kind == kEventHotKeyPressed {
-                            MacHotkeyManager.shared?.onTranslateToggle?()
+                            guard manager.held.insert(id).inserted else { return noErr }
+                            if id == 1 { manager.onToggle?() } else { manager.onTranslateToggle?() }
+                        } else if manager.held.remove(id) != nil, manager.pushToTalkEnabled {
+                            manager.onPushToTalkRelease?(id == 2)
                         }
                     } else if hotkeyID.id >= 100 && hotkeyID.id < 110, kind == kEventHotKeyPressed {
                         // Mode switch hotkeys (⌃1 through ⌃9)
@@ -231,7 +233,7 @@ final class MacHotkeyManager: HotkeyProvider {
     }
 
     /// Callback for Push to Talk release
-    var onPushToTalkRelease: (() -> Void)?
+    var onPushToTalkRelease: ((_ translate: Bool) -> Void)?
 
     enum Conflict { case scene, dictate, translate, system }
 
@@ -270,7 +272,7 @@ final class MacHotkeyManager: HotkeyProvider {
     }
 
     private func unregisterHotKey() {
-        dictateHeld = false
+        held.remove(1)
         if let ref = hotkeyRef {
             UnregisterEventHotKey(ref)
             hotkeyRef = nil
@@ -288,6 +290,7 @@ final class MacHotkeyManager: HotkeyProvider {
     }
 
     private func unregisterTranslateHotKey() {
+        held.remove(2)
         if let ref = translateHotkeyRef {
             UnregisterEventHotKey(ref)
             translateHotkeyRef = nil
@@ -321,6 +324,7 @@ final class MacHotkeyManager: HotkeyProvider {
     }
 
     func unregister() {
+        captured.removeAll()
         heldCancel = nil
         _ = setCancellation(escape: false, handler: nil)
         unregisterHotKey()
