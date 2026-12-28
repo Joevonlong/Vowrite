@@ -1,36 +1,77 @@
 import SwiftUI
 import UIKit
+import VowriteKit
 
-struct VoiceBottomRow: View {
+/// The keys around the microphone. Every screen keeps the globe, so the user can always leave.
+struct VoiceKeys: View {
     @ObservedObject var state: KeyboardState
+    let showsScene: Bool
+    @State private var showModes = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            GlobeKeyButton(inputViewController: state.viewController)
-                .frame(width: 44, height: 44)
-                .accessibilityLabel("Next keyboard")
-            Button { state.insertReturn() } label: {
-                Text("Return")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(KeyboardTheme.titleColor)
-                    .frame(width: 168, height: 48)
-                    .background(Capsule().fill(KeyboardTheme.keyFill))
+        VStack(spacing: 10) {
+            Spacer(minLength: 0)
+            HStack {
+                GlobeKey(state: state)
+                Spacer()
+                VoiceDeleteButton(state: state).frame(width: 48, height: 48)
             }
-            Menu {
-                Button("Space") { state.insertText(" ") }
-                Button("Delete Word", role: .destructive) { state.bulkDelete(tier: .word) }
-                Button("Delete Line", role: .destructive) { state.bulkDelete(tier: .line) }
-                Button("Delete Paragraph", role: .destructive) { state.bulkDelete(tier: .paragraph) }
-                Button("Delete All", role: .destructive) { state.bulkDelete(tier: .all) }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.title3)
-                    .frame(width: 44, height: 44)
+            .zIndex(1) // The delete popup opens above the row's own bounds.
+            HStack(spacing: 8) {
+                if showsScene {
+                    Button { showModes = true } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "pencil").font(.body.weight(.medium))
+                            Text(state.currentMode.name).lineLimit(1)
+                            Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                        }
+                        .font(.subheadline)
+                        .keyCap()
+                    }
+                    .popover(isPresented: $showModes) {
+                        ModePopover(state: state, isPresented: $showModes)
+                    }
+                    .accessibilityLabel(tr("当前场景：\(state.currentMode.name)", "Scene: \(state.currentMode.name)"))
+                    .accessibilityHint(tr("点按更换", "Tap to change"))
+                }
+                Button { state.insertReturn() } label: {
+                    Text(tr("换行", "return")).font(.subheadline.weight(.medium)).keyCap(fills: true)
+                }
+                Button { state.insertText("@") } label: {
+                    Image(systemName: "at").font(.body.weight(.medium)).frame(width: 20).keyCap()
+                }
+                .accessibilityLabel("@")
             }
-            .accessibilityLabel("Text editing actions")
+            .buttonStyle(KeyStyle())
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 56)
+        .padding(12)
+    }
+}
+
+struct GlobeKey: View {
+    let state: KeyboardState
+
+    var body: some View {
+        GlobeKeyButton(inputViewController: state.viewController)
+            .frame(width: 48, height: 48)
+            .accessibilityLabel(tr("下一个键盘", "Next keyboard"))
+    }
+}
+
+struct KeyStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.brightness(configuration.isPressed ? -0.08 : 0)
+    }
+}
+
+extension View {
+    /// The capsule every key of the voice panel sits on.
+    func keyCap(fills: Bool = false) -> some View {
+        foregroundStyle(VW.Colors.Text.primary)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: fills ? .infinity : nil, minHeight: 48, maxHeight: 48)
+            .background(VW.Colors.Key.fill, in: Capsule())
+            .contentShape(Capsule())
     }
 }
 
@@ -39,6 +80,7 @@ struct VoiceBottomRow: View {
 struct VoiceDeleteButton: View {
     @ObservedObject var state: KeyboardState
 
+    @GestureState private var touching = false
     @State private var pressActive = false
     @State private var pressStartedAt: Date?
     @State private var popupVisible = false
@@ -47,8 +89,7 @@ struct VoiceDeleteButton: View {
     @State private var popupFrame: CGRect = .zero
     @State private var popupRevealWorkItem: DispatchWorkItem?
     @State private var tierHapticWorkItems: [DispatchWorkItem] = []
-    @State private var continuousDeleteTimer: Timer?
-    @State private var continuousDeleteSpeed: TimeInterval = 0.1
+    @State private var continuousDelete: Task<Void, Never>?
 
     private let coordSpace = "voicebottomrow.delete"
     private let longPressThreshold: TimeInterval = 0.4
@@ -56,16 +97,22 @@ struct VoiceDeleteButton: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: KeyboardTheme.keyCornerRadius, style: .continuous)
-                .fill(KeyboardTheme.specialKeyFill)
-                .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+            Circle().fill(VW.Colors.Key.fill)
             Image(systemName: "delete.left")
                 .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(KeyboardTheme.iconColor)
+                .foregroundStyle(VW.Colors.Text.primary)
         }
         .scaleEffect(pressActive && !popupVisible ? 0.94 : 1.0)
         .animation(.easeOut(duration: 0.12), value: pressActive)
-        .contentShape(RoundedRectangle(cornerRadius: KeyboardTheme.keyCornerRadius, style: .continuous))
+        .contentShape(Circle())
+        .accessibilityElement()
+        .accessibilityLabel(tr("删除", "Delete"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { state.deleteBackward() }
+        .accessibilityAction(named: tr("删除单词", "Delete word")) { state.bulkDelete(tier: .word) }
+        .accessibilityAction(named: tr("删除整行", "Delete line")) { state.bulkDelete(tier: .line) }
+        .accessibilityAction(named: tr("删除整段", "Delete paragraph")) { state.bulkDelete(tier: .paragraph) }
+        .accessibilityAction(named: tr("删除全部", "Delete all")) { state.bulkDelete(tier: .all) }
         .overlay(alignment: .topTrailing) {
             if popupVisible {
                 BulkDeletePopupView(
@@ -81,9 +128,19 @@ struct VoiceDeleteButton: View {
         }
         .gesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .named(coordSpace))
+                .updating($touching) { _, touching, _ in touching = true }
                 .onChanged { handleDragChanged(value: $0) }
-                .onEnded { handleDragEnded(value: $0) }
+                .onEnded { _ in handleDragEnded() }
         )
+        .onChange(of: touching) { _, active in
+            // GestureState also resets on cancellation, when onEnded never runs.
+            if !active {
+                stopContinuousDelete()
+                // Allow a normal release to commit its tap or bulk action first.
+                DispatchQueue.main.async { if !self.touching { resetPress() } }
+            }
+        }
+        .onDisappear { resetPress() }
         .coordinateSpace(name: coordSpace)
     }
 
@@ -109,35 +166,33 @@ struct VoiceDeleteButton: View {
         }
     }
 
-    private func handleDragEnded(value: DragGesture.Value) {
+    private func resetPress() {
         popupRevealWorkItem?.cancel()
         popupRevealWorkItem = nil
         cancelTierHaptics()
         stopContinuousDelete()
-
-        let wasPopupVisible = popupVisible
-        let wasFingerOnPopup = fingerOnPopup
-        let popupHoldStart = popupHoldStartedAt
-        let pressStart = pressStartedAt
-        let now = Date()
 
         pressActive = false
         pressStartedAt = nil
         fingerOnPopup = false
         popupHoldStartedAt = nil
 
-        if wasPopupVisible {
+        if popupVisible {
             withAnimation(.easeOut(duration: 0.22)) { popupVisible = false }
         }
+    }
 
-        if wasPopupVisible, wasFingerOnPopup, let start = popupHoldStart {
+    private func handleDragEnded() {
+        defer { resetPress() }
+        let now = Date()
+        if popupVisible, fingerOnPopup, let start = popupHoldStartedAt {
             let tier = KeyboardState.BulkDeleteTier.from(elapsed: now.timeIntervalSince(start))
             state.bulkDelete(tier: tier)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             return
         }
 
-        if !wasPopupVisible, let start = pressStart,
+        if !popupVisible, let start = pressStartedAt,
            now.timeIntervalSince(start) < longPressThreshold {
             state.deleteBackward()
         }
@@ -145,7 +200,7 @@ struct VoiceDeleteButton: View {
 
     private func scheduleRevealPopup() {
         let work = DispatchWorkItem {
-            guard pressActive, !popupVisible else { return }
+            guard touching, pressActive, !popupVisible, state.stage == .ready else { return }
             withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
                 popupVisible = true
             }
@@ -172,23 +227,20 @@ struct VoiceDeleteButton: View {
 
     private func startContinuousDelete() {
         stopContinuousDelete()
-        continuousDeleteSpeed = 0.1
-        continuousDeleteTimer = Timer.scheduledTimer(withTimeInterval: continuousDeleteSpeed, repeats: true) { _ in
-            Task { @MainActor in state.deleteBackward() }
-            if continuousDeleteSpeed > 0.05 {
-                continuousDeleteSpeed -= 0.01
-                continuousDeleteTimer?.invalidate()
-                continuousDeleteTimer = Timer.scheduledTimer(withTimeInterval: continuousDeleteSpeed, repeats: true) { _ in
-                    Task { @MainActor in state.deleteBackward() }
-                }
+        continuousDelete = Task { @MainActor in
+            var delay = 100
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard !Task.isCancelled, touching, state.stage == .ready else { return }
+                state.deleteBackward()
+                delay = 90
             }
         }
     }
 
     private func stopContinuousDelete() {
-        continuousDeleteTimer?.invalidate()
-        continuousDeleteTimer = nil
-        continuousDeleteSpeed = 0.1
+        continuousDelete?.cancel()
+        continuousDelete = nil
     }
 }
 
@@ -214,12 +266,12 @@ private struct BulkDeletePopupView: View {
     private func content(tier: KeyboardState.BulkDeleteTier?) -> some View {
         let label = tier.map { tier in
             switch tier {
-            case .word: return "Delete word"
-            case .line: return "Delete line"
-            case .paragraph: return "Delete paragraph"
-            case .all: return "Delete all"
+            case .word: return tr("删除单词", "Delete word")
+            case .line: return tr("删除整行", "Delete line")
+            case .paragraph: return tr("删除整段", "Delete paragraph")
+            case .all: return tr("删除全部", "Delete all")
             }
-        } ?? "Slide up to delete"
+        } ?? tr("上滑，删得更多", "Slide up to delete more")
         HStack(spacing: 8) {
             Image(systemName: "trash.fill").font(.system(size: 17, weight: .semibold))
             Text(label)

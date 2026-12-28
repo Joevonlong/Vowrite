@@ -1,79 +1,70 @@
 import SwiftUI
-import UIKit
 import VowriteKit
 
+/// The translation target on the left, voice or letters on the right.
 struct TopBar: View {
     @ObservedObject var state: KeyboardState
+    @Binding var choosesLanguage: Bool
 
     var body: some View {
         HStack {
-            HStack(spacing: 6) {
-                Image(systemName: "waveform")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(KeyboardTheme.titleColor)
-                Text("Vowrite")
-                    .font(.title3)
-                    .fontWeight(.bold)
-                    .foregroundStyle(KeyboardTheme.titleColor)
-            }
+            // The choice is saved in shared storage, which needs Full Access.
+            if state.hasFullAccess { languageChip }
             Spacer()
-            ModeToggleButton(state: state)
+            InputModeSwitch(state: state)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+    }
+
+    private var languageChip: some View {
+        let language = KeyboardText.name(of: state.targetLanguage)
+        return Button { choosesLanguage.toggle() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "character.bubble")
+                Text(tr("译成\(language)", "To \(language)")).lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(VW.Colors.Action.primary)
+            .padding(.horizontal, 12)
+            .frame(height: 40)
+            .background(VW.Colors.Action.soft, in: Capsule())
+        }
+        .buttonStyle(KeyStyle())
+        .accessibilityLabel(tr("翻译目标：\(language)", "Translate to \(language)"))
+        .accessibilityHint(tr("点按更改", "Tap to change"))
     }
 }
 
 // MARK: - F-071 Mode Toggle
 
-private struct ModeToggleButton: View {
+private struct InputModeSwitch: View {
     @ObservedObject var state: KeyboardState
-
-    private var isDisabled: Bool {
-        state.viewState == .recording || state.viewState == .processing
-    }
 
     var body: some View {
         HStack(spacing: 0) {
-            segment(
-                isActive: state.inputMode == .voice,
-                label: { Image(systemName: "waveform").font(.system(size: 14, weight: .medium)) },
-                onTap: { state.toggleInputMode() }
-            )
-            .accessibilityLabel("Voice input")
-            segment(
-                isActive: state.inputMode == .keyboard,
-                label: { Text("Aa").font(.system(size: 15, weight: .medium)) },
-                onTap: { state.toggleInputMode() }
-            )
-            .accessibilityLabel("Letter keyboard")
+            segment(.voice, tr("语音", "Voice")) { Image(systemName: "waveform") }
+            segment(.keyboard, tr("字母键盘", "Letters")) { Text("Aa") }
         }
-        .padding(3)
-        .background(Capsule().fill(Color(UIColor.systemGray4)))
-        .opacity(isDisabled ? 0.4 : 1.0)
-        .allowsHitTesting(!isDisabled)
-        .animation(.spring(response: 0.28, dampingFraction: 0.82), value: state.inputMode)
+        .padding(2)
+        .background(VW.Colors.Key.secondary, in: Capsule())
     }
 
-    @ViewBuilder
-    private func segment<Label: View>(
-        isActive: Bool,
-        @ViewBuilder label: () -> Label,
-        onTap: @escaping () -> Void
+    private func segment<Content: View>(
+        _ mode: KeyboardState.InputMode, _ label: String, @ViewBuilder content: () -> Content
     ) -> some View {
-        Button { if !isActive { onTap() } } label: {
-            label()
-                .foregroundStyle(isActive ? KeyboardTheme.titleColor : KeyboardTheme.subtitleColor)
-                .frame(width: 44, height: 38)
-                .background(
-                    Group {
-                        if isActive {
-                            Capsule()
-                                .fill(Color(UIColor.systemBackground))
-                                .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
-                        }
-                    }
-                )
+        let isActive = state.inputMode == mode
+        return Button { if !isActive { state.toggleInputMode() } } label: {
+            content()
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(VW.Colors.Text.primary)
+                .frame(width: 46, height: 36)
+                .background(isActive ? VW.Colors.Key.fill : .clear, in: Capsule())
+                .contentShape(Capsule())
         }
+        .buttonStyle(KeyStyle())
+        .accessibilityLabel(label)
         .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 }

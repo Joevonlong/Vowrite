@@ -1,815 +1,555 @@
-// swiftlint:disable file_length
 import SwiftUI
 import UIKit
 import VowriteKit
 
-struct RecordArea: View {
+/// The voice keyboard: translate above, microphone below, keys around them.
+///
+/// The microphone's touch layer always exists and never moves. Everything visible is drawn
+/// around it, so switching screens under a resting finger cannot end the touch.
+struct VoicePanel: View {
     @ObservedObject var state: KeyboardState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The scenes are already listed beside this panel.
+    let isWide: Bool
+    @Binding var choosesLanguage: Bool
 
-    // Drag-to-cancel state (used during recording)
-    @State private var dragOffset: CGFloat = 0
-    @State private var isDragging = false
+    private enum Touch: Equatable {
+        case mic(MicPress), finish(cancels: Bool, appElapsed: Duration?)
+        /// Its recording ended or never began. Nothing happens until the finger lifts.
+        case ignored
+    }
 
-    // F-070: Long-press chip-selection state. Gesture-local (only
-    // `isModeSelectionExpanded` is mirrored to KeyboardState).
-    @State private var isPressing = false
-    @State private var hoveredPosition: KeyboardChipDescriptor.Position? = nil
-    @State private var expandWorkItem: DispatchWorkItem?
-    /// Resets even when the system interrupts either gesture.
+    @State private var touch: Touch?
+    @State private var holdTimer: DispatchWorkItem?
+    @State private var hint: String?
+    /// Resets even when the system takes the touch away.
     @GestureState private var touching = false
 
-    private let cancelThreshold: CGFloat = 80
-    private let longPressThreshold: TimeInterval = 0.35
-    private let modeSelectionCoordSpace = "modeSelection"
+    private static let micTop: CGFloat = 106
+    private static let micSize = CGSize(width: 164, height: 88)
 
-    /// F-070: Chip metadata. `Position` reserves all four corners so future
-    /// modes can be added by appending to `enabledChips` with no layout or
-    /// gesture changes. `Action` is the dispatch payload on release.
-    struct KeyboardChipDescriptor: Identifiable {
-        enum Position: Hashable { case topLeft, topRight, bottomLeft, bottomRight }
-        enum Action { case dictate, translate }
-
-        let id = UUID()
-        let position: Position
-        let label: String
-        let action: Action
+    private var hold: MicPress? {
+        if case .mic(let press) = touch, press.isHolding { return press }
+        return nil
     }
-
-    /// Currently rendered chips. Top-left = 口述, top-right = 翻译.
-    /// Bottom-left / bottom-right are reserved (not rendered, not hit-tested) —
-    /// per F-070 spec § 2.6 and joe's "暂时不显示任何东西" requirement.
-    private var enabledChips: [KeyboardChipDescriptor] {
-        [
-            .init(position: .topLeft,  label: "Dictate", action: .dictate),
-            .init(position: .topRight, label: "Translate", action: .translate),
-        ]
-    }
-
-    private func chip(at position: KeyboardChipDescriptor.Position) -> KeyboardChipDescriptor? {
-        enabledChips.first { $0.position == position }
-    }
+    private var translates: Bool { state.isInTranslateSession }
+    private var language: String { KeyboardText.name(of: state.targetLanguage) }
 
     var body: some View {
-        Group {
-            switch state.viewState {
-            case .idle:
-                idleContent
-            case .recording:
-                recordingContent
-            case .processing:
-                processingContent
-            case .error(let message):
-                errorContent(message)
-            case .warning(let message):
-                warningContent(message)
-            case .stopped(let reason):
-                StatusBanner(icon: "exclamationmark.triangle.fill", message: reason.message,
-                             actionLabel: "Dismiss", action: { state.dismissStop() })
-            case .awaitingInsert: // Never shows the text itself.
-                VStack(spacing: 0) {
-                    StatusBanner(icon: "text.cursor", message: "Check the text field first",
-                                 actionLabel: "Tap to insert", action: { state.insertHeld() })
-                    Button("Discard") { state.discardHeld() }
-                        .font(.subheadline)
-                        .foregroundStyle(KeyboardTheme.subtitleColor)
-                        .frame(minWidth: 88, minHeight: 44)
-                }
-            case .noMicAccess:
-                StatusBanner(
-                    icon: "mic.slash.fill",
-                    message: "Microphone access denied. Go to Settings → Vowrite → Microphone to enable.",
-                    actionLabel: "Open Settings",
-                    action: { state.openContainerApp(path: "settings") }
-                )
-            case .noFullAccess:
-                StatusBanner(
-                    icon: "exclamationmark.triangle.fill",
-                    message: "Please enable Full Access for Vowrite keyboard",
-                    actionLabel: "Open Vowrite",
-                    action: { state.openContainerApp(path: "setup") }
-                )
-            case .noAPIKey:
-                StatusBanner(
-                    icon: "key.fill",
-                    message: "Please configure API Key in Vowrite App",
-                    actionLabel: "Open Vowrite",
-                    action: { state.openContainerApp(path: "settings") }
-                )
-            case .bgServiceNotRunning:
-                StatusBanner(
-                    icon: "antenna.radiowaves.left.and.right.slash",
-                    message: "Background Recording is not active. Tap to activate.",
-                    actionLabel: "Activate",
-                    action: { state.openContainerApp(path: "activate") }
-                )
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // The system can take a touch away, or a state change can remove the touched
-        // view, without onEnded. Wait a turn, so a normal onEnded always runs first.
-        .onChange(of: touching) { _, touching in
-            if !touching { DispatchQueue.main.async { resetGestures() } }
-        }
-        .onChange(of: state.viewState) { resetGestures() }
-        .onChange(of: state.needsActivation) { resetGestures() }
-        .onDisappear { resetGestures() }
-        .transaction { transaction in
-            if reduceMotion { transaction.animation = nil; transaction.disablesAnimations = true }
-        }
-    }
-
-    private func resetGestures() {
-        expandWorkItem?.cancel()
-        isPressing = false
-        hoveredPosition = nil
-        isDragging = false
-        dragOffset = 0
-        if state.isModeSelectionExpanded { state.isModeSelectionExpanded = false }
-    }
-
-    // MARK: - Idle
-
-    // Need-activation case keeps the existing static mic-pill Link.
-    // Long-press selection only applies to the active recording entry point.
-    @ViewBuilder
-    private var idleContent: some View {
-        if state.needsActivation {
-            activationIdleContent
-        } else {
-            interactiveIdleContent
-        }
-    }
-
-    private var activationIdleContent: some View {
-        VStack(spacing: 16) {
-            Text("Tap to activate voice service")
-                .font(.subheadline)
-                .foregroundStyle(KeyboardTheme.subtitleColor)
-            Link(destination: URL(string: "vowrite://activate")!) {
-                micPillLabel
-            }
-            .opacity(0.6)
-        }
-    }
-
-    /// F-070: Idle layout that supports both quick-tap (start dictation) and
-    /// long-press → chip selection. After expansion, the mic pill morphs into
-    /// a small circle at the bottom, and large chips appear in the top corners.
-    /// Hit testing is by quadrant — finger anywhere in the top-left/top-right
-    /// quadrant triggers the corresponding chip; everything else is cancel.
-    /// Quick tap (no long-press) falls back to direct dictation.
-    ///
-    /// The mic is a single, persistent View whose frame and position animate
-    /// when `isModeSelectionExpanded` toggles — instead of swapping between
-    /// two separate views inside an `if/else`. The previous structure caused
-    /// SwiftUI to tear down the idle mic mid-press, canceling the active
-    /// DragGesture and silently breaking hover detection / chip selection.
-    /// Visual layers are non-interactive so touches always reach the mic's
-    /// gesture recognizer; the chips' `.glassEffect(.interactive())` would
-    /// otherwise intercept the drag once it crossed into a chip on iOS 26+.
-    private var interactiveIdleContent: some View {
-        GeometryReader { geo in
-            let size = geo.size
-            ZStack(alignment: .topLeading) {
-                hintsLayer(in: size)
+        let message = self.message
+        ZStack(alignment: .top) {
+            Color.clear
+            if let hold {
+                HoldGuide(press: hold, language: language, preparing: state.stage == .preparing,
+                          heard: state.heardSpeech, level: state.audioLevel)
+                    .frame(width: 370, height: 264)
+                    .offset(y: 4)
                     .allowsHitTesting(false)
-
-                if state.isModeSelectionExpanded {
-                    chipsLayer
-                        .allowsHitTesting(false)
-                        .transition(
-                            .opacity.combined(with: .scale(scale: 0.92, anchor: .top))
-                        )
-
-                    Ripple()
-                        .position(x: size.width / 2, y: micCenterY(in: size))
-                        .transition(.opacity)
-                        .allowsHitTesting(false)
-                }
-
-                micShape(
-                    width: state.isModeSelectionExpanded ? 64 : KeyboardTheme.micPillWidth,
-                    height: state.isModeSelectionExpanded ? 64 : KeyboardTheme.micPillHeight,
-                    shadowOpacity: state.isModeSelectionExpanded ? 0.18 : 0.10
-                )
-                .scaleEffect(isPressing && !state.isModeSelectionExpanded ? 0.96 : 1.0)
-                .animation(.easeOut(duration: 0.12), value: isPressing)
-                .position(x: size.width / 2, y: micCenterY(in: size))
-                .contentShape(Capsule())
-                .gesture(modeSelectionGesture(in: size))
-                .accessibilityLabel("Start dictation")
-                .accessibilityHint("Hold and slide up to choose dictation or translation.")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { state.startRecording() }
-
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .coordinateSpace(name: modeSelectionCoordSpace)
-        }
-    }
-
-    /// Idle mic sits in the upper third (so the Return pill below remains
-    /// visible); expanded mic sits 28pt above the bottom edge with the ripple
-    /// ringing it.
-    private func micCenterY(in size: CGSize) -> CGFloat {
-        state.isModeSelectionExpanded
-            ? size.height - 28 - 28
-            : min(74, size.height / 2 + 8)
-    }
-
-    /// Top hint sits at a fixed Y; the "松开以取消" mid-hint, when expanded,
-    /// is anchored above the ripple via an explicit Y rather than a fixed
-    /// `Spacer(height:)`. The 232pt content area (280pt keyboard − 48pt
-    /// TopBar) is too short for the spec's relative spacing, so absolute
-    /// positioning is the only reliable way to keep the hint clear of the
-    /// ripple/mic at the bottom.
-    @ViewBuilder
-    private func hintsLayer(in size: CGSize) -> some View {
-        VStack(spacing: 0) {
-            Text(state.isModeSelectionExpanded ? "Slide up to choose" : "Tap to speak")
-                .font(.subheadline)
-                .foregroundStyle(KeyboardTheme.subtitleColor)
-                .padding(.top, state.isModeSelectionExpanded ? 14 : 10)
-                .animation(.easeInOut(duration: 0.18), value: state.isModeSelectionExpanded)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity)
-
-        if state.isModeSelectionExpanded {
-            Text("Release to cancel")
-                .font(.subheadline)
-                .foregroundStyle(
-                    hoveredPosition == nil
-                        ? KeyboardTheme.subtitleColor
-                        : Color(UIColor.quaternaryLabel)
-                )
-                .frame(maxWidth: .infinity)
-                .position(x: size.width / 2, y: 105)
-                .animation(.easeInOut(duration: 0.15), value: hoveredPosition)
-                .transition(.opacity)
-        }
-    }
-
-    @ViewBuilder
-    private var chipsLayer: some View {
-        VStack {
-            HStack(spacing: 0) {
-                if let leftChip = chip(at: .topLeft) {
-                    chipPill(leftChip)
+            } else if state.stage == .ready {
+                TopBar(state: state, choosesLanguage: $choosesLanguage)
+                    .frame(height: 48)
+                if let message {
+                    message.frame(height: 108).padding(.top, 48)
                 } else {
-                    chipPlaceholder
+                    microphone
                 }
-                Spacer(minLength: 32)
-                if let rightChip = chip(at: .topRight) {
-                    chipPill(rightChip)
-                } else {
-                    chipPlaceholder
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 38)
-
-            Spacer()
-        }
-    }
-
-    /// Empty slot for a not-yet-enabled corner chip. Keeps the HStack layout
-    /// stable when only one of the top chips is enabled.
-    private var chipPlaceholder: some View {
-        Color.clear.frame(width: 140, height: 52)
-    }
-
-    /// Single source of truth for the mic visual. Capsule is intentional —
-    /// at width == height it renders as a circle, so the same shape spans
-    /// the pill (170×60) and circle (56×56) endpoints; SwiftUI animates the
-    /// frame change directly when `isModeSelectionExpanded` flips.
-    private func micShape(width: CGFloat, height: CGFloat, shadowOpacity: Double) -> some View {
-        Capsule()
-            .fill(KeyboardTheme.accentFill)
-            .frame(width: width, height: height)
-            .shadow(color: .black.opacity(shadowOpacity), radius: 8, y: 4)
-            .overlay {
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 24, weight: .medium))
-                    .foregroundStyle(KeyboardTheme.accentText)
-            }
-    }
-
-    /// Shared mic pill appearance used by activation Link.
-    private var micPillLabel: some View {
-        Capsule()
-            .fill(KeyboardTheme.accentFill)
-            .frame(width: KeyboardTheme.micPillWidth,
-                   height: KeyboardTheme.micPillHeight)
-            .shadow(color: .black.opacity(0.14), radius: 8, y: 4)
-            .overlay {
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 24, weight: .medium))
-                    .foregroundStyle(KeyboardTheme.accentText)
-            }
-    }
-
-    // MARK: - F-070 Chip + Gesture
-
-    private func chipPill(_ descriptor: KeyboardChipDescriptor) -> some View {
-        let isActive = (hoveredPosition == descriptor.position)
-        return Text(descriptor.label)
-            .font(.system(size: 17, weight: .medium))
-            .foregroundStyle(isActive ? KeyboardTheme.chipActiveText : Color(UIColor.label))
-            .frame(width: 140, height: 52)
-            .modifier(KeyboardChipBackground(isActive: isActive))
-            .offset(y: isActive ? -2 : 0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.85), value: isActive)
-    }
-
-    private func modeSelectionGesture(in size: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .named(modeSelectionCoordSpace))
-            .updating($touching) { _, touching, _ in touching = true }
-            .onChanged { value in handleModeGestureChanged(value: value, in: size) }
-            .onEnded { value in handleModeGestureEnded(value: value, in: size) }
-    }
-
-    private func handleModeGestureChanged(value: DragGesture.Value, in size: CGSize) {
-        if !isPressing {
-            isPressing = true
-            scheduleExpansion()
-        }
-        if state.isModeSelectionExpanded {
-            let newPosition = computeHoveredPosition(at: value.location, in: size)
-            // Only emit hover for positions that map to an enabled chip.
-            let resolved = (newPosition != nil && chip(at: newPosition!) != nil)
-                ? newPosition
-                : nil
-            if resolved != hoveredPosition {
-                hoveredPosition = resolved
-                if resolved != nil {
-                    UISelectionFeedbackGenerator().selectionChanged()
-                }
-            }
-        }
-    }
-
-    private func handleModeGestureEnded(value: DragGesture.Value, in size: CGSize) {
-        expandWorkItem?.cancel()
-        expandWorkItem = nil
-
-        let wasExpanded = state.isModeSelectionExpanded
-        let pickedAction = hoveredPosition.flatMap { chip(at: $0)?.action }
-
-        // Reset gesture-local state regardless of outcome.
-        isPressing = false
-        hoveredPosition = nil
-        if wasExpanded {
-            withAnimation(.easeOut(duration: 0.22)) {
-                state.isModeSelectionExpanded = false
-            }
-        }
-
-        if wasExpanded {
-            switch pickedAction {
-            case .dictate:
-                state.startRecording()
-            case .translate:
-                state.startTranslateRecording()
-            case .none:
-                // Released in cancel zone (bottom half / disabled corner) →
-                // dismiss without action.
-                break
-            }
-        } else {
-            // Quick tap (no long-press threshold reached) → direct dictation,
-            // preserving the pre-F-064 muscle memory.
-            state.startRecording()
-        }
-    }
-
-    private func scheduleExpansion() {
-        let work = DispatchWorkItem { [self] in
-            // Only expand if the user is still pressing.
-            guard isPressing, !state.isModeSelectionExpanded else { return }
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
-                state.isModeSelectionExpanded = true
-            }
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        }
-        expandWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + longPressThreshold, execute: work)
-    }
-
-    /// F-070: Quadrant-based hit testing. The content area is split into
-    /// 4 corner quadrants by the midline cross; the bottom half (regardless
-    /// of left/right) is the cancel zone. Returns the quadrant the finger is
-    /// in; whether it triggers a chip is decided by the caller (only enabled
-    /// chips count). No central dead zone — joe explicitly requested simple
-    /// quadrant judgment ("不要做过细的点按判定").
-    private func computeHoveredPosition(at location: CGPoint, in size: CGSize) -> KeyboardChipDescriptor.Position? {
-        let midY = size.height / 2
-        guard location.y < midY else { return nil }
-        let midX = size.width / 2
-        return location.x < midX ? .topLeft : .topRight
-    }
-
-    // MARK: - Recording
-
-    /// Dictation and translation share the same recording primitives (mic
-    /// circle + waveform + drag-to-cancel) but need different vertical
-    /// compositions: dictation runs the original "hint above circle" VStack;
-    /// translation needs banner-top / circle-center / hint-bottom with all
-    /// three sitting in their own band.
-    ///
-    /// The 232pt content area is too tight to compose both with the same
-    /// VStack — a 150pt circle + 50pt glow already eats 200pt, leaving only
-    /// 32pt for the banner *and* hint, so SwiftUI's centering pushes the
-    /// glow ring up under the banner. Splitting the layouts lets the
-    /// translate variant shrink the circle (110+26 glow → 136pt) and pin
-    /// the banner / hint to the top / bottom edges where they can't overlap
-    /// the glow.
-    @ViewBuilder
-    private var recordingContent: some View {
-        ZStack {
-            if state.isInTranslateSession {
-                translateRecordingLayout
+                VoiceKeys(state: state, showsScene: !isWide)
             } else {
-                dictateRecordingLayout
+                busy
             }
+            touchLayer(enabled: message == nil && [.ready, .listening].contains(state.stage))
+        }
+        .onChange(of: touching) { _, touching in
+            // Wait a turn, so a normal end always runs first.
+            if !touching { DispatchQueue.main.async { if !self.touching { interrupted() } } }
+        }
+        .onChange(of: announcement, initial: true) { previous, text in
+            if let text { AccessibilityNotification.Announcement(text).post() }
+            else if previous == recordingStarted, state.stage == .ready {
+                // The app may return a result before SwiftUI renders the working stage.
+                AccessibilityNotification.Announcement(recordingEnded).post()
+            }
+        }
+        .onChange(of: state.stage) { _, stage in
+            if stage != .ready { hint = nil }
+            switch touch {
+            case .mic(let press) where press.isHolding && stage != .preparing && stage != .listening: touch = .ignored
+            case .finish where stage != .listening: touch = .ignored
+            default: break
+            }
+        }
+        .onDisappear { interrupted(); hint = nil }
+        .task(id: state.micClosing) {
+            guard state.micClosing else { return }
+            hint = nil
+            try? await Task.sleep(for: .seconds(2.5))
+            if !Task.isCancelled { state.micClosing = false }
+        }
+        .task(id: hint) {
+            guard hint != nil else { return }
+            try? await Task.sleep(for: .seconds(2.5))
+            if !Task.isCancelled { hint = nil }
+        }
+    }
 
-            // Delete zone (appears when dragging down) — shared by both
-            // modes.
-            if isDragging {
-                VStack {
-                    Spacer()
-                    deleteZone
+    private var closingHint: String {
+        tr("麦克风正在关闭，请稍后再点", "Mic closing. Tap again shortly")
+    }
+
+    private var warning: String? {
+        if case .warning = state.viewState { return tr("没能整理，已插入原文", "Not polished. Inserted as spoken") }
+        return nil
+    }
+
+    private var recordingStarted: String { tr("录音开始", "Recording started") }
+    private var recordingEnded: String { tr("录音结束", "Recording ended") }
+
+    /// Observe only the spoken state, independent of the meter, clock and IPC updates.
+    private var announcement: String? {
+        switch state.stage {
+        case .preparing: return nil
+        case .listening: return recordingStarted
+        case .working: return recordingEnded
+        case .ready: return message?.text ?? (state.micClosing ? closingHint : hint ?? warning)
+        }
+    }
+
+    // MARK: - Touch
+
+    private func touchLayer(enabled: Bool) -> some View {
+        Color.clear
+            .frame(width: Self.micSize.width, height: Self.micSize.height)
+            .contentShape(RoundedRectangle(cornerRadius: 36))
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($touching) { _, touching, _ in touching = true }
+                    .onChanged { moved(to: $0.translation.height) }
+                    .onEnded { _ in ended() }
+            )
+            .allowsHitTesting(enabled || touch != nil)
+            .accessibilityElement()
+            .accessibilityHidden(!enabled)
+            .accessibilityLabel(state.stage == .listening ? tr("完成", "Finish") : tr("听写", "Dictate"))
+            .accessibilityHint(state.stage == .listening ? "" : tr("长按翻译", "Hold to translate"))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction {
+                if state.stage == .listening {
+                    finish(cancels: false, appElapsed: state.appElapsed)
+                } else if state.stage == .ready { state.startRecording() }
+            }
+            .offset(y: Self.micTop)
+    }
+
+    private func moved(to y: CGFloat) {
+        switch touch {
+        case nil:
+            switch state.stage {
+            case .ready:
+                hint = nil
+                touch = .mic(MicPress())
+                let timer = DispatchWorkItem {
+                    guard case .mic(var press) = touch, press.hold() else { return }
+                    touch = .mic(press)
+                    beginHold()
                 }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                holdTimer = timer
+                DispatchQueue.main.asyncAfter(deadline: .now() + MicPress.holdDelay, execute: timer)
+            case .listening: touch = .finish(cancels: false, appElapsed: state.appElapsed)
+            case .preparing, .working: touch = .ignored
             }
+        case .mic(let old):
+            var press = old
+            let begins = press.move(to: y)
+            guard press != old else { return }
+            touch = .mic(press)
+            if begins { beginHold() } else if press.zone != old.zone { UISelectionFeedbackGenerator().selectionChanged() }
+        case .finish(let cancels, let elapsed):
+            guard MicPress.finishCancels(at: y) != cancels else { return }
+            touch = .finish(cancels: !cancels, appElapsed: elapsed)
+            UISelectionFeedbackGenerator().selectionChanged()
+        case .ignored: break
         }
     }
 
-    /// Original dictation layout — hint above circle, full-size 150pt
-    /// circle with 50pt glow ring, centered with bottom padding.
-    private var dictateRecordingLayout: some View {
-        VStack(spacing: 12) {
-            recordingTime
-            interactiveCircle(diameter: KeyboardTheme.recordingCircleDiameter, glowExtra: 16)
-            dismissHint
+    private func beginHold() {
+        holdTimer?.cancel()
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        state.startTranslateRecording()
+        if state.stage == .ready { touch = .ignored }
+    }
+
+    private func ended() {
+        holdTimer?.cancel()
+        let last = touch
+        touch = nil
+        switch last {
+        case .mic(let press):
+            switch press.release(heardSpeech: state.heardSpeech) {
+            case .nothing, .keepListening: break
+            case .dictate: state.startRecording()
+            case .translate: state.stopRecording()
+            case .cancel: cancel()
+            }
+        case .finish(let cancels, let elapsed): finish(cancels: cancels, appElapsed: elapsed)
+        case .ignored, nil: break
         }
     }
 
-    private var recordingTime: some View {
+    private func finish(cancels: Bool, appElapsed: Duration?) {
+        switch MicPress.finishAction(cancels: cancels, appElapsed: appElapsed) {
+        case .cancel: cancel()
+        case .finish: state.stopRecording()
+        case .ignore: break
+        }
+    }
+
+    private func interrupted() {
+        holdTimer?.cancel()
+        let held = hold != nil
+        touch = nil
+        if held { cancel() }
+    }
+
+    private func cancel() {
+        state.cancelRecording()
+        hint = tr("已取消，没有插入文字", "Cancelled. Nothing was inserted")
+    }
+
+    // MARK: - Ready
+
+    @ViewBuilder private var microphone: some View {
+        RoundedRectangle(cornerRadius: 40)
+            .fill(VW.Colors.Action.soft)
+            .frame(width: 172, height: 146)
+            .offset(y: 52)
+        Button { state.startTranslateRecording() } label: {
+            VStack(spacing: 0) {
+                Image(systemName: "chevron.up").font(.caption2.weight(.semibold)).opacity(0.75)
+                Label(tr("翻译", "Translate"), systemImage: "character.bubble").font(.callout.weight(.medium))
+            }
+            .foregroundStyle(VW.Colors.Action.primary)
+            .frame(width: 172, height: 54)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(KeyStyle())
+        .accessibilityLabel(tr("翻译成\(language)", "Translate to \(language)"))
+        .offset(y: 52)
+        slab(VW.Colors.Ink.fill) {
+            Image(systemName: "mic.fill").font(.system(size: 30, weight: .medium)).foregroundStyle(VW.Colors.Ink.onFill)
+        }
+        .scaleEffect(touch == nil ? 1 : 0.97)
+        .accessibilityHidden(true)
+        hintLine.offset(y: 197)
+    }
+
+    /// A dictation that could not be polished was still inserted. Say so without blocking the microphone.
+    private var hintLine: some View {
+        let warns = warning != nil && hint == nil && !state.micClosing
+        let text = announcement ?? tr("点一下说话", "Tap to speak")
+        return Text(text)
+            .font(.footnote)
+            .foregroundStyle(warns ? VW.Colors.Status.warning : VW.Colors.Text.secondary)
+            .lineLimit(1)
+    }
+
+    /// The one shape in the microphone's place: dictate, finish, working.
+    private func slab<Content: View>(_ fill: Color, @ViewBuilder content: () -> Content) -> some View {
+        RoundedRectangle(cornerRadius: 36)
+            .fill(fill)
+            .frame(width: Self.micSize.width, height: Self.micSize.height)
+            .overlay { content() }
+            .offset(y: Self.micTop)
+            .allowsHitTesting(false)
+    }
+
+    // MARK: - Recording and working
+
+    @ViewBuilder private var busy: some View {
+        let accent = translates ? VW.Colors.Action.primary : VW.Colors.Text.primary
+        if state.stage != .working {
+            VStack(spacing: 4) {
+                if state.stage == .preparing {
+                    Text(tr("准备中", "Getting ready")).frame(height: 36)
+                } else {
+                    HStack(spacing: 10) {
+                        WaveBars(level: state.audioLevel)
+                        Text(clock).monospacedDigit().accessibilityLabel(tr("已录 \(clock)", "Recorded \(clock)"))
+                    }
+                    .frame(height: 36)
+                }
+                if translates {
+                    Text(tr("译成\(language)", "To \(language)"))
+                } else if state.stage == .listening {
+                    Text(tr("正在听", "Listening"))
+                }
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(accent)
+            .offset(y: 8)
+        }
+        switch state.stage {
+        case .working:
+            let text = translates ? tr("正在翻译", "Translating") : tr("正在整理", "Polishing")
+            slab(VW.Colors.Key.fill) {
+                HStack(spacing: 8) { ProgressView().tint(VW.Colors.Text.primary); Text(text) }
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(VW.Colors.Text.primary)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
+        default:
+            let cancels = finishCancels
+            slab(cancels ? VW.Colors.Status.error : translates ? VW.Colors.Action.primary : VW.Colors.Ink.fill) {
+                Label(cancels ? tr("松手，取消", "Release to cancel") : tr("完成", "Finish"),
+                      systemImage: cancels ? "xmark" : "checkmark")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(VW.Colors.Action.onPrimary)
+            }
+            .opacity(state.stage == .preparing ? 0.4 : 1)
+            .accessibilityHidden(true) // The touch layer speaks for it.
+        }
+        VStack(alignment: .leading, spacing: 10) {
+            Spacer(minLength: 0)
+            GlobeKey(state: state)
+            Button(action: cancel) {
+                Label(tr("取消", "Cancel"), systemImage: "xmark").font(.subheadline.weight(.medium)).keyCap()
+            }
+            .buttonStyle(KeyStyle())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+    }
+
+    private var finishCancels: Bool {
+        if case .finish(true, _) = touch { return true }
+        return false
+    }
+
+    private var clock: String {
         let seconds = max(0, Int(state.recordingDuration))
-        return Text(String(format: "%02d:%02d", seconds / 60, seconds % 60))
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(KeyboardTheme.subtitleColor)
-            .accessibilityLabel("Recording, \(seconds) seconds")
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
+}
 
-    /// Translation layout — banner top, circle center (smaller so banner
-    /// and hint stay clear of the glow ring), hint bottom. Each band lives
-    /// in its own VStack inside the ZStack so the layout is robust to
-    /// keyboard height changes (drag offset, etc.) and the three elements
-    /// never share a vertical band.
-    private var translateRecordingLayout: some View {
-        ZStack {
-            // 1) Banner pinned to top. `.allowsHitTesting(false)` keeps
-            // taps falling through to the circle even when the user
-            // releases over the banner area.
-            VStack(spacing: 0) {
-                translationBanner
-                    .padding(.top, 12)
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .allowsHitTesting(false)
-            .transition(.move(edge: .top).combined(with: .opacity))
-            .zIndex(1)
+// MARK: - Messages
 
-            // 2) Circle centered. 110pt diameter + 26pt glow = 136pt
-            // visual; with the 232pt content area that leaves ~48pt above
-            // (banner + gap) and ~48pt below (hint + gap) — both clear of
-            // the glow ring.
-            interactiveCircle(diameter: 110, glowExtra: 26)
-
-            // 3) Hint pinned to bottom. Same hit-test passthrough as the
-            // banner so the circle owns the entire recording-area surface.
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                dismissHint
-                    .padding(.bottom, 18)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .allowsHitTesting(false)
-        }
-    }
-
-    /// Mic circle + glow + waveform with the standard interaction stack
-    /// (tap-to-stop, drag-down-to-cancel, delete-zone scale + offset).
-    /// Diameter and glow are parameterised so dictation and translation
-    /// can share the gesture wiring while picking their own visual size.
-    private func interactiveCircle(diameter: CGFloat, glowExtra: CGFloat) -> some View {
-        ZStack {
-            // Outer glow ring
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [
-                            Color(UIColor.systemGray4),
-                            KeyboardTheme.background
-                        ],
-                        center: .center,
-                        startRadius: diameter * 0.45,
-                        endRadius: diameter * 0.65
-                    )
-                )
-                .frame(width: diameter + glowExtra, height: diameter + glowExtra)
-
-            // Inverted primary surface follows both system appearances.
-            Circle()
-                .fill(isInDeleteZone ? VW.Colors.Status.error : KeyboardTheme.accentFill)
-                .frame(width: diameter, height: diameter)
-                .shadow(color: .black.opacity(0.1), radius: 8, y: 2)
-
-            // Bar waveform
-            BarWaveformView(level: state.audioLevel)
-                .frame(width: diameter * 0.45, height: diameter * 0.35)
-        }
-        .scaleEffect(isDragging && isInDeleteZone ? 0.7 : 1.0)
-        .offset(y: isDragging ? min(dragOffset, cancelThreshold + 20) : 0)
-        .onTapGesture {
-            state.stopRecording()
-        }
-        .accessibilityLabel("Finish recording")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { state.stopRecording() }
-        .accessibilityAction(named: "Cancel recording") { state.cancelRecording() }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 10)
-                .updating($touching) { _, touching, _ in touching = true }
-                .onChanged { value in
-                    let yOffset = value.translation.height
-                    if yOffset > 0 {
-                        isDragging = true
-                        dragOffset = yOffset
-                    }
-                }
-                .onEnded { _ in
-                    if isInDeleteZone {
-                        state.cancelRecording()
-                    }
-                    withAnimation(.spring(response: 0.3)) {
-                        isDragging = false
-                        dragOffset = 0
-                    }
-                }
-        )
-        .animation(.interactiveSpring(), value: isDragging)
-    }
-
-    private var isInDeleteZone: Bool {
-        dragOffset > cancelThreshold
-    }
-
-    private var deleteZone: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "trash.fill")
-                .font(.caption)
-            Text("Release to cancel")
-                .font(.caption)
-        }
-        .foregroundStyle(isInDeleteZone ? .white : Color(UIColor.secondaryLabel))
-        .padding(.horizontal, 20)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(isInDeleteZone ? Color.red.opacity(0.8) : Color(UIColor.tertiarySystemFill))
-        )
-        .padding(.bottom, 4)
-    }
-
-    // MARK: - Processing
-
-    private var processingContent: some View {
-        ThinkingPill(label: state.isInTranslateSession ? "Translating" : "Refining your words")
-    }
-
-    // MARK: - F-064 Translation Banner
-
-    private var translationBanner: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "globe")
-                .font(.footnote)
-            Text(localizedTranslateBannerText)
-                .font(.footnote)
-                .fontWeight(.medium)
-            recordingTime
-        }
-        .foregroundStyle(KeyboardTheme.chipActiveText)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
-        .background(Capsule().fill(VW.Colors.Action.soft))
-    }
-
-    /// The banner is read by the *speaker*, not by the recipient of the
-    /// translated text — so the prompt template and the language name both
-    /// resolve in the speaker's locale (`Locale.current`). A Chinese user
-    /// translating to English sees "正在翻译为 英文"; an English user
-    /// translating to Chinese sees "Translating to Chinese (Simplified)".
-    /// Falls back to the raw code when the OS locale db has no localised
-    /// name for it (very rare).
-    private var localizedTranslateBannerText: String {
-        let code = state.translationTargetCode
-        let langName = Locale.current.localizedString(forIdentifier: code)
-            ?? Locale.current.localizedString(forLanguageCode: code)
-            ?? code
-        let primary = Locale.current.language.languageCode?.identifier ?? "en"
-        if primary.hasPrefix("zh") {
-            return "正在翻译为 \(langName)"
-        } else {
-            return "Translating to \(langName)"
-        }
-    }
-
-    private var dismissHint: some View {
-        Text("Tap to finish · Slide down to cancel")
-            .font(.subheadline)
-            .foregroundStyle(KeyboardTheme.subtitleColor)
-    }
-
-    // MARK: - Error
-
-    private func errorContent(_ message: String) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.title2)
-                .foregroundStyle(.red)
-            Text(message)
-                .font(.subheadline)
-                .foregroundStyle(KeyboardTheme.subtitleColor)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 20)
-        }
-        .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                if case .error = state.viewState {
-                    state.reloadConfiguration()
-                }
+private extension VoicePanel {
+    /// None of these disappears by itself.
+    var message: KeyboardMessage? {
+        let open = tr("打开 Vowrite", "Open Vowrite")
+        let addKey = tr("去填密钥", "Add key")
+        let again = (tr("再说一次", "Try again"), KeyboardMessage.Action.run { state.startAgain() })
+        let close = (tr("关闭", "Close"), { state.dismissStop() })
+        if state.micClosing, state.stage == .ready {
+            switch state.viewState {
+            case .stopped, .error:
+                return KeyboardMessage(icon: "mic", primary: again, secondary: close, text: closingHint)
+            default: break
             }
         }
+        switch state.viewState {
+        case .idle, .warning:
+            guard state.needsActivation else { return nil }
+            return off(open)
+        case .bgServiceNotRunning: return off(open)
+        case .recording, .processing: return nil
+        case .noFullAccess:
+            return KeyboardMessage(icon: "keyboard", bad: true, primary: (open, .open("setup")),
+                text: tr("还没允许完全访问，键盘不能录音", "Full Access is off, so the keyboard can’t record"))
+        case .noMicAccess:
+            return KeyboardMessage(icon: "mic.slash", bad: true, primary: (open, .open("settings")),
+                text: tr("还没允许使用麦克风", "Microphone access is off"))
+        case .noAPIKey:
+            return KeyboardMessage(icon: "key", primary: (addKey, .open("settings")),
+                text: tr("还没填语音服务的密钥", "The speech service needs a key"))
+        case .awaitingInsert: // Never shows the text itself.
+            return KeyboardMessage(icon: "character.cursor.ibeam",
+                primary: (tr("插入到光标处", "Insert at cursor"), .run { state.insertHeld() }),
+                secondary: (tr("丢弃", "Discard"), { state.discardHeld() }),
+                text: tr("输入框变了，文字还没插入", "The text field changed. Nothing was inserted yet"))
+        case .stopped(.nothingUsable):
+            return KeyboardMessage(icon: "mic", primary: again, secondary: close, text: tr("没听到声音", "No speech was heard"))
+        case .stopped(let reason):
+            return KeyboardMessage(icon: "exclamationmark.triangle", primary: again, secondary: close, text: explain(reason))
+        case .error("Missing configuration"), .error("Translate mode not configured"):
+            return KeyboardMessage(icon: "key", primary: (addKey, .open("settings")), secondary: close,
+                text: state.lastWasTranslation ? tr("翻译还差“整理和翻译”的密钥", "Translation needs the polish key")
+                    : tr("服务还没设置好", "The service isn’t set up yet"))
+        case .error(let text):
+            let reason = text.hasPrefix("Recording interrupted")
+                ? tr("录音被电话或其他声音打断了", "A call or other audio interrupted the recording")
+                : state.lastWasTranslation ? tr("没能翻译，这段录音没有保留", "Couldn’t translate. The recording wasn’t kept")
+                : tr("没转成文字，这段录音没有保留", "Couldn’t get the text. The recording wasn’t kept")
+            return KeyboardMessage(icon: "exclamationmark.triangle", bad: true, primary: again, secondary: close, text: reason)
+        }
     }
 
-    // MARK: - Warning (BUG-017)
+    func off(_ open: String) -> KeyboardMessage {
+        KeyboardMessage(icon: "power", primary: (open, .open("activate")),
+            text: tr("键盘现在录不了，打开 Vowrite 激活一次", "The keyboard can’t record. Open Vowrite once"))
+    }
 
-    /// Text was already inserted this session, but polish/translate threw
-    /// and fell back to the raw transcript — orange (StatusBanner's existing
-    /// "non-fatal" color) instead of `errorContent`'s red, since nothing was
-    /// discarded here. Auto-dismisses after 3s exactly like `errorContent`.
-    private func warningContent(_ message: String) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.title2)
-                .foregroundStyle(.orange)
-            Text(message)
-                .font(.subheadline)
-                .foregroundStyle(KeyboardTheme.subtitleColor)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 20)
+    /// The code identifies the exact path on a screenshot.
+    func explain(_ reason: RecordingStop) -> String {
+        guard KeyboardText.isChinese else { return reason.message }
+        let text = switch reason {
+        case .fieldChanged, .fieldUnconfirmed: "输入框变了，这段没有插入"
+        case .keyboardClosed, .keyboardReloaded, .leaseExpired: "键盘中途收起过，这段没有插入"
+        case .accessLost: "完全访问被关掉了，录音停了"
+        case .timedOut, .noAnswer, .serviceStopped: "Vowrite 没有回应，这段没有插入"
+        case .resultExpired: "等太久没有插入，文字已丢弃"
+        default: "录音中断了，这段没有插入"
         }
-        .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                if case .warning = state.viewState {
-                    state.reloadConfiguration()
-                }
+        return "\(text)（K\(reason.rawValue)）"
+    }
+}
+
+// MARK: - Hold guide
+
+/// What a held finger sees: the language on an arc above, a dome that fades out below.
+private struct HoldGuide: View {
+    let press: MicPress
+    let language: String
+    let preparing: Bool
+    let heard: Bool
+    let level: Float
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let up = press.zone == .up, down = press.zone == .down
+        ZStack(alignment: .top) {
+            Color.clear
+            // Drawn once per appearance. Only the opacity follows the finger.
+            Group {
+                art(.band).opacity(down ? 0.45 : 1)
+                art(.bandActive).opacity(up ? 1 : down ? 0 : press.upProgress * 0.22)
+                art(.dome).opacity(down ? 0 : 1 - press.upProgress * 0.6)
+                art(.cancel).opacity(down ? 1 : 0)
             }
+            .animation(.easeOut(duration: 0.15), value: press.zone)
+
+            if press.zone == .center { small(tr("上滑翻译", "Slide up to translate")).offset(y: 4) }
+            Text(!up ? language : heard ? tr("松手，输出\(language)", "Release for \(language)")
+                    : tr("松手，接着说", "Release, keep talking"))
+                .foregroundStyle(up ? VW.Colors.Action.onPrimary : VW.Colors.Text.primary)
+                .offset(y: 43)
+            if !up {
+                Text(down ? tr("松手，取消", "Release to cancel") : preparing ? tr("准备中", "Getting ready")
+                        : tr("松手，继续听", "Release to keep listening"))
+                    .foregroundStyle(VW.Colors.Text.primary)
+                    .offset(y: 103)
+            }
+            if !preparing {
+                WaveBars(level: level)
+                    .foregroundStyle(down ? VW.Colors.Status.error : VW.Colors.Action.primary)
+                    .offset(y: 136)
+            }
+            if !down { small(tr("下滑，取消", "Slide down to cancel")).offset(y: 234) }
+        }
+        .font(.callout.weight(.semibold))
+        .accessibilityHidden(true)
+    }
+
+    private func small(_ text: String) -> some View {
+        Text(text).font(.footnote.weight(.medium)).foregroundStyle(VW.Colors.Text.secondary)
+    }
+
+    private func art(_ glow: Glow) -> some View { Image(uiImage: glow.image(dark: scheme == .dark)) }
+}
+
+/// The soft shapes as bitmaps, about 2 MB per appearance.
+private enum Glow: Hashable {
+    case band, bandActive, dome, cancel
+
+    private struct Key: Hashable { let glow: Glow, dark: Bool }
+    @MainActor private static var cache: [Key: UIImage] = [:]
+    private static let fade: [(CGFloat, CGFloat)] = [
+        (0, 0), (0.08, 0.08), (0.18, 0.36), (0.3, 0.74), (0.42, 0.96), (0.5, 1),
+        (0.58, 0.96), (0.7, 0.74), (0.82, 0.36), (0.92, 0.08), (1, 0)
+    ]
+    private static let fall: [(CGFloat, CGFloat)] = [(0, 1), (0.18, 0.72), (0.42, 0.36), (0.7, 0.1), (1, 0)]
+
+    @MainActor func image(dark: Bool) -> UIImage {
+        let key = Key(glow: self, dark: dark)
+        if let image = Self.cache[key] { return image }
+        let image = draw(dark: dark)
+        Self.cache[key] = image
+        return image
+    }
+
+    private func draw(dark: Bool) -> UIImage {
+        let isBand = self == .band || self == .bandActive
+        let (color, strength): (Color, CGFloat) = switch self {
+        case .band: (VW.Colors.Glow.translate, dark ? 0.2 : 0.21)
+        case .bandActive: (VW.Colors.Action.primary, 1)
+        case .dome: (VW.Colors.Glow.translate, dark ? 0.38 : 0.36)
+        case .cancel: (VW.Colors.Glow.cancel, dark ? 0.46 : 0.42)
+        }
+        let base = UIColor(color).resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        format.preferredRange = .standard
+        format.scale = isBand ? 2 : 1 // The dome is meant to be soft.
+        let size = CGSize(width: 370, height: isBand ? 110 : 264)
+        return UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+            let context = renderer.cgContext
+            func paint(_ stops: [(CGFloat, CGFloat)], _ color: UIColor, from start: CGPoint, to end: CGPoint) {
+                let colors = stops.map { color.withAlphaComponent($0.1).cgColor } as CFArray
+                let space = CGColorSpaceCreateDeviceRGB()
+                guard let gradient = CGGradient(colorsSpace: space, colors: colors, locations: stops.map(\.0)) else { return }
+                let options: CGGradientDrawingOptions = [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                context.drawLinearGradient(gradient, start: start, end: end, options: options)
+            }
+            let path = CGMutablePath()
+            context.saveGState()
+            if isBand {
+                path.move(to: CGPoint(x: 42, y: 74))
+                path.addQuadCurve(to: CGPoint(x: 328, y: 74), control: CGPoint(x: 185, y: 34))
+                context.addPath(path.copy(strokingWithWidth: 44, lineCap: .round, lineJoin: .round, miterLimit: 10))
+            } else {
+                path.move(to: CGPoint(x: 0, y: 130))
+                path.addQuadCurve(to: CGPoint(x: 370, y: 130), control: CGPoint(x: 185, y: 42))
+                path.addLine(to: CGPoint(x: 370, y: 264))
+                path.addLine(to: CGPoint(x: 0, y: 264))
+                path.closeSubpath()
+                context.addPath(path)
+            }
+            context.clip()
+            let stops = isBand ? [(0, 1), (1, self == .band ? 0.35 : 0.72)] : Self.fall
+            paint(stops.map { ($0.0, $0.1 * strength) }, base,
+                  from: CGPoint(x: 0, y: isBand ? 32 : 86), to: CGPoint(x: 0, y: isBand ? 100 : 236))
+            context.restoreGState()
+            guard !isBand else { return }
+            context.setBlendMode(.destinationIn)
+            paint(Self.fade, .black, from: .zero, to: CGPoint(x: 370, y: 0))
         }
     }
 }
 
-// MARK: - Bar Waveform (Equalizer)
+// MARK: - Wave bars
 
-/// Vertical bar waveform that responds to voice activity rather than raw
-/// amplitude. Once `level` crosses `voiceThreshold` the bars snap to full
-/// envelope (with per-bar wobble for an organic feel); silence relaxes them
-/// back to a low idle envelope. This binary VAD design — instead of mapping
-/// `level` linearly to height — gives the user a clear "system is hearing me"
-/// signal even with quiet speech, where raw RMS bars barely move.
-///
-/// `level` arrives via IPC at ~10Hz (post-amp RMS, range 0…1). The TimelineView
-/// runs at 60fps to keep wobble smooth independent of the data cadence.
-private struct BarWaveformView: View {
+/// Full height while a voice is heard, low in silence. The level arrives ten times a second, so
+/// a linear meter would barely move for quiet speech. One canvas, 30 frames a second.
+struct WaveBars: View {
     let level: Float
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private let barCount = 7
-    private let baseHeights: [CGFloat] = [0.4, 0.6, 0.8, 1.0, 0.8, 0.6, 0.4]
-
-    /// Post-amp RMS threshold separating voiced frames from silence/room noise.
-    /// `BackgroundRecordingService.calculateRMS` multiplies raw RMS by 5 and
-    /// clamps to 1.0; speech sits ~0.05–0.5, room noise ~0.005–0.02. 0.05 is
-    /// the same floor the silence detector uses, so anything that reaches STT
-    /// also lights up the bars.
-    private static let voiceThreshold: Float = 0.05
-
-    private static let activeAmplitude: CGFloat = 1.0
-    private static let idleAmplitude: CGFloat = 0.30
-
-    @State private var amplitude: CGFloat = idleAmplitude
+    private static let heights: [CGFloat] = [8, 16, 24, 14, 30, 20, 34, 18, 26, 12, 20, 9]
 
     var body: some View {
-        GeometryReader { geo in
-            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: reduceMotion)) { timeline in
-                let time = timeline.date.timeIntervalSinceReferenceDate
-
-                HStack(alignment: .center, spacing: 3) {
-                    ForEach(0..<barCount, id: \.self) { i in
-                        let wobble = reduceMotion ? 1 : CGFloat(
-                            sin(time * 4.5 + Double(i) * 0.85) * 0.22 + 1.0
-                        )
-                        let barH = baseHeights[i] * amplitude * wobble * geo.size.height
-
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(KeyboardTheme.accentText)
-                            .frame(width: 4, height: max(4, barH))
-                    }
+        let hears = level > 0.05
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { timeline in
+            let time = timeline.date.timeIntervalSinceReferenceDate
+            Canvas { context, size in
+                for (index, height) in Self.heights.enumerated() {
+                    let wobble = reduceMotion ? 1 : 0.78 + 0.22 * sin(time * 5 + Double(index) * 0.9)
+                    let bar = height * wobble
+                    let rect = CGRect(x: CGFloat(index) * 7, y: (size.height - bar) / 2, width: 4, height: bar)
+                    context.fill(Path(roundedRect: rect, cornerRadius: 2), with: .foreground)
                 }
-                .frame(width: geo.size.width, height: geo.size.height)
             }
         }
-        .onChange(of: level) { _, newLevel in
-            let target: CGFloat = newLevel > Self.voiceThreshold
-                ? Self.activeAmplitude
-                : Self.idleAmplitude
-            guard target != amplitude else { return }
-            // Faster attack (snap to "I hear you") than release (relax back so
-            // brief gaps between words don't strobe the bars).
-            let duration: Double = target == Self.activeAmplitude ? 0.12 : 0.32
-            withAnimation(.easeOut(duration: duration)) {
-                amplitude = target
-            }
-        }
-    }
-}
-
-// MARK: - Thinking Pill (Shimmer)
-
-/// Capsule with a sliding shimmer highlight, shown during processing.
-private struct ThinkingPill: View {
-    let label: String
-
-    var body: some View {
-        HStack(spacing: 12) {
-            ProgressView().tint(KeyboardTheme.titleColor)
-            Text(label).font(.subheadline.weight(.semibold))
-        }
-        .foregroundStyle(KeyboardTheme.titleColor)
-        .padding(.horizontal, 24)
-        .frame(minHeight: KeyboardTheme.thinkingPillHeight)
-        .background(KeyboardTheme.keyFill, in: Capsule())
-        .accessibilityElement(children: .combine)
-    }
-}
-
-// MARK: - F-070 Ripple
-
-/// 4 concentric stroke rings centered on the expanded mic. Static — no
-/// animation, no audio reactivity. The expanded state is *pre-recording*
-/// (audio level is 0), so animated rings would be visual noise without
-/// information. Acts as a visual "ground" anchoring the small mic circle.
-private struct Ripple: View {
-    /// Sized to fit inside the 232pt content area below the "松开以取消"
-    /// hint at y≈115 — outer ring radius 52pt keeps the topmost arc clear of
-    /// the hint when centered on the mic at y≈176. Visually proportional to
-    /// the 56pt mic (outer ≈ 1.86× mic), close to the mockup's relative scale.
-    private let rings: [(diameter: CGFloat, alpha: Double)] = [
-        (60,  0.060),
-        (76,  0.045),
-        (92,  0.030),
-        (104, 0.018),
-    ]
-
-    var body: some View {
-        ZStack {
-            ForEach(rings.indices, id: \.self) { i in
-                Circle()
-                    .stroke(Color(white: 0.3, opacity: rings[i].alpha), lineWidth: 1)
-                    .frame(width: rings[i].diameter, height: rings[i].diameter)
-            }
-        }
-        .allowsHitTesting(false)
-    }
-}
-
-// MARK: - F-070 Chip background (Liquid Glass + iOS 17 fallback)
-
-/// Background fill + shadow for a chip pill. Splits along iOS 26 vs ≤25 —
-/// the former gets native `.glassEffect`, the latter falls back to
-/// `.ultraThinMaterial` plus a manual gradient + stroke. Active state
-/// applies a pale-blue tint per the mockup either way.
-private struct KeyboardChipBackground: ViewModifier {
-    let isActive: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .background(isActive ? VW.Colors.Action.soft : Color(UIColor.systemBackground), in: Capsule())
-            .overlay(Capsule().stroke(isActive ? VW.Colors.Action.primary : VW.Colors.Border.standard, lineWidth: 1))
+        .frame(width: 81, height: 36)
+        .scaleEffect(y: hears ? 1 : 0.35)
+        .animation(reduceMotion ? nil : .easeOut(duration: hears ? 0.12 : 0.32), value: hears)
+        .accessibilityHidden(true)
     }
 }

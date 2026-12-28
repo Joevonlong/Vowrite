@@ -1,6 +1,106 @@
 import XCTest
 @testable import VowriteKit
 
+/// The microphone gesture without a screen: movement in points, up is negative.
+final class MicPressTests: XCTestCase {
+    /// `heldAfter` is how many movements come before the hold delay ends. nil: the finger lifts earlier.
+    private func press(_ moves: [CGFloat], heldAfter: Int? = nil) -> MicPress {
+        var press = MicPress()
+        for (index, y) in moves.enumerated() {
+            if index == heldAfter { _ = press.hold() }
+            _ = press.move(to: y)
+        }
+        if heldAfter == moves.count { _ = press.hold() }
+        return press
+    }
+
+    private func release(_ press: MicPress) -> [MicPress.Release] {
+        [press.release(heardSpeech: false), press.release(heardSpeech: true)]
+    }
+
+    func testTapDictatesAndAQuickSwipeDownDoesNothing() {
+        XCTAssertEqual(release(press([])), [.dictate, .dictate])
+        XCTAssertEqual(release(press([-10, 16, 0])), [.dictate, .dictate])
+        XCTAssertEqual(release(press([17])), [.nothing, .nothing])
+        XCTAssertEqual(release(press([40, 0])), [.nothing, .nothing], "Coming back does not turn a swipe into a tap")
+    }
+
+    func testHoldStartsOnceByTimeOrByMovingUp() {
+        var timed = MicPress()
+        XCTAssertFalse(timed.move(to: -10))
+        XCTAssertTrue(timed.hold())
+        XCTAssertFalse(timed.hold())
+        XCTAssertFalse(timed.move(to: -30))
+
+        var lifted = MicPress()
+        XCTAssertTrue(lifted.move(to: -11))
+        XCTAssertFalse(lifted.hold(), "The delay ends after the finger already moved")
+        XCTAssertTrue(lifted.isHolding)
+    }
+
+    func testReleaseWithoutSlidingKeepsListening() {
+        XCTAssertEqual(release(press([], heldAfter: 0)), [.keepListening, .keepListening])
+        XCTAssertEqual(release(press([-55, 63], heldAfter: 0)), [.keepListening, .keepListening])
+        XCTAssertEqual(release(press([30], heldAfter: 1)), [.keepListening, .keepListening])
+    }
+
+    func testUpTranslatesOnlyAfterSpeech() {
+        XCTAssertEqual(release(press([-56], heldAfter: 0)), [.keepListening, .translate])
+        XCTAssertEqual(release(press([-20, -200])), [.keepListening, .translate], "Early lift, no delay needed")
+    }
+
+    func testDownCancelsWithOrWithoutSpeech() {
+        XCTAssertEqual(release(press([64], heldAfter: 0)), [.cancel, .cancel])
+        XCTAssertEqual(release(press([-80, 90], heldAfter: 0)), [.cancel, .cancel], "Straight from the top")
+        XCTAssertEqual(release(press([90], heldAfter: 1)), [.cancel, .cancel], "Already below when the delay ends")
+    }
+
+    func testZonesAreEasierToKeepThanToEnter() {
+        let cases: [([CGFloat], MicPress.Zone)] = [
+            ([-55], .center), ([-56], .up), ([-56, -40], .up), ([-56, -39], .center), ([-56, -39, -55], .center),
+            ([63], .center), ([64], .down), ([64, 48], .down), ([64, 47], .center), ([64, 47, 63], .center),
+            ([64, -56], .up), ([-56, 64], .down)
+        ]
+        for (moves, zone) in cases { XCTAssertEqual(press(moves, heldAfter: 0).zone, zone, "\(moves)") }
+    }
+
+    func testProgressFollowsTheFingerInSmallSteps() {
+        XCTAssertEqual(press([0], heldAfter: 0).upProgress, 0)
+        XCTAssertEqual(press([50], heldAfter: 0).upProgress, 0)
+        XCTAssertEqual(press([-28], heldAfter: 0).upProgress, 0.5, accuracy: 0.03)
+        XCTAssertEqual(press([-300], heldAfter: 0).upProgress, 1)
+        XCTAssertEqual(press([-30], heldAfter: 0), press([-31], heldAfter: 0), "Equal values do not redraw")
+    }
+
+    func testFinishButtonCancelsOnlyWhenPulledDown() {
+        for y: CGFloat in [0, -200, 48] { XCTAssertFalse(MicPress.finishCancels(at: y)) }
+        XCTAssertTrue(MicPress.finishCancels(at: 49))
+    }
+
+    func testFinishIgnoresDoubleTapOnlyDuringAppStartup() {
+        XCTAssertEqual(MicPress.finishAction(cancels: false, appElapsed: .zero), .ignore)
+        XCTAssertEqual(MicPress.finishAction(cancels: false, appElapsed: .milliseconds(499)), .ignore)
+        XCTAssertEqual(MicPress.finishAction(cancels: false, appElapsed: .milliseconds(500)), .finish)
+        XCTAssertEqual(MicPress.finishAction(cancels: false, appElapsed: nil), .finish)
+    }
+
+    func testEarlyFinishPressCanStillSlideToCancel() {
+        let cancels = MicPress.finishCancels(at: 64)
+        XCTAssertEqual(MicPress.finishAction(cancels: cancels, appElapsed: .milliseconds(100)), .cancel)
+    }
+
+    func testColumnsFitEveryWidth() throws {
+        for width: CGFloat in [320, 393, 466, 599] { XCTAssertNil(KeyboardColumns.widths(for: width)) }
+        for width: CGFloat in [600, 669, 852, 951, 1_200] {
+            let columns = try XCTUnwrap(KeyboardColumns.widths(for: width))
+            XCTAssertEqual(columns.side + 16 + columns.main, width)
+            XCTAssertGreaterThanOrEqual(columns.side, 200)
+            XCTAssertGreaterThanOrEqual(columns.main, 370, "The arc is 370 wide")
+        }
+        XCTAssertEqual(try XCTUnwrap(KeyboardColumns.widths(for: 669)).side, 243)
+    }
+}
+
 /// Two in-process endpoints. No UIKit, microphone, real app group or provider.
 final class KeyboardTranslationIPCTests: XCTestCase {
     private typealias Mailbox = RecordingMailbox

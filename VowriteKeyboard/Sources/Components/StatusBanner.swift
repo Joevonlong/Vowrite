@@ -1,36 +1,56 @@
 import SwiftUI
 import VowriteKit
 
-struct StatusBanner: View {
+/// One sentence and what the user can do about it. Stays until they choose.
+struct KeyboardMessage: View {
+    enum Action {
+        case run(() -> Void)
+        /// A path in the containing app. `Link` opens it on every supported iOS version.
+        case open(String)
+    }
+
     let icon: String
-    let message: String
-    let actionLabel: String
-    let action: () -> Void
+    var bad = false
+    let primary: (String, Action)
+    var secondary: (String, () -> Void)?
+    let text: String
 
     var body: some View {
         VStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.title2)
-                .foregroundStyle(VW.Colors.Status.warning)
-
-            Text(message)
-                .font(.subheadline)
-                .foregroundStyle(KeyboardTheme.subtitleColor)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 20)
-
-            Button(action: action) {
-                Text(actionLabel)
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(bad ? VW.Colors.Status.error : VW.Colors.Text.primary)
+                    .accessibilityHidden(true)
+                Text(text)
                     .font(.subheadline)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(KeyboardTheme.accentText)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 44)
-                    .background(
-                        KeyboardTheme.accentFill,
-                        in: RoundedRectangle(cornerRadius: 8)
-                    )
+                    .foregroundStyle(VW.Colors.Text.primary)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
             }
+            .frame(maxWidth: 330)
+            HStack(spacing: 10) {
+                switch primary.1 {
+                case .run(let action):
+                    Button(action: action) { primaryLabel }
+                case .open(let path):
+                    Link(destination: URL(string: "vowrite://\(path)")!) { primaryLabel }
+                }
+                if let secondary {
+                    Button(action: secondary.1) { Text(secondary.0).font(.subheadline.weight(.medium)).keyCap() }
+                }
+            }
+            .buttonStyle(KeyStyle())
         }
+        .padding(.horizontal, 12)
+    }
+
+    private var primaryLabel: some View {
+        Text(primary.0)
+            .font(.callout.weight(.semibold))
+            .foregroundStyle(VW.Colors.Ink.onFill)
+            .padding(.horizontal, 20)
+            .frame(height: 48)
+            .background(VW.Colors.Ink.fill, in: Capsule())
     }
 }

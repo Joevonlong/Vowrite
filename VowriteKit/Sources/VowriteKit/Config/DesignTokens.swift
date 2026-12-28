@@ -75,6 +75,26 @@ public enum VW {
         public enum Action {
             public static let primary = adaptive(light: 0x1D4ED8, dark: 0x93B4FF)
             public static let soft = adaptive(light: 0xEAF0FF, dark: 0x23324F)
+            /// Text and icons on a `primary` fill.
+            public static let onPrimary = adaptive(light: 0xFFFFFF, dark: 0x111318)
+        }
+
+        /// Ink is the main action (dictate, finish, confirm). Blue, `Action`, is translation and selection.
+        public enum Ink {
+            public static let fill = adaptive(light: 0x17202B, dark: 0xF3F5F7)
+            public static let onFill = adaptive(light: 0xFFFFFF, dark: 0x111318)
+        }
+
+        /// Controls that sit on the system keyboard backdrop.
+        public enum Key {
+            public static let fill = adaptive(light: 0xFFFFFF, dark: 0x3B3F47)
+            public static let secondary = adaptive(light: 0xD0D5DD, dark: 0x2C2F36)
+        }
+
+        /// Base hues of the hold-to-translate glow. The drawing sets their opacity.
+        public enum Glow {
+            public static let translate = adaptive(light: 0x1D4ED8, dark: 0xBED0FF)
+            public static let cancel = adaptive(light: 0xB42318, dark: 0xFF968C)
         }
 
         public enum Border {
@@ -156,5 +176,90 @@ public enum VW {
         public enum Destructive {
             public static let background = Color.red.opacity(0.06)
         }
+    }
+}
+
+/// One touch on the keyboard's microphone. Pure: the view supplies movement (points, up is
+/// negative), the end of the hold delay, and whether speech was heard. Lives here until the
+/// keyboard target can take a new file.
+///
+/// A tap dictates. Holding, or moving up early, starts a translation recording. Then only the
+/// release decides: up is translate now, down is cancel, anywhere else keeps listening.
+public struct MicPress: Equatable {
+    public enum Zone: Equatable { case center, up, down }
+    public enum Release: Equatable { case nothing, dictate, keepListening, translate, cancel }
+
+    public static let holdDelay: TimeInterval = 0.35
+    public static let earlyLift: CGFloat = 10
+    public static let swipeSlop: CGFloat = 16
+    /// Further to enter a zone than to stay in it, so a resting finger does not flicker.
+    public static let upEnter: CGFloat = 56, upStay: CGFloat = 40
+    public static let downEnter: CGFloat = 64, downStay: CGFloat = 48
+
+    public private(set) var isHolding = false
+    public private(set) var zone = Zone.center
+    private var swiped = false
+    /// In steps of 3 points, so small movements do not redraw the keyboard.
+    private var offset: CGFloat = 0
+
+    public init() {}
+
+    /// 0 at rest, 1 where `up` begins.
+    public var upProgress: CGFloat { min(1, max(0, -offset / Self.upEnter)) }
+
+    /// True when this movement started the hold.
+    public mutating func move(to y: CGFloat) -> Bool {
+        offset = (y / 3).rounded() * 3
+        let begins = !isHolding && y < -Self.earlyLift
+        if begins { isHolding = true }
+        if isHolding { place(y) } else if y > Self.swipeSlop { swiped = true }
+        return begins
+    }
+
+    /// The hold delay passed. True when this started the hold.
+    public mutating func hold() -> Bool {
+        guard !isHolding else { return false }
+        isHolding = true
+        place(offset)
+        return true
+    }
+
+    private mutating func place(_ y: CGFloat) {
+        if y <= -(zone == .up ? Self.upStay : Self.upEnter) {
+            zone = .up
+        } else if y >= (zone == .down ? Self.downStay : Self.downEnter) {
+            zone = .down
+        } else {
+            zone = .center
+        }
+    }
+
+    public func release(heardSpeech: Bool) -> Release {
+        guard isHolding else { return swiped ? .nothing : .dictate }
+        switch zone {
+        case .center: return .keepListening
+        case .up: return heardSpeech ? .translate : .keepListening
+        case .down: return .cancel
+        }
+    }
+
+    /// The finish button: slide down to cancel, any other release finishes.
+    public static func finishCancels(at y: CGFloat) -> Bool { y > downStay }
+
+    /// Only the containing app shows Finish immediately. Direct capture already waits for audio.
+    public enum FinishAction { case cancel, finish, ignore }
+    public static func finishAction(cancels: Bool, appElapsed: Duration?) -> FinishAction {
+        if cancels { return .cancel }
+        if let appElapsed, appElapsed < .milliseconds(500) { return .ignore }
+        return .finish
+    }
+}
+
+public enum KeyboardColumns {
+    /// Widths of the unfolded layout, or nil for one column. The main column is under the right hand.
+    public static func widths(for width: CGFloat) -> (side: CGFloat, main: CGFloat)? {
+        guard width >= 600 else { return nil }
+        let main = min(max(410, width / 2 - 16), width - 216)
+        return (width - main - 16, main)
     }
 }

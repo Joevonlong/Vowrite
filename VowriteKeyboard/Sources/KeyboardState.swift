@@ -17,21 +17,25 @@ final class KeyboardState: ObservableObject {
     /// The orb is still shown but with a different label ("点击激活").
     @Published var needsActivation: Bool = false
 
-    /// F-064: Set to true while a translate-mode recording is active. Drives
-    /// the "Translating to {language}" banner in the recording view. Cleared
-    /// when the recording lifecycle ends (done / error / cancel).
-    @Published var isInTranslateSession: Bool = false
-    /// F-064: Language code of the active translation target
-    /// (SupportedLanguage rawValue, e.g. "en", "zh"). Set at the moment the
-    /// user commits to the translate arc; reset when the session ends. The
-    /// banner localises this on render through `Locale.current` — the speaker
-    /// must read the prompt in their own language, not in the target language
-    /// they can't read.
-    @Published var translationTargetCode: String = ""
-    /// F-064: True while the long-press 口述/翻译 selection arcs are visible.
-    /// Owned by RecordArea, mirrored here so KeyboardView can hide the TopBar
-    /// during the selection gesture (matching the design mockup).
-    @Published var isModeSelectionExpanded: Bool = false
+    /// True while the active recording will be translated. Cleared when it ends.
+    @Published private(set) var isInTranslateSession = false
+    /// The keyboard's microphone is starting. Nothing is recorded yet, and `viewState` is still idle.
+    @Published private(set) var isPreparing = false
+    /// The user finished, but the microphone has not reported back yet.
+    @Published private(set) var isStopping = false
+    /// Decides whether releasing at the top may already finish the recording.
+    var heardSpeech: Bool { voicedTicks >= 2 }
+    private var voicedTicks = 0
+    /// For "try again" after a recording that produced nothing.
+    private(set) var lastWasTranslation = false
+
+    /// What the voice panel shows. The recording itself is driven by `viewState`.
+    enum Stage { case ready, preparing, listening, working }
+    var stage: Stage {
+        if viewState == .processing || isStopping { return .working }
+        if viewState == .recording { return .listening }
+        return isPreparing ? .preparing : .ready
+    }
 
     // F-071: Input mode toggle
     @Published var inputMode: InputMode = .voice
@@ -58,6 +62,10 @@ final class KeyboardState: ObservableObject {
     private var identifierMoved = false
     private var held: HeldResult?
     private var sentAt: Date?
+    // Unlike sentAt, survives the app's first acknowledgement.
+    private var appStartedAt: ContinuousClock.Instant?
+    var appElapsed: Duration? { appStartedAt?.duration(to: .now) }
+    @Published var micClosing = false
     private var stoppedAt: Date?
 
     // Recording inside the keyboard. See `DirectRecording` for who may hold the microphone.
@@ -105,13 +113,13 @@ final class KeyboardState: ObservableObject {
         pollTimer?.invalidate()
     }
 
-    /// `appearing` shows why the last recording stopped, once. The initial load runs too early for that.
+    /// A new keyboard session never presents a previous session's interruption.
     func reloadConfiguration(appearing: Bool = false) {
         // A reappearing controller cannot prove continuity of the input target.
         // Never reconstruct a claim or insert a result left by a previous keyboard.
         interrupt(.keyboardReloaded)
         discardHeld(.keyboardReloaded)
-        isModeSelectionExpanded = false
+        micClosing = false
         // F-071: Always reset input mode on each keyboard activation
         inputMode = .voice
         keyboardLayout = .letters
@@ -163,8 +171,8 @@ final class KeyboardState: ObservableObject {
 
         if appearing { directFailed = false }
         needsActivation = !ipc.isServiceAlive && !directAvailable
-        let recent = appearing ? RecordingStop.takeRecent(in: VowriteStorage.defaults) : nil
-        viewState = recent.map(ViewState.stopped) ?? .idle
+        if appearing { _ = RecordingStop.takeRecent(in: VowriteStorage.defaults) }
+        viewState = .idle
     }
 
     func dismissStop() {
@@ -218,15 +226,50 @@ final class KeyboardState: ObservableObject {
         aiEnabled.toggle()
     }
 
+    // MARK: - Translation target
+
+    /// The mode the next translation uses. See `RecordingRequest.start`.
+    private var translation: Mode? {
+        currentMode.isTranslation ? currentMode : modes.first { $0.isTranslation }
+    }
+    var targetLanguage: SupportedLanguage {
+        translation?.targetLanguage.flatMap { SupportedLanguage(rawValue: $0) } ?? .en
+    }
+
+    private static let recentTargetsKey = "keyboardRecentTranslationTargets"
+    /// The current target first, then the ones used before it.
+    var recentTargets: [SupportedLanguage] {
+        let stored = VowriteStorage.defaults.stringArray(forKey: Self.recentTargetsKey) ?? []
+        let all = [targetLanguage] + stored.compactMap { SupportedLanguage(rawValue: $0) } + [.de, .en, .zhHans]
+        return Array(all.reduce(into: [SupportedLanguage]()) { if !$0.contains($1) { $0.append($1) } }.prefix(3))
+    }
+
+    /// Same place as the app's setting. It applies from the next recording on.
+    func setTarget(_ language: SupportedLanguage) {
+        let manager = ModeManager.shared
+        manager.reload() // Do not write back what the app changed meanwhile.
+        guard let id = translation?.id, var mode = manager.modes.first(where: { $0.id == id }) else { return }
+        let recent = recentTargets
+        mode.targetLanguage = language.rawValue
+        manager.updateMode(mode)
+        modes = manager.modes
+        if currentMode.id == id { currentMode = mode }
+        VowriteStorage.defaults.set(([language] + recent).map(\.rawValue), forKey: Self.recentTargetsKey)
+    }
+
     // MARK: - Recording via IPC
 
     func startRecording() { start(oneShot: false) }
     func startTranslateRecording() { start(oneShot: true) }
+    func startAgain() { start(oneShot: lastWasTranslation) }
 
     private func start(oneShot: Bool) {
         if let owner = Self.owner, owner !== self { owner.interrupt(.replaced) }
-        guard DirectRecording.canStart(after: direct) else { return }
+        // Never replay a tap later: the keyboard or input target may have changed.
+        micClosing = !DirectRecording.canStart(after: direct)
+        guard !micClosing else { return }
         if Self.owner === self { cancelRecording() }
+        lastWasTranslation = oneShot
         discardHeld()
         _ = RecordingStop.takeRecent(in: VowriteStorage.defaults)
         // Update the label too, so the tap has a visible effect even if the app does not open.
@@ -251,22 +294,29 @@ final class KeyboardState: ObservableObject {
         // With the note in pollIPCState, tells the two suspected silent causes apart on a device.
         Self.logger.notice("start synchronize=\(VowriteStorage.defaults.synchronize(), privacy: .public)")
         ipc.sendCommand(.start)
+        appStartedAt = .now
         sentAt = Date()
         showRecording(attempt)
         startPolling()
     }
 
     private func showRecording(_ request: RecordingRequest) {
-        if request.source.intent == .oneShotTranslation {
-            translationTargetCode = request.mode.targetLanguage ?? ""
-            isInTranslateSession = true
-        }
+        isInTranslateSession = request.mode.isTranslation
+        isPreparing = false
         viewState = .recording
+        voicedTicks = 0
         audioLevel = 0
         recordingDuration = 0
     }
 
-    /// The idle screen stays until the first real sound arrives.
+    /// Same limit as the silence check before transcription.
+    private func show(level: Float, duration: TimeInterval) {
+        if level > 0.05 { voicedTicks += 1 }
+        audioLevel = level
+        recordingDuration = duration
+    }
+
+    /// The preparing screen stays until the first real sound arrives.
     private func startDirect(_ request: RecordingRequest, in view: UIView) {
         guard request.isConfigured() else { finish(.error("Missing configuration"), cancel: true); return }
         let polish = SpeculativePolish()
@@ -295,6 +345,9 @@ final class KeyboardState: ObservableObject {
         direct = recording
         notedAt = .distantPast
         viewState = .idle
+        voicedTicks = 0
+        isInTranslateSession = request.mode.isTranslation
+        isPreparing = true
         startPolling()
         recording.start()
     }
@@ -305,6 +358,7 @@ final class KeyboardState: ObservableObject {
         if let direct {
             guard !direct.isOpening else { return }
             stoppedAt = Date()
+            isStopping = true
             direct.stop()
             return
         }
@@ -313,6 +367,7 @@ final class KeyboardState: ObservableObject {
             return
         }
         stoppedAt = Date()
+        isStopping = true
         ipc.sendCommand(.stop)
     }
 
@@ -368,11 +423,14 @@ final class KeyboardState: ObservableObject {
         }
         if Self.owner === self { Self.owner = nil }
         self.request = nil
+        appStartedAt = nil
         target = nil
         sentAt = nil
         stoppedAt = nil
         stopPolling()
-        clearTranslateSession()
+        isInTranslateSession = false
+        isPreparing = false
+        isStopping = false
         viewState = state
     }
 
@@ -385,13 +443,6 @@ final class KeyboardState: ObservableObject {
     /// The keyboard is suspended next, without `viewWillDisappear`, and could not close its microphone then.
     func hostDidEnterBackground() {
         if direct != nil { interrupt(.keyboardClosed) }
-    }
-
-    private func clearTranslateSession() {
-        if isInTranslateSession {
-            isInTranslateSession = false
-            translationTargetCode = ""
-        }
     }
 
     // MARK: - Service Alive Check
@@ -437,7 +488,7 @@ final class KeyboardState: ObservableObject {
 
     private func pollIPCState() {
         guard let request, let keyboard = Self.mailbox, let controller = inputViewController else {
-            interrupt(.keyboardClosed) // The next keyboard shows this.
+            interrupt(.keyboardClosed)
             return
         }
         guard Self.owner === self else { interrupt(.replaced); return }
@@ -478,8 +529,7 @@ final class KeyboardState: ObservableObject {
             if stoppedAt != nil, request.isClosed(in: VowriteStorage.defaults) {
                 viewState = .processing
             } else {
-                audioLevel = ipc.audioLevel
-                recordingDuration = ipc.recordingDuration
+                show(level: ipc.audioLevel, duration: ipc.recordingDuration)
             }
         }
     }
@@ -499,8 +549,7 @@ final class KeyboardState: ObservableObject {
         guard let result = direct.takeResult() else {
             if let stoppedAt, Date().timeIntervalSince(stoppedAt) >= 300 { interrupt(.timedOut); return }
             if viewState == .recording {
-                audioLevel = direct.level
-                recordingDuration = direct.duration
+                show(level: direct.level, duration: direct.duration)
             }
             return
         }
