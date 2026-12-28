@@ -15,6 +15,7 @@ struct ProviderSections: View {
     @State private var recovery = APIConfig.pendingPresetRecovery
     @State private var plans = APIPresetStore.userPresets
     @State private var selected = APIConfig.activePreset?.id
+    @FocusState private var focusedKey: APIProvider?
     @State private var key: APIProvider?
     @State private var expanded = false
     @State private var checking = false
@@ -31,13 +32,13 @@ struct ProviderSections: View {
                 Text(interfaceText("讯飞密钥已保存，没法自动检查，录一句试试。", "iFlytek key saved. Try a dictation to check it."))
             }
             if !onboarding { status }
-            SettingsSection(icon: "list.bullet", title: interfaceText("方案", "Plan")) {
+            SettingsSection(icon: "list.bullet", title: interfaceText("方案", "Plan"), rows: true) {
                 ForEach(builtins) { preset in
                     plan(preset.id, preset.configuration.summary, detail(preset), preset.configuration)
                 }
                 if !onboarding { customPlans }
             }
-            SettingsSection(icon: "key", title: interfaceText("密钥", "Keys")) {
+            SettingsSection(icon: "key", title: interfaceText("密钥", "Keys"), rows: true) {
                 ForEach(config.providers) { provider in
                     if provider.requiresAPIKey {
                         Button { key = provider } label: {
@@ -50,16 +51,19 @@ struct ProviderSections: View {
                                 Image(systemName: "chevron.right")
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain)
-                    } else { Text(provider.settingsName + interfaceText(" 不需要密钥", " needs no key")) }
+                            .focused($focusedKey, equals: provider)
+                            .fontWeight(onboarding && config.missingKeys.first == provider ? .bold : .regular)
+                            .settingsLine()
+                    } else { Text(provider.settingsName + interfaceText(" 不需要密钥", " needs no key")).settingsLine() }
                 }
                 if !onboarding {
                     Menu(interfaceText("别的服务商的密钥", "Keys for other providers")) {
                         ForEach(KeyVault.managedProviders.filter { !config.providers.contains($0) }) { provider in
                             Button(provider.settingsName + (KeyVault.hasKey(for: provider) ? interfaceText("（已存）", " (Saved)") : "")) { key = provider }
                         }
-                    }
+                    }.frame(maxWidth: .infinity, alignment: .trailing).settingsLine()
                 }
-                Text(interfaceText("密钥只存在这台 Mac 的钥匙串里。", "Keys stay in this Mac’s keychain.")).font(.caption)
+                Text(interfaceText("密钥只存在这台 Mac 的钥匙串里。", "Keys stay in this Mac’s keychain.")).font(.caption).settingsLine()
             }
             if !onboarding {
                 DisclosureGroup(interfaceText("自己选服务商和模型", "Choose providers and models"), isExpanded: $expanded) {
@@ -73,6 +77,9 @@ struct ProviderSections: View {
         }
         .disabled(checking)
         .onAppear(perform: reload)
+        .task(id: config.missingKeys.first) {
+            if onboarding { focusedKey = config.missingKeys.first }
+        }
         .sheet(item: $key, onDismiss: reload) { KeyEditor(provider: $0, savedOffline: $savedOffline) }
         .alert(interfaceText("存成我的方案", "Save as my plan"), isPresented: $naming) {
             TextField(interfaceText("名称", "Name"), text: $name)
@@ -131,12 +138,13 @@ struct ProviderSections: View {
         }
         if selected == nil { LabeledContent(interfaceText("自己选的", "Custom"), value: config.summary) }
         HStack {
+            Spacer()
             Button(interfaceText("存成我的方案", "Save as my plan")) {
                 name = APIPresetStore.defaultPresetName(for: config)
                 naming = true
             }
             if config != .recommended { recommended }
-        }
+        }.settingsLine()
     }
 
     private func detail(_ preset: BuiltInAPIPreset) -> String {
@@ -163,7 +171,7 @@ struct ProviderSections: View {
                 Spacer()
                 if selected == id { Image(systemName: "checkmark").foregroundStyle(VW.Colors.Action.primary) }
             }.contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(selected == id ? .isSelected : [])
+        }.buttonStyle(.plain).accessibilityAddTraits(selected == id ? .isSelected : []).settingsLine()
     }
 
     private func reload() {

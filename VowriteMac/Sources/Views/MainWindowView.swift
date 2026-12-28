@@ -39,6 +39,17 @@ struct MainWindowView: View {
     @ObservedObject private var navigation = MainWindowNavigation.shared
     @AppStorage("appearanceMode") private var appearanceMode: String = AppearanceMode.system.rawValue
 
+    @FocusState private var focused: SidebarItem?
+    @State private var keyboard = false
+    @State private var monitor: Any?
+
+    private func select(_ item: SidebarItem) {
+        focused = item
+        navigation.showAbout = false
+        if item == .history { navigation.history(.all) }
+        else { navigation.selectedItem = item }
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             ScrollView {
@@ -50,9 +61,7 @@ struct MainWindowView: View {
                         }
                         let active = navigation.selectedItem == item
                         Button {
-                            navigation.showAbout = false
-                            if item == .history { navigation.history(.all) }
-                            else { navigation.selectedItem = item }
+                            select(item)
                         } label: {
                             HStack {
                                 Image(systemName: item.label.1).frame(width: S.xxxl).accessibilityHidden(true)
@@ -66,9 +75,24 @@ struct MainWindowView: View {
                             }.padding(S.md).contentShape(Rectangle())
                         }.buttonStyle(.plain).foregroundStyle(active ? C.Action.primary : C.Text.primary)
                             .background(active ? C.Surface.panel : .clear, in: RoundedRectangle(cornerRadius: VW.Radius.control))
+                            .focused($focused, equals: item)
+                            .focusEffectDisabled()
+                            .overlay {
+                                if keyboard && focused == item {
+                                    RoundedRectangle(cornerRadius: VW.Radius.control)
+                                        .stroke(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 3)
+                                        .allowsHitTesting(false)
+                                }
+                            }
                             .accessibilityAddTraits(active ? .isSelected : [])
                     }
                 }.padding(S.lg)
+                .onMoveCommand { direction in
+                    guard direction == .up || direction == .down,
+                          let focused, let index = SidebarItem.allCases.firstIndex(of: focused) else { return }
+                    let next = index + (direction == .up ? -1 : 1)
+                    if SidebarItem.allCases.indices.contains(next) { select(SidebarItem.allCases[next]) }
+                }
             }.frame(width: 202).background(C.Surface.secondary)
             detailView.frame(maxWidth: .infinity, maxHeight: .infinity).background(C.Surface.canvas)
         }
@@ -76,7 +100,21 @@ struct MainWindowView: View {
         .tint(C.Action.primary).foregroundStyle(C.Text.primary)
         .preferredColorScheme(AppearanceMode(rawValue: appearanceMode)?.colorScheme)
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
+        .onAppear {
+            focused = navigation.selectedItem
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { event in
+                if event.type == .leftMouseDown { keyboard = false }
+                else if [48, 123, 124, 125, 126].contains(event.keyCode) { keyboard = true }
+                return event
+            }
+        }
+        .onDisappear {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
         .onChange(of: navigation.selectedItem, initial: true) { _, item in
+            if focused != nil { focused = item }
             WindowHelper.updateTitle(item)
             appState.refreshSetup()
         }

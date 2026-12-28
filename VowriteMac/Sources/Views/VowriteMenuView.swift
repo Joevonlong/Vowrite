@@ -23,6 +23,12 @@ struct VowriteMenuView: View {
     @AppStorage("selectedMicrophoneID") private var mic = ""
     @State private var microphone = ""
 
+    private func refreshMicrophone() {
+        let device = mic.isEmpty ? nil : AVCaptureDevice(uniqueID: mic)
+        microphone = (device?.isConnected == true ? device : AVCaptureDevice.default(for: .audio))?.localizedName
+            ?? interfaceText("未连接", "Disconnected")
+    }
+
     var body: some View {
         let hotkey = appState.hotkeyManager
         if let issue = appState.setup.issue ?? appState.setup.translationIssue {
@@ -67,10 +73,10 @@ struct VowriteMenuView: View {
         Text(interfaceText("版本 ", "Version ") + AppVersion.current)
         Button(interfaceText("退出 Vowrite", "Quit Vowrite")) { NSApplication.shared.terminate(nil) }
             .keyboardShortcut("q", modifiers: .command)
-            .onAppear {
-                microphone = (AVCaptureDevice(uniqueID: mic) ?? AVCaptureDevice.default(for: .audio))?.localizedName
-                    ?? interfaceText("未连接", "Disconnected")
-            }
+            .onAppear(perform: refreshMicrophone)
+            .onChange(of: mic) { _, _ in refreshMicrophone() }
+            .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasConnectedNotification)) { _ in refreshMicrophone() }
+            .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)) { _ in refreshMicrophone() }
     }
 }
 
@@ -131,11 +137,11 @@ struct MicrophoneListView: View {
                 get: { selectedID.isEmpty },
                 set: { if $0 { SystemMicrophoneButton.select() } }
             ))
-            MicrophoneFallback(devices: devices, selectedID: selectedID)
+            MicrophoneFallback(devices: devices, selectedID: selectedID, menu: true)
             ForEach(devices, id: \.uniqueID) { device in
                 Toggle(device.localizedName, isOn: Binding(
                     get: { device.uniqueID == selectedID },
-                    set: { if $0 { selectedID = device.uniqueID } }
+                    set: { if $0 { MicrophoneFallback.select(device) } }
                 ))
             }
 
@@ -161,6 +167,7 @@ struct SystemMicrophoneButton: View {
 
     static func select() {
         UserDefaults.standard.removeObject(forKey: "selectedMicrophoneID")
+        UserDefaults.standard.removeObject(forKey: "selectedMicrophoneName")
     }
 
     var body: some View {
@@ -177,9 +184,36 @@ struct SystemMicrophoneButton: View {
 struct MicrophoneFallback: View {
     let devices: [AVCaptureDevice]
     let selectedID: String
+    var menu = false
+    @AppStorage("selectedMicrophoneName") private var savedName = ""
+
+    static func select(_ device: AVCaptureDevice) {
+        UserDefaults.standard.set(device.localizedName, forKey: "selectedMicrophoneName")
+        UserDefaults.standard.set(device.uniqueID, forKey: "selectedMicrophoneID")
+    }
+
+    static func name(_ id: String, _ saved: String) -> String {
+        if !saved.isEmpty { return saved }
+        return AVCaptureDevice(uniqueID: id)?.localizedName
+            ?? interfaceText("上次选的麦克风", "Previously selected microphone")
+    }
+
     var body: some View {
         if !selectedID.isEmpty && !devices.contains(where: { $0.uniqueID == selectedID }) {
-            Text(interfaceText("已拔下，先用系统默认", "Disconnected. Using the system default for now."))
+            let title = Self.name(selectedID, savedName)
+            let note = interfaceText("已拔下，先用系统默认", "Disconnected. Using the system default for now.")
+            if menu {
+                Toggle(isOn: .constant(true)) { Text(title); Text(note).font(.caption) }
+            } else {
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(title)
+                        Text(note).font(.caption).foregroundStyle(VW.Colors.Text.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "checkmark").foregroundStyle(VW.Colors.Action.primary)
+                }.accessibilityAddTraits(.isSelected).settingsLine()
+            }
         }
     }
 }

@@ -362,16 +362,17 @@ private struct ScenePolishControl: View {
             .background(VW.Colors.Surface.secondary, in: RoundedRectangle(cornerRadius: VW.Radius.control))
             Text(caption).foregroundStyle(VW.Colors.Text.secondary)
             if mode.macPolishLevel != nil {
-                Button(interfaceText("沿用原来的写法", "Keep previous writing style")) {
+                Button(interfaceText("改回原来的写法", "Restore previous writing style")) {
                     mode.restoreMacWritingStyle(opened: opened)
-                }.buttonStyle(.link)
+                }.buttonStyle(.bordered)
             }
             if mode.hasMacTemplateVariables {
-                Text(mode.macPolishLevel == nil
+                Label(mode.macPolishLevel == nil
                      ? interfaceText("选一档后，{text} 这类变量不再替换", "Choosing a level stops replacing variables like {text}.")
                      : interfaceText("更改档位后，模板变量会当作普通文字，不再替换。",
-                                     "Changing the level will treat template variables as plain text."))
-                    .font(.callout).foregroundStyle(VW.Colors.Text.secondary)
+                                     "Changing the level will treat template variables as plain text."),
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout).foregroundStyle(VW.Colors.Status.warning)
             }
         }
     }

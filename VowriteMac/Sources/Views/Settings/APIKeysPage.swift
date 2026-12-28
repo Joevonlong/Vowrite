@@ -20,21 +20,23 @@ struct EndpointControls: View {
     }
 
     var body: some View {
-        SettingsSection(icon: "cpu", title: speech ? interfaceText("语音识别", "Speech recognition") : interfaceText("整理和翻译", "Polish and translate")) {
-            Picker(interfaceText("服务商", "Provider"), selection: Binding(get: { endpoint.provider }, set: { provider in
-                guard provider != endpoint.provider else { return }
-                update(speech, .selectedEndpoint(provider, speech: speech))
-            })) {
-                ForEach(choices) { Text($0.settingsName).tag($0) }
-                if !choices.contains(endpoint.provider) { Text(endpoint.provider.settingsName).tag(endpoint.provider) }
+        SettingsSection(icon: "cpu", title: speech ? interfaceText("语音识别", "Speech recognition") : interfaceText("整理和翻译", "Polish and translate"), rows: true) {
+            SettingsRow(title: interfaceText("服务商", "Provider"), description: "") {
+                Picker(interfaceText("服务商", "Provider"), selection: Binding(get: { endpoint.provider }, set: { provider in
+                    guard provider != endpoint.provider else { return }
+                    update(speech, .selectedEndpoint(provider, speech: speech))
+                })) {
+                    ForEach(choices) { Text($0.settingsName).tag($0) }
+                    if !choices.contains(endpoint.provider) { Text(endpoint.provider.settingsName).tag(endpoint.provider) }
+                }.labelsHidden()
             }
-            LabeledContent(interfaceText("模型", "Model")) {
+            SettingsRow(title: interfaceText("模型", "Model"), description: "") {
                 Menu(endpoint.model.isEmpty ? interfaceText("选择模型", "Choose model") : endpoint.model) {
                     ForEach(models, id: \.self) { model in Button(model) { set(.model, model) } }
                     Button(interfaceText("手填模型", "Enter model")) { draft = endpoint.model; field = .model }
                 }
             }
-            LabeledContent(interfaceText("接口地址", "Base URL")) {
+            SettingsRow(title: interfaceText("接口地址", "Base URL"), description: "") {
                 if [.custom, .ollama].contains(endpoint.provider) {
                     Button(endpoint.baseURL.isEmpty ? interfaceText("填写地址", "Enter URL") : endpoint.baseURL) {
                         draft = endpoint.baseURL
@@ -43,11 +45,12 @@ struct EndpointControls: View {
                 } else { Text(endpoint.resolvedBaseURL).textSelection(.enabled) }
             }
             HStack {
+                if let checkResult { Text(checkResult) }
+                Spacer()
                 Button(interfaceText("检查连接", "Check connection")) { check() }
                     .disabled(checking || (endpoint.requiresAPIKey && !endpoint.hasKey) ||
                               (endpoint.provider == .custom && !["http", "https"].contains(URL(string: endpoint.resolvedBaseURL)?.scheme ?? "")))
-                if let checkResult { Text(checkResult) }
-            }
+            }.settingsLine()
         }
         .onChange(of: endpoint) { _, _ in checkResult = nil }
         .sheet(item: $field) { item in

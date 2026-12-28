@@ -4,6 +4,7 @@ import VowriteKit
 struct OnboardingView: View {
     @EnvironmentObject private var appState: AppState
     @AppStorage("appearanceMode") private var appearanceMode = AppearanceMode.system.rawValue
+    @FocusState private var continueFocused: Bool
     @State private var currentStep = 0
     @State private var mic = MacPermissionManager.hasMicrophoneAccess()
     @State private var access = MacPermissionManager.hasAccessibilityAccess()
@@ -36,7 +37,11 @@ struct OnboardingView: View {
                         LanguageContent().setupPanel()
                     case 1:
                         Text(interfaceText("允许两项权限", "Allow two permissions")).font(.title.bold())
-                        PermissionsContent().setupPanel()
+                        PermissionsContent(onboarding: true) {
+                            mic = true
+                            access = true
+                            continueFocused = true
+                        }.setupPanel()
                     case 2:
                         Text(interfaceText("连接服务商", "Connect a provider")).font(.title.bold())
                         ProviderSections(onboarding: true) { connected = $0 }
@@ -57,7 +62,8 @@ struct OnboardingView: View {
                 } else {
                     let skip = (currentStep == 1 && !(mic && access)) || (currentStep == 2 && !connected)
                     Button(skip ? interfaceText("以后再说", "Not now") : interfaceText("继续", "Continue")) { currentStep += 1 }
-                        .keyboardShortcut(.defaultAction).buttonStyle(SettingsPrimaryButton(secondary: skip))
+                        .focused($continueFocused)
+                        .keyboardShortcut(skip ? nil : .defaultAction).buttonStyle(SettingsPrimaryButton(secondary: skip))
                 }
             }
         }
@@ -136,6 +142,6 @@ enum OnboardingManager {
 
 private extension View {
     func setupPanel() -> some View {
-        padding(VW.Spacing.xxl).background(VW.Colors.Surface.panel, in: RoundedRectangle(cornerRadius: VW.Radius.panel))
+        settingsDividers().padding(VW.Spacing.xxl).background(VW.Colors.Surface.panel, in: RoundedRectangle(cornerRadius: VW.Radius.panel))
     }
 }

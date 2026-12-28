@@ -89,9 +89,7 @@ struct OverviewPageView: View {
                 app.toggleRecording()
             } label: {
                 Label(interfaceText("开始说话", "Start speaking") + "  " + shortcut, systemImage: "mic")
-                    .padding(.horizontal, S.xl).padding(.vertical, S.md)
-                    .foregroundStyle(C.Ink.onFill).background(C.Ink.fill, in: RoundedRectangle(cornerRadius: VW.Radius.control))
-            }.buttonStyle(.plain).disabled(!app.setup.ready || app.state == .processing)
+            }.buttonStyle(SettingsPrimaryButton(outlineWhenDisabled: true)).disabled(!app.setup.ready || app.state == .processing)
         }
     }
 

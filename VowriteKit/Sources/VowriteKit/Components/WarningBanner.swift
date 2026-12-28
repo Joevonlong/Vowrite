@@ -38,9 +38,14 @@ public struct WarningBanner: View {
             Button(action: action) {
                 Text(title).fontWeight(.medium).multilineTextAlignment(.center)
                     .fixedSize(horizontal: !size.isAccessibilitySize, vertical: true)
+                    #if os(macOS)
+                    .font(.system(size: 12)).padding(.horizontal, 10).frame(minHeight: 28)
+                    .background(VW.Colors.Surface.panel, in: RoundedRectangle(cornerRadius: 8))
+                    #else
                     .padding(.horizontal, VW.Spacing.md).padding(.vertical, VW.Spacing.xs)
                     .frame(minWidth: 44, minHeight: 44)
                     .background(VW.Colors.Surface.panel, in: Capsule())
+                    #endif
             }
             .buttonStyle(.plain)
             .accessibilityLabel(title + interfaceText("，", ", ") + message)

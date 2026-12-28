@@ -65,6 +65,8 @@ private struct BuiltinVoiceEffectOverlay: View {
             onCancel: { appState.cancelRecording() },
             onFinish: { appState.stopRecording() }
         )
+        // The panel already casts a shadow. Clip the capsule’s own blur before adding the badge.
+        .clipShape(Capsule())
         .overlay(alignment: .topTrailing) {
             if let badge = sessionBadge {
                 Label(badge.label, systemImage: badge.icon)

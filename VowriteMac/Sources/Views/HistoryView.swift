@@ -155,11 +155,12 @@ struct HistoryPageView: View {
 
     private var entries: some View {
         ScrollViewReader { reader in
+            let firstOld = groups.first { ($0.first?.day ?? Int.max) < (app.stats.startDay ?? Int.max) }?.first?.day
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: S.xs) {
                     ForEach(groups, id: \.first?.day) { rows in
                         if let row = rows.first {
-                            heading(row, rows.count)
+                            heading(row, rows.count, firstOld: row.day == firstOld)
                             let list = shown(rows)
                             ForEach(list) { item in
                                 let active = selecting ? selected.contains(item.id) : (focus ?? groups.first?.first?.id) == item.id
@@ -181,7 +182,7 @@ struct HistoryPageView: View {
         }
     }
 
-    private func heading(_ row: HistoryEntry, _ count: Int) -> some View {
+    private func heading(_ row: HistoryEntry, _ count: Int, firstOld: Bool) -> some View {
         let day = row.day, totals = app.stats.day(day), start = app.stats.startDay ?? Int.max
         let gone = deleted[String(day), default: 0]
         var summary = interfaceText("\(count) 条", count == 1 ? "1 entry" : "\(count) entries")
@@ -192,8 +193,8 @@ struct HistoryPageView: View {
             if gone > 0 { summary += interfaceText("，已删 \(gone) 条", ", \(gone) deleted") }
         }
         return VStack(alignment: .leading) {
-            if day < start && app.stats.startDay != nil {
-                Text(interfaceText("升级前的记录，不计入统计。", "Before the update. Excluded from statistics."))
+            if filter.query.isEmpty, firstOld, app.stats.startDay != nil {
+                Text(interfaceText("下面是升级前的记录，不计入统计。", "From before the update. Not included in your statistics."))
                     .font(.footnote.weight(.regular)).padding(.bottom, S.sm)
             }
             HStack {
