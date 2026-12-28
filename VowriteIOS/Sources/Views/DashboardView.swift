@@ -348,6 +348,12 @@ struct DashboardView: View {
 
     private func formatCountdown(_ seconds: TimeInterval) -> String {
         let total = max(0, Int(seconds))
+        if total >= 3_600 {
+            let h = total / 3_600
+            let m = (total % 3_600) / 60
+            let s = total % 60
+            return String(format: "%d:%02d:%02d", h, m, s)
+        }
         let m = total / 60
         let s = total % 60
         return String(format: "%d:%02d", m, s)
