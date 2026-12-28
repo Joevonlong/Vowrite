@@ -234,32 +234,10 @@ public final class SpeculativePolish {
             return try await fallbackPolish(transcript, modeConfig, promptContext)
         }
 
-        // F-045: Expand context variables in the pre-built system prompt.
-        // F-063: Translation mode prompt has no placeholders; expansion is a no-op
-        // but stays cheap enough to leave on the polish-shared path.
-        var expandedSystemPrompt = config.systemPrompt
-        if !modeConfig.isTranslation, let ctx = config.promptContext ?? promptContext {
-            expandedSystemPrompt = ctx.expandAll(expandedSystemPrompt, text: transcript)
-        }
-
-        let wrappedText: String
-        if modeConfig.isTranslation {
-            wrappedText = """
-            Translate the following transcript. Output ONLY the translation, nothing else.
-
-            --- TRANSCRIPT START ---
-            \(transcript)
-            --- TRANSCRIPT END ---
-            """
-        } else {
-            wrappedText = """
-            Clean up the following speech transcript. Output ONLY the cleaned text, nothing else.
-
-            --- TRANSCRIPT START ---
-            \(transcript)
-            --- TRANSCRIPT END ---
-            """
-        }
+        let (expandedSystemPrompt, wrappedText) = Self.messages(
+            for: modeConfig, transcript: transcript, context: config.promptContext ?? promptContext,
+            preparedSystemPrompt: config.systemPrompt
+        )
 
         // F-055: Streaming path for OpenAI-compatible providers (when caller wants partial updates)
         if onPartial != nil {
@@ -420,10 +398,37 @@ public final class SpeculativePolish {
         let polishOverrides: [String: JSONValue]?
     }
 
+    static func messages(
+        for config: ModeConfig, transcript: String, context: PromptContext?, preparedSystemPrompt: String? = nil
+    ) -> (system: String, user: String) {
+        var system = preparedSystemPrompt ?? buildSystemPrompt(for: config)
+        // Legacy templates can expand variables even when they use scene rules.
+        if config.expandsVariables, let context {
+            system = context.expandAll(system, text: transcript)
+        }
+        let instruction: String
+        if config.isTranslation {
+            instruction = "Translate the following transcript. Output ONLY the translation, nothing else."
+        } else if config.usesSceneRules {
+            instruction = "Write up this transcript according to the rules."
+        } else {
+            instruction = "Clean up the following speech transcript. Output ONLY the cleaned text, nothing else."
+        }
+        return (system, """
+        \(instruction)
+
+        --- TRANSCRIPT START ---
+        \(transcript)
+        --- TRANSCRIPT END ---
+        """)
+    }
+
     /// Build the system prompt for either polish or translation mode.
     /// Shared between SpeculativePolish.prepare() and AIPolishService so the two
     /// paths stay consistent.
-    static func buildSystemPrompt(for modeConfig: ModeConfig) -> String {
+    static func buildSystemPrompt(
+        for modeConfig: ModeConfig, vocabularyHint: String? = ReplacementManager.llmVocabularyHint
+    ) -> String {
         // F-063: Translation mode uses a dedicated prompt and skips
         // outputStyle / userPrompt to avoid contaminating translation output.
         if modeConfig.isTranslation, let target = modeConfig.targetLanguage {
@@ -448,14 +453,14 @@ public final class SpeculativePolish {
             }
 
             // Vocabulary hint still helps preserve proper-noun spellings
-            if let vocabHint = ReplacementManager.llmVocabularyHint {
+            if let vocabHint = vocabularyHint {
                 prompt += "\n\n---\nImportant vocabulary (preserve exact spelling): \(vocabHint)"
             }
             return prompt
         }
 
         // Standard polish path
-        var systemPrompt = PromptConfig.effectiveSystemPrompt
+        var systemPrompt = modeConfig.usesSceneRules ? ScenePrompt.rules : PromptConfig.effectiveSystemPrompt
 
         // F-079: when the mode has an explicit language override with a
         // region variant (e.g. Mode.language == "zh-TW"), tell the LLM which
@@ -473,11 +478,14 @@ public final class SpeculativePolish {
         if !modeConfig.systemPrompt.isEmpty {
             systemPrompt += "\n\n---\nOutput formatting for current mode (\(modeConfig.modeName)):\n\(modeConfig.systemPrompt)"
         }
-        if !modeConfig.userPrompt.isEmpty {
+        if !modeConfig.usesSceneRules && !modeConfig.userPrompt.isEmpty {
             systemPrompt += "\n\n---\nAdditional user preferences for this mode:\n\(modeConfig.userPrompt)"
         }
-        if let vocabHint = ReplacementManager.llmVocabularyHint {
+        if let vocabHint = vocabularyHint {
             systemPrompt += "\n\n---\nImportant vocabulary (always use these exact spellings when relevant): \(vocabHint)"
+        }
+        if modeConfig.usesSceneRules {
+            systemPrompt += "\n\n" + ScenePrompt.closing
         }
         return systemPrompt
     }

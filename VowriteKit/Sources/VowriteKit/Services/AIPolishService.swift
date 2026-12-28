@@ -53,35 +53,9 @@ public final class AIPolishService {
             storedModel: selectedModel
         )
 
-        // F-063: branch translation vs polish via shared helper for consistency.
-        var systemPrompt = SpeculativePolish.buildSystemPrompt(for: config)
-
-        // F-045: Expand context variables. Translation mode skips expansion —
-        // its prompt has no placeholders and PromptContext (clipboard/selected)
-        // must NOT leak into translation content.
-        if !config.isTranslation, let ctx = promptContext {
-            systemPrompt = ctx.expandAll(systemPrompt, text: text)
-        }
-
-        // Wrap transcript in delimiters so the model treats it as data, not conversation
-        let wrappedText: String
-        if config.isTranslation {
-            wrappedText = """
-            Translate the following transcript. Output ONLY the translation, nothing else.
-
-            --- TRANSCRIPT START ---
-            \(text)
-            --- TRANSCRIPT END ---
-            """
-        } else {
-            wrappedText = """
-            Clean up the following speech transcript. Output ONLY the cleaned text, nothing else.
-
-            --- TRANSCRIPT START ---
-            \(text)
-            --- TRANSCRIPT END ---
-            """
-        }
+        let (systemPrompt, wrappedText) = SpeculativePolish.messages(
+            for: config, transcript: text, context: promptContext
+        )
 
         // F-073/F-082: per-model polish overrides from providers.json
         // (thinking/reasoning disabled, params to omit). Resolved once here —
