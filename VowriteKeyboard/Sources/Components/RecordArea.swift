@@ -374,6 +374,7 @@ private extension VoicePanel {
                     primary: (tr("插入第 \(k + 1) 条", "Insert \(k + 1)"), .run { state.insertNext(after: k) }),
                     secondary: thread.canCombine ? (tr("其余放在一起", "Insert all"), { state.insertNext(after: k, combine: true) }) : nil,
                     discard: { state.discardThread() },
+                    discardLabel: ("其余不要了", "Discard the rest"),
                     text: warning + tr(prompt, "Split into \(n). Post \(k) inserted."))
             }
             return KeyboardMessage(icon: "character.cursor.ibeam",
@@ -412,7 +413,8 @@ private extension VoicePanel {
                         : tr("\(name) 的额度用完了，这段没有转成文字", "\(name)’s quota is used up. This one was not transcribed.")
                     return KeyboardMessage(icon: "key", primary: (tr("换服务商", "Switch provider"), .open("settings")),
                         secondary: state.canRetry ? (retry.0, { state.retryRecording() }) : close,
-                        discard: state.canRetry ? drop.1 : nil, text: reason)
+                        discard: state.canRetry ? drop.1 : nil,
+                        discardLabel: ("丢弃录音", "Discard recording"), text: reason)
                 case .minute:
                     if state.canRetry {
                         return KeyboardMessage(icon: "exclamationmark.triangle", primary: retry, secondary: drop,

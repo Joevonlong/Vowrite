@@ -13,6 +13,9 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 
 ### Added
 
+- **Cancel while processing**: Esc now cancels transcription, polish or translation as well as recording. Vowrite takes over Esc only while it is working and returns it afterwards.
+- If a translation fails, Vowrite pastes nothing by itself and offers two buttons: Retry, and Insert original.
+- A "Groq only" preset covers speech and polish with one key.
 - **F-094 Built-in Voice Bar effects**: General settings now offer the original 80 Open Design effects alongside all five existing recording indicators. The selected effect responds to live microphone level and recording state inside the same compact Voice Bar, while keeping the native timer, session badge, and recording controls.
 
 ### Changed
@@ -23,6 +26,8 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 
 ### Fixed
 
+- Vowrite checks that the field you started in still has focus before pasting, as far as macOS reports it. If focus moved, nothing is pasted and you can insert the text at the cursor or copy it.
+- Polishing has an overall time limit, including with Claude and backup providers.
 - **Cleaner polish output**: Echoed transcript markers, stock opening lines and quotes or code fences wrapped around the whole answer are removed. An answer cut off at the model's output limit, or left empty, now falls back with the usual failure notice instead of being pasted.
 - A replacement whose new text contains its trigger (such as "AI" → "AI assistant") no longer stacks. Snippets holding addresses, links, long numbers or long text are no longer sent to the model as vocabulary.
 - **Accessibility-aware text delivery**: When macOS Accessibility permission is missing for the running Vowrite build, dictation now stays recoverable in History and reports paste failure instead of silently claiming that a blocked Cmd+V succeeded.

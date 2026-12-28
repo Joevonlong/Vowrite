@@ -14,6 +14,7 @@ struct KeyboardMessage: View {
     let primary: (String, Action)
     var secondary: (String, () -> Void)?
     var discard: (() -> Void)?
+    var discardLabel = ("其余不要了", "Discard the rest")
     let text: String
 
     var body: some View {
@@ -42,7 +43,7 @@ struct KeyboardMessage: View {
                 }
                 if let discard {
                     Button(action: discard) { Image(systemName: "xmark").frame(width: 44, height: 44) }
-                        .accessibilityLabel(tr("其余不要了", "Discard the rest"))
+                        .accessibilityLabel(tr(discardLabel.0, discardLabel.1))
                 }
             }
             .buttonStyle(KeyStyle())

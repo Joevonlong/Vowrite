@@ -15,6 +15,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com).
 
 ## [Unreleased]
 
+### Changed
+
+- **Standby no longer holds the microphone**: Vowrite stays ready in the background through a tiny Picture in Picture window, plays no silent audio, and opens the microphone only between start and stop, so music and videos in other apps keep playing. Standby now stays on until you turn it off; on this first upgrade any shorter duration you had chosen is reset to "always on" once, and you can shorten it again in Settings. If standby is unavailable, or no sound arrives within about two seconds, the keyboard records by itself, which starts more slowly and pauses other audio.
+- **New voice keyboard**: tap the microphone to dictate; hold it to translate, slide up to get the translation, slide down to cancel, or let go to keep listening. "Recording" appears only once the microphone actually hears something.
+- **New first-run setup**: you dictate a first sentence before adding the keyboard. Groq is the suggested provider, and one key covers speech, polish and translation. Setup follows the phone's language.
+- **F-092 Provider model maintenance**: Shared provider metadata now keeps saved legacy model choices recoverable while showing only documented curated model choices. OpenRouter and Sherpa STT are unavailable until their runtime contracts are validated, and DeepSeek's fresh default is `deepseek-flash`.
+
+### Added
+
+- **Writing scenes on the pencil key**: X post, message, email, instructions for AI and notes, plus your own, each with a polish level (as is, light, smooth, rewrite). Existing scenes are kept. Long X posts are split into a numbered thread that you insert one post at a time.
+- **Retry with the same recording**: when speech recognition or translation fails, Retry uses the recording you already made. It is kept for up to ten minutes in a protected temporary file and deleted when it is used, discarded, or you leave the keyboard.
+- The keyboard tells a used-up quota from a short-term limit, and says when a key is rejected or a recording is too long.
+- **Recording inside the keyboard**: tapping the microphone records in the keyboard itself, for dictation and translation, without opening Vowrite first. "Recording" appears once the first sound arrives; a recording ends by itself after five minutes (three with Qwen or Doubao Speech) and is then transcribed, and so is one cut short by a call. When standby is unavailable, or the keyboard gets no sound within about two seconds, it records by itself. Audio stays in memory while recording; one protected temporary file exists only during transcription and is deleted afterwards.
+- **F-093 Doubao Speech transcription**: iOS and the keyboard can select Doubao Speech BigASR Flash with its separate Speech console API Key. Shared transcription converts recordings to bounded 16 kHz mono WAV and uses the native Flash request contract; asynchronous standard, idle, and streaming APIs remain unavailable.
+
+### Fixed
+
+- Polishing has an overall time limit, so a slow provider no longer leaves the keyboard waiting.
+
 ### Build
 
 - The Xcode project no longer presets a development team. Select your own Team under Signing & Capabilities for both the VowriteIOS and VowriteKeyboard targets; if Xcode reports that the bundle identifier is unavailable, change `com.vowrite.ios` and `com.vowrite.ios.keyboard` to identifiers you own and keep the keyboard ID as a child of the app ID.
@@ -32,15 +51,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com).
 
 - Pending keyboard history remains available until import/save completes and duplicate imports are deduplicated. Expired OAuth falls back to the regular provider endpoint, and unavailable Sherpa download controls stay hidden until runtime support is ready.
 - Switching an iOS provider now resets its endpoint to that provider's registry URL, so a new provider key cannot be sent to a previous provider's custom host. Saved unavailable and legacy model choices remain visible as saved selections until changed.
-
-### Added
-
-- **Recording inside the keyboard**: tapping the microphone records in the keyboard itself, for dictation and translation, without opening Vowrite first. "Recording" appears once the first sound arrives; a recording ends by itself after five minutes (three with Qwen or Doubao Speech) and is then transcribed, and so is one cut short by a call. While Vowrite is already active in the background, before you have allowed the microphone in Vowrite, or when the keyboard gets no sound within about two seconds, the previous activation flow is used. Audio stays in memory while recording; one protected temporary file exists only during transcription and is deleted afterwards.
-- **F-093 Doubao Speech transcription**: iOS and the keyboard can select Doubao Speech BigASR Flash with its separate Speech console API Key. Shared transcription converts recordings to bounded 16 kHz mono WAV and uses the native Flash request contract; asynchronous standard, idle, and streaming APIs remain unavailable.
-
-### Changed
-
-- **F-092 Provider model maintenance**: Shared provider metadata now keeps saved legacy model choices recoverable while showing only documented curated model choices. OpenRouter and Sherpa STT are unavailable until their runtime contracts are validated, and DeepSeek's fresh default is `deepseek-flash`.
 
 ### Added
 
