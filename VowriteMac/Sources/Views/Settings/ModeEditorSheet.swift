@@ -74,7 +74,11 @@ struct ModeEditorSheet: View {
     private var isDirty: Bool { draft != baseline }
 
     private var isNew: Bool { existingMode == nil }
+    private var tooLong: Bool { draft.name != baseline.name && draft.name.count > 12 }
+    private var requiresPrompt: Bool { isNew && !draft.isTranslation && draft.polishEnabled }
+
     private var canSave: Bool {
+        guard !tooLong, !requiresPrompt || !draft.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         guard !draft.name.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         // F-063: translation mode requires a non-empty target language
         if draft.isTranslation {
@@ -89,13 +93,13 @@ struct ModeEditorSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: VW.Spacing.section) {
-                    Text(isNew ? "New Scene" : "Edit Scene")
+                    Text(isNew ? interfaceText("新建场景", "New Scene") : interfaceText("编辑场景", "Edit Scene"))
                         .font(.title2.weight(.semibold))
                         .accessibilityAddTraits(.isHeader)
 
                     // ── Basic ──
-                    SettingsSection(icon: "square.and.pencil", title: "Basic") {
-                        HStack(spacing: 16) {
+                    SettingsSection(icon: "square.and.pencil", title: interfaceText("基本信息", "Basic")) {
+                        HStack(spacing: VW.Spacing.xxl) {
                             // Icon preview + picker
                             Button { showIconPicker = true } label: {
                                 ZStack {
@@ -108,67 +112,73 @@ struct ModeEditorSheet: View {
                                 }
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("Choose scene icon")
+                            .accessibilityLabel(interfaceText("换图标", "Choose scene icon"))
                             .popover(isPresented: $showIconPicker) {
                                 IconPickerView(selected: $draft.icon)
                             }
 
                             VStack(alignment: .leading, spacing: VW.Spacing.xs) {
-                                Text("Scene Name")
+                                Text(interfaceText("名称", "Scene Name"))
                                     .font(.system(size: 13, weight: .medium))
-                                TextField("Scene Name", text: $draft.name)
+                                TextField(interfaceText("名称", "Scene Name"), text: $draft.name)
                                     .textFieldStyle(.roundedBorder)
                                     .labelsHidden()
                             }
                         }
                     }
 
-                    // ── F-063: Mode Type ──
-                    SettingsSection(icon: "arrow.triangle.branch", title: "Mode Type") {
-                        Toggle("Translation Mode", isOn: Binding(
-                            get: { draft.isTranslation },
-                            set: { newVal in
-                                draft.isTranslation = newVal
-                                // Sensible defaults when flipping the switch on
-                                if newVal {
-                                    if draft.targetLanguage == nil || draft.targetLanguage?.isEmpty == true {
-                                        draft.targetLanguage = SupportedLanguage.en.rawValue
+                    if tooLong {
+                        Text(interfaceText("请缩短到 12 字以内才能保存", "Shorten to 12 characters to save")).foregroundStyle(VW.Colors.Status.error)
+                    }
+                    if !draft.isTranslation { ScenePolishControl(mode: $draft) }
+                    promptEditor(requiresPrompt ? interfaceText("想写成什么样（必填）", "How it should read (required)") : interfaceText("完整提示词", "Full prompt"), text: $draft.systemPrompt)
+                    DisclosureGroup(interfaceText("高级", "Advanced")) {
+                        SettingsSection(icon: "arrow.triangle.branch", title: interfaceText("场景类型", "Mode Type")) {
+                            Toggle(interfaceText("翻译场景", "Translation Mode"), isOn: Binding(
+                                get: { draft.isTranslation },
+                                set: { newVal in
+                                    draft.isTranslation = newVal
+                                    // Sensible defaults when flipping the switch on
+                                    if newVal {
+                                        if draft.targetLanguage == nil || draft.targetLanguage?.isEmpty == true {
+                                            draft.targetLanguage = SupportedLanguage.en.rawValue
+                                        }
+                                        // Translation always requires the LLM step
+                                        draft.polishEnabled = true
                                     }
-                                    // Translation always requires the LLM step
-                                    draft.polishEnabled = true
+                                }
+                            ))
+                            .animation(reduceMotion ? nil : VW.Anim.easeStandard, value: draft.isTranslation)
+                            .disabled(draft.isBuiltin && draft.isTranslation)   // can't disable on builtin Translate
+
+                            if draft.isTranslation {
+                                HStack(alignment: .top, spacing: VW.Spacing.md) {
+                                    Image(systemName: "info.circle")
+                                        .foregroundColor(VW.Colors.Action.primary)
+                                    Text(interfaceText("会翻译成指定语言，不使用输出格式和补充要求。", "Speech is translated into your target language. Output Style and User Prompt are not used in this mode."))
+                                        .font(.caption)
+                                        .foregroundColor(VW.Colors.Text.secondary)
                                 }
                             }
-                        ))
-                        .animation(reduceMotion ? nil : VW.Anim.easeStandard, value: draft.isTranslation)
-                        .disabled(draft.isBuiltin && draft.isTranslation)   // can't disable on builtin Translate
+                        }
 
                         if draft.isTranslation {
-                            HStack(alignment: .top, spacing: 8) {
-                                Image(systemName: "info.circle")
-                                    .foregroundColor(VW.Colors.Action.primary)
-                                Text("Speech is translated into your target language. Output Style and User Prompt are not used in this mode.")
-                                    .font(.caption)
-                                    .foregroundColor(VW.Colors.Text.secondary)
-                            }
+                            translationSections
+                        } else {
+                            polishSections
                         }
-                    }
-
-                    if draft.isTranslation {
-                        translationSections
-                    } else {
-                        polishSections
                     }
 
                     // ── Danger zone ──
                     if !isNew {
-                        SettingsSection(icon: "arrow.counterclockwise", title: "Scene Options") {
+                        SettingsSection(icon: "arrow.counterclockwise", title: interfaceText("场景选项", "Scene Options")) {
                             if draft.isBuiltin {
-                                Button("Reset to Default") {
+                                Button(interfaceText("恢复默认", "Reset to Default")) {
                                     resetToDefault()
                                 }
                                 .foregroundColor(VW.Colors.Status.warning)
                             } else {
-                                Button("Delete This Scene") {
+                                Button(interfaceText("删除场景", "Delete This Scene")) {
                                     showDeleteConfirm = true
                                 }
                                 .foregroundColor(VW.Colors.Status.error)
@@ -182,11 +192,11 @@ struct ModeEditorSheet: View {
             .frame(minWidth: 500, idealWidth: 540, minHeight: 560, idealHeight: 660)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { requestCancel() }
+                    Button(interfaceText("取消", "Cancel")) { requestCancel() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }
-                        .buttonStyle(.borderedProminent)
+                    Button(interfaceText("保存", "Save")) { save() }
+                        .buttonStyle(SettingsPrimaryButton())
                         .disabled(!canSave)
                 }
             }
@@ -194,27 +204,27 @@ struct ModeEditorSheet: View {
             // Cancel is the only path out, and Cancel will prompt if dirty.
             .interactiveDismissDisabled(isDirty)
             .confirmationDialog(
-                "Delete \"\(draft.name)\"?",
+                interfaceText("删除“\(draft.name)”？", "Delete \"\(draft.name)\"?"),
                 isPresented: $showDeleteConfirm,
                 titleVisibility: .visible
             ) {
-                Button("Delete", role: .destructive) {
+                Button(interfaceText("删除", "Delete"), role: .destructive) {
                     onDelete?(draft)
                     dismiss()
                 }
-                Button("Cancel", role: .cancel) {}
+                Button(interfaceText("取消", "Cancel"), role: .cancel) {}
             } message: {
-                Text("This scene and all its settings will be permanently removed.")
+                Text(interfaceText("这个场景和它的设置都会被永久删除。", "This scene and all its settings will be permanently removed."))
             }
             .confirmationDialog(
-                "Discard your changes?",
+                interfaceText("放弃更改？", "Discard your changes?"),
                 isPresented: $showCancelConfirm,
                 titleVisibility: .visible
             ) {
-                Button("Discard Changes", role: .destructive) { dismiss() }
-                Button("Keep Editing", role: .cancel) {}
+                Button(interfaceText("放弃更改", "Discard Changes"), role: .destructive) { dismiss() }
+                Button(interfaceText("继续编辑", "Keep Editing"), role: .cancel) {}
             } message: {
-                Text("Unsaved edits to this scene will be lost.")
+                Text(interfaceText("未保存的场景编辑会丢失。", "Unsaved edits to this scene will be lost."))
             }
         }
     }
@@ -231,18 +241,18 @@ struct ModeEditorSheet: View {
 
     @ViewBuilder
     private var translationSections: some View {
-        SettingsSection(icon: "globe", title: "Languages") {
+        SettingsSection(icon: "globe", title: interfaceText("语言", "Languages")) {
             HStack {
-                Text("Source Language")
+                Text(interfaceText("说的语言", "Source Language"))
                 Spacer()
                 LanguageRegionPicker(selection: Binding(
-                    get: { SupportedLanguage(rawValue: draft.language ?? "") ?? .auto },
-                    set: { draft.language = ($0 == .auto) ? nil : $0.rawValue }
+                    get: { draft.settingsSource },
+                    set: { draft.settingsSource = $0 }
                 ))
             }
 
             HStack {
-                Text("Target Language")
+                Text(interfaceText("译成", "Target Language"))
                 Spacer()
                 // Translation target excludes "Auto-detect" — must be explicit
                 LanguageRegionPicker(selection: Binding(
@@ -251,125 +261,40 @@ struct ModeEditorSheet: View {
                 ), excludeAuto: true)
             }
 
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.right")
-                    .font(.caption)
-                    .foregroundColor(VW.Colors.Text.secondary)
-                Text("\(SupportedLanguage(rawValue: draft.language ?? "auto")?.displayName ?? "Auto-detect") → \(SupportedLanguage(rawValue: draft.targetLanguage ?? "")?.displayName ?? "—")")
-                    .font(.caption)
-                    .foregroundColor(VW.Colors.Text.secondary)
-            }
         }
+        processingOptions
+    }
 
-        SettingsSection(icon: "sparkles", title: "AI Polish") {
-            HStack {
-                Text("Temperature")
-                Slider(value: $draft.temperature, in: 0...1, step: 0.1)
-                Text(String(format: "%.1f", draft.temperature))
-                    .font(.caption.monospaced())
-                    .foregroundColor(VW.Colors.Text.secondary)
-                    .frame(width: 28)
-            }
-            Text("Lower values produce more literal translations. The translation step always runs through the AI provider configured for Polish.")
-                .font(.caption)
-                .foregroundColor(VW.Colors.Text.secondary)
-        }
-
-        SettingsSection(icon: "slider.horizontal.3", title: "Advanced") {
-            DisclosureGroup("Additional translate instructions (optional)") {
-                VStack(alignment: .leading, spacing: 4) {
-                    TextEditor(text: $draft.systemPrompt)
-                        .font(.system(.body, design: .monospaced))
-                        .frame(height: 80)
-                        .scrollContentBackground(.hidden)
-                        .padding(8)
-                        .background(VW.Colors.Surface.secondary)
-                        .cornerRadius(VW.Radius.control)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: VW.Radius.control)
-                                .stroke(VW.Colors.Border.standard, lineWidth: 1)
-                        )
-                    Text("Appended to the built-in translation prompt. Example: \"Translate into British English\" or \"Use formal register only\".")
-                        .font(.caption)
-                        .foregroundColor(VW.Colors.Text.secondary)
-                }
-            }
-
-            Toggle("Auto-paste after processing", isOn: $draft.autoPaste)
+    private func promptEditor(_ title: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: VW.Spacing.sm) {
+            Text(title)
+            TextEditor(text: text).frame(height: 90).accessibilityLabel(title)
         }
     }
 
-    // MARK: - Existing Polish Sections (extracted unchanged)
+    @ViewBuilder private var polishSections: some View {
+        processingOptions
+        if draft.polishEnabled {
+            promptEditor(interfaceText("补充要求，可以不填", "Extra instructions, optional"), text: $draft.userPrompt)
+        }
+    }
 
-    @ViewBuilder
-    private var polishSections: some View {
-        // ── AI Polish ──
-        SettingsSection(icon: "sparkles", title: "AI Polish") {
-            Toggle("Enable Polish", isOn: $draft.polishEnabled)
-                .animation(reduceMotion ? nil : VW.Anim.easeStandard, value: draft.polishEnabled)
-
+    private var processingOptions: some View {
+        VStack(spacing: VW.Spacing.md) {
+            Toggle(interfaceText("自动输入到光标处", "Insert at the cursor"), isOn: $draft.autoPaste)
             if draft.polishEnabled {
-                HStack {
-                    Text("Temperature")
-                    Slider(value: $draft.temperature, in: 0...1, step: 0.1)
-                    Text(String(format: "%.1f", draft.temperature))
-                        .font(.caption.monospaced())
-                        .foregroundColor(VW.Colors.Text.secondary)
-                        .frame(width: 28)
-                }
-
-                Picker("Output Style", selection: $draft.outputStyleId) {
-                    Text("None").tag(UUID?.none)
-                    ForEach(styleManager.styles.filter { $0.id != OutputStyle.noneId }) { style in
-                        Label(style.name, systemImage: style.icon)
-                            .tag(Optional(style.id))
+                Slider(value: $draft.temperature, in: 0...1, step: 0.1) { Text(interfaceText("随机程度", "Temperature")) }
+                    .accessibilityValue(String(format: "%.1f", draft.temperature))
+                Text(String(format: "%.1f", draft.temperature))
+                if !draft.isTranslation {
+                    Picker(interfaceText("输出格式", "Output format"), selection: $draft.outputStyleId) {
+                        Text(interfaceText("不指定", "None")).tag(UUID?.none)
+                        ForEach(styleManager.styles.filter { $0.id != OutputStyle.noneId }) { style in
+                            Label(style.name, systemImage: style.icon).tag(Optional(style.id))
+                        }
                     }
                 }
             }
-        }
-
-        // ── Prompts ──
-        if draft.polishEnabled {
-            SettingsSection(icon: "text.alignleft", title: "Prompts") {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("System Prompt")
-                        .font(.caption)
-                        .foregroundColor(VW.Colors.Text.secondary)
-                    TextEditor(text: $draft.systemPrompt)
-                        .font(.system(.body, design: .monospaced))
-                        .frame(height: 80)
-                        .scrollContentBackground(.hidden)
-                        .padding(8)
-                        .background(VW.Colors.Surface.secondary)
-                        .cornerRadius(VW.Radius.control)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: VW.Radius.control)
-                                .stroke(VW.Colors.Border.standard, lineWidth: 1)
-                        )
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("User Prompt (optional)")
-                        .font(.caption)
-                        .foregroundColor(VW.Colors.Text.secondary)
-                    TextEditor(text: $draft.userPrompt)
-                        .font(.system(.body, design: .monospaced))
-                        .frame(height: 60)
-                        .scrollContentBackground(.hidden)
-                        .padding(8)
-                        .background(VW.Colors.Surface.secondary)
-                        .cornerRadius(VW.Radius.control)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: VW.Radius.control)
-                                .stroke(VW.Colors.Border.standard, lineWidth: 1)
-                        )
-                }
-            }
-        }
-
-        // ── Advanced ──
-        SettingsSection(icon: "slider.horizontal.3", title: "Advanced") {
-            Toggle("Auto-paste after processing", isOn: $draft.autoPaste)
         }
     }
 
@@ -382,5 +307,13 @@ struct ModeEditorSheet: View {
         guard draft.isBuiltin,
               let original = Mode.builtinModes.first(where: { $0.id == draft.id }) else { return }
         draft = original
+    }
+}
+
+private struct ScenePolishControl: View {
+    @Binding var mode: Mode
+
+    var body: some View {
+        Toggle(interfaceText("启用润色", "Enable polish"), isOn: $mode.polishEnabled)
     }
 }

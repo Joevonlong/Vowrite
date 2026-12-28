@@ -1,259 +1,191 @@
-import VowriteKit
 import SwiftUI
+import VowriteKit
 
-// MARK: - API Keys Page
-
-struct APIKeysPageView: View {
-    @State private var keyInputs: [APIProvider: String] = [:]
-    @State private var keyEditorExpanded: [APIProvider: Bool] = [:]
-    @State private var keysSaved = false
-    @State private var keysSaveFailed = false
+struct EndpointControls: View {
+    let endpoint: APIEndpointConfiguration
+    let speech: Bool
+    let update: (Bool, APIEndpointConfiguration) -> Void
+    @State private var checking = false
+    @State private var checkResult: String?
+    @State private var field: SettingsField?
+    @State private var draft = ""
+    private var choices: [APIProvider] { speech ? APIProvider.availableSTTCases : APIProvider.availablePolishCases }
+    private var models: [String] { speech ? endpoint.provider.presetSTTModels : endpoint.provider.presetPolishModels }
+    private var value: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var validURL: Bool {
+        guard let url = URLComponents(string: value),
+              url.scheme == "https" || url.scheme == "http",
+              url.host?.isEmpty == false, url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return false }
+        return !value.contains(where: \.isWhitespace)
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: VW.Spacing.pageLarge) {
-                SettingsPageHeader(title: "API Keys", subtitle: "Choose your providers. Keep your credentials in Keychain.")
-
-                // Configuration summary
-                SettingsSection(icon: "slider.horizontal.3", title: "Current Configuration") {
-                    configurationSummary
-                }
-
-                // Provider keys management
-                SettingsSection(icon: "key", title: "Provider Keys") {
-                    providerKeysContent
-                }
-
-                SettingsSection(icon: "person.crop.circle", title: "Subscription Sign-in") {
-                    OpenAICodexOAuthSection()
+        SettingsSection(icon: "cpu", title: speech ? interfaceText("语音识别", "Speech recognition") : interfaceText("整理和翻译", "Polish and translate")) {
+            Picker(interfaceText("服务商", "Provider"), selection: Binding(get: { endpoint.provider }, set: { provider in
+                guard provider != endpoint.provider else { return }
+                update(speech, .selectedEndpoint(provider, speech: speech))
+            })) {
+                ForEach(choices) { Text($0.settingsName).tag($0) }
+                if !choices.contains(endpoint.provider) { Text(endpoint.provider.settingsName).tag(endpoint.provider) }
+            }
+            LabeledContent(interfaceText("模型", "Model")) {
+                Menu(endpoint.model.isEmpty ? interfaceText("选择模型", "Choose model") : endpoint.model) {
+                    ForEach(models, id: \.self) { model in Button(model) { set(.model, model) } }
+                    Button(interfaceText("手填模型", "Enter model")) { draft = endpoint.model; field = .model }
                 }
             }
-            .padding(VW.Spacing.pageLarge)
-        }
-        .settingsPageStyle()
-        .onAppear(perform: loadState)
-    }
-
-    // MARK: - Configuration Summary
-
-    private var configurationSummary: some View {
-        let configuration = APIConfig.current
-        let presetName = APIConfig.activePreset?.name ?? "Custom"
-        let missingProviders = KeyVault.missingProviders(for: configuration)
-
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("STT").font(.caption).foregroundColor(VW.Colors.Text.secondary)
-                    Text("\(configuration.stt.provider.rawValue) · \(configuration.stt.model)")
-                        .font(.system(size: 13))
-                        .textSelection(.enabled)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Polish").font(.caption).foregroundColor(VW.Colors.Text.secondary)
-                    Text("\(configuration.polish.provider.rawValue) · \(configuration.polish.model)")
-                        .font(.system(size: 13))
-                        .textSelection(.enabled)
-                }
-                Spacer()
-                Text("Preset: \(presetName)")
-                    .font(.caption).foregroundColor(VW.Colors.Text.secondary)
-            }
-
-            Divider()
-
-            if missingProviders.isEmpty {
-                Label("All required provider keys are ready in Keychain.", systemImage: "checkmark.circle.fill")
-                    .foregroundColor(VW.Colors.Status.success)
-                    .font(.caption)
-            } else {
-                Label(
-                    "Missing keys: \(missingProviders.map(\.rawValue).joined(separator: ", "))",
-                    systemImage: "exclamationmark.triangle.fill"
-                )
-                .foregroundColor(VW.Colors.Status.warning)
-                .font(.caption)
-            }
-        }
-    }
-
-    // MARK: - Provider Keys Content
-
-    private var providerKeysContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Storage").font(.body).fontWeight(.semibold)
-                    Text("Keys are stored in macOS Keychain once per provider.")
-                        .font(.caption).foregroundColor(VW.Colors.Text.secondary)
-                }
-                Spacer()
-                if keysSaved {
-                    Label("Keys saved", systemImage: "checkmark.circle.fill")
-                        .foregroundColor(VW.Colors.Status.success)
-                        .font(.caption)
-                } else if keysSaveFailed {
-                    Label("Couldn't save to Keychain", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundColor(VW.Colors.Status.error)
-                        .font(.caption)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(KeyVault.managedProviders.enumerated()), id: \.element.id) { index, provider in
-                    providerKeyRow(for: provider)
-                        .padding(.vertical, VW.Spacing.xxl)
-
-                    if index < KeyVault.managedProviders.count - 1 {
-                        Divider()
+            LabeledContent(interfaceText("接口地址", "Base URL")) {
+                if [.custom, .ollama].contains(endpoint.provider) {
+                    Button(endpoint.baseURL.isEmpty ? interfaceText("填写地址", "Enter URL") : endpoint.baseURL) {
+                        draft = endpoint.baseURL
+                        field = .url
                     }
-                }
+                } else { Text(endpoint.resolvedBaseURL).textSelection(.enabled) }
             }
-
             HStack {
-                Spacer()
-                Button("Save Keys") {
-                    saveKeys()
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(!hasPendingKeyChanges)
+                Button(interfaceText("检查连接", "Check connection")) { check() }
+                    .disabled(checking || (endpoint.requiresAPIKey && !endpoint.hasKey) ||
+                              (endpoint.provider == .custom && !["http", "https"].contains(URL(string: endpoint.resolvedBaseURL)?.scheme ?? "")))
+                if let checkResult { Text(checkResult) }
             }
+        }
+        .onChange(of: endpoint) { _, _ in checkResult = nil }
+        .sheet(item: $field) { item in
+            VStack(spacing: VW.Spacing.section) {
+                TextField(item == .url ? interfaceText("接口地址", "Base URL") : interfaceText("模型", "Model"), text: $draft)
+                if item == .url && !validURL {
+                    Text(interfaceText("请输入有效的 HTTP 或 HTTPS 地址。", "Enter a valid HTTP or HTTPS URL."))
+                }
+                HStack {
+                    Button(interfaceText("取消", "Cancel")) { field = nil }
+                    Button(interfaceText("确定", "Done")) { set(item, value); field = nil }
+                        .keyboardShortcut(.defaultAction).disabled(item == .url ? !validURL : value.isEmpty)
+                }
+            }.padding(VW.Spacing.section).frame(width: 440).interactiveDismissDisabled()
         }
     }
 
-    // MARK: - Provider Key Row
+    private func check() {
+        guard endpoint.provider != .iflytek else {
+            checkResult = interfaceText("讯飞没法自动检查，录一句试试。", "iFlytek can’t be checked automatically. Try a dictation.")
+            return
+        }
+        checking = true
+        checkResult = interfaceText("正在检查…", "Checking…")
+        Task {
+            defer { checking = false }
+            let message: String
+            do {
+                if speech { try await APIConnectionTester.testSTTConnection(configuration: endpoint) }
+                else { try await APIConnectionTester.testChatCompletion(configuration: endpoint) }
+                message = interfaceText("连接正常", "Connected")
+            } catch { message = checkMessage(error) }
+            if endpoint == (speech ? APIConfig.current.stt : APIConfig.current.polish) { checkResult = message }
+        }
+    }
 
-    private func providerKeyRow(for provider: APIProvider) -> some View {
-        let isConfigured = KeyVault.hasKey(for: provider)
-        let isExpanded = isKeyEditorExpanded(for: provider)
+    private func set(_ field: SettingsField, _ value: String) {
+        var next = endpoint
+        if field == .url { next.baseURL = APIEndpointConfiguration.normalizeBaseURL(value, provider: endpoint.provider) }
+        else { next.model = value }
+        update(speech, next)
+    }
+}
 
-        return VStack(alignment: .leading, spacing: VW.Spacing.xl) {
-            HStack(spacing: VW.Spacing.xl) {
-                Text(String(provider.rawValue.prefix(1)))
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(VW.Colors.Text.secondary)
-                    .frame(width: 40, height: 40)
-                    .background(VW.Colors.Surface.secondary)
-                    .clipShape(RoundedRectangle(cornerRadius: VW.Radius.control))
-                    .overlay(RoundedRectangle(cornerRadius: VW.Radius.control).stroke(VW.Colors.Border.standard))
-                    .accessibilityHidden(true)
+struct KeyEditor: View {
+    let provider: APIProvider
+    @Binding var savedOffline: Bool
+    @State private var failedConfig: SplitAPIConfiguration?
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = ""
+    @State private var error: String?
+    @State private var checking = false
+    @State private var deleting = false
+    private var saved: Bool { KeyVault.hasKey(for: provider) }
 
-                VStack(alignment: .leading, spacing: VW.Spacing.xs) {
-                    Text(provider.rawValue)
-                        .font(.system(size: 14, weight: .semibold))
-                    if isConfigured, let maskedKey = KeyVault.maskedKey(for: provider), !isExpanded {
-                        Text(maskedKey)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(VW.Colors.Text.secondary)
-                    } else {
-                        Text(isConfigured ? "Stored in Keychain" : "Not configured")
-                            .font(.system(size: 12))
-                            .foregroundStyle(VW.Colors.Text.secondary)
-                    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: VW.Spacing.xl) {
+            Text(provider.settingsName + interfaceText(" 的密钥", " key")).font(.title2)
+            VStack(alignment: .leading, spacing: VW.Spacing.md) {
+                if provider == .iflytek {
+                    Text(interfaceText("讯飞没法自动检查，保存后请录一句试试。", "iFlytek can’t be checked automatically. Try dictating after saving."))
                 }
-                Spacer(minLength: VW.Spacing.md)
-                ProviderKeyStatusBadge(provider: provider, isRequired: providerIsInUse(provider))
-                HStack(spacing: 6) {
-                    if isConfigured {
-                        Button("Edit") {
-                            keyEditorExpanded[provider] = true
-                        }
-                        .buttonStyle(.borderless)
-                        .font(.caption)
-
-                        Button("Clear") {
-                            if KeyVault.deleteKey(for: provider) {
-                                keyInputs[provider] = ""
-                                keyEditorExpanded[provider] = false
-                            } else {
-                                Log.settings.error("Failed to delete Keychain key for provider \(provider.rawValue, privacy: .public)")
-                                keysSaved = false
-                                keysSaveFailed = true
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { keysSaveFailed = false }
+                if !saved {
+                    Text(interfaceText("登录 \(provider.settingsName) 网站，新建并复制密钥，再回到这里粘贴。", "Sign in to \(provider.settingsName), create and copy a key, then paste it here."))
+                }
+                if provider == .doubaoSpeech {
+                    Text(interfaceText("请用豆包语音控制台的密钥，先开通 BigASR Flash。", "Use a Doubao Speech console key with BigASR Flash enabled."))
+                }
+                if provider == .minimaxIntl || provider == .minimaxCN {
+                    Text(interfaceText("密钥格式：\(provider.keyPlaceholder)。订阅 Token Plan 请用套餐专用密钥。", "Key format: \(provider.keyPlaceholder). Token Plan subscribers need a plan-specific key."))
+                } else if provider == .iflytek || provider == .qianfan {
+                    Text(interfaceText("密钥格式：\(provider.keyPlaceholder)", "Key format: \(provider.keyPlaceholder)"))
+                }
+                SecureField(saved ? interfaceText("已保存，粘贴新的会替换", "Saved. Paste a new one to replace it.") : interfaceText("粘贴密钥", "Paste your key"), text: $draft)
+                    .privacySensitive().autocorrectionDisabled().accessibilityLabel(interfaceText("密钥", "Key"))
+                if let error { Text(error).foregroundStyle(VW.Colors.Status.error) }
+                Button(interfaceText("粘贴", "Paste")) { draft = NSPasteboard.general.string(forType: .string) ?? "" }
+                if let url = URL(string: provider.keyURL), url.scheme == "https" { Link(interfaceText("获取密钥", "Get a key"), destination: url) }
+                Button(checking ? interfaceText("正在检查…", "Checking…") : provider == .iflytek ? interfaceText("保存", "Save") : interfaceText("检查并保存", "Check and save")) { save() }
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .onChange(of: draft) { _, _ in failedConfig = nil; error = nil }
+                if let failedConfig {
+                    Button(interfaceText("仍然保存", "Save anyway")) { save(override: failedConfig) }
+                }
+                if saved {
+                    Button(interfaceText("删除密钥", "Delete key"), role: .destructive) { deleting = true }
+                        .confirmationDialog(interfaceText("删除密钥？", "Delete this key?"), isPresented: $deleting, titleVisibility: .visible) {
+                            Button(interfaceText("删除密钥", "Delete key"), role: .destructive) {
+                                if KeyVault.deleteKey(for: provider) { savedOffline = false; dismiss() }
+                                else { error = interfaceText("删除失败，请重试。", "Could not delete the key. Try again.") }
                             }
+                        } message: { Text(interfaceText("用到它的功能会停下来，直到重新填写。", "Features that use it stop until you add a new one.")) }
+                }
+            }.disabled(checking)
+            Button(interfaceText("取消", "Cancel")) { dismiss() }.disabled(checking)
+        }.padding(VW.Spacing.section).frame(width: 440).interactiveDismissDisabled(checking || !draft.isEmpty)
+    }
+
+    private func save(override: SplitAPIConfiguration? = nil) {
+        let candidate = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let current = APIConfig.current
+        failedConfig = nil
+        checking = true
+        Task {
+            defer { checking = false }
+            do {
+
+                if let override { guard current == override else { dismiss(); return } }
+                else if current.providers.contains(provider) {
+                    if provider != .iflytek {
+                        if provider == .custom, current.settingsIssue != nil {
+                            failedConfig = current
+                            error = interfaceText("请先检查自定义接口地址和模型。", "Check the custom URL and model first.")
+                            return
                         }
-                        .buttonStyle(.borderless)
-                        .font(.caption)
-                        .foregroundColor(.red.opacity(0.8))
-                    } else if !isExpanded {
-                        Button("Add") {
-                            keyEditorExpanded[provider] = true
-                        }
-                        .buttonStyle(.borderless)
-                        .font(.caption)
+                        try await current.check(provider, candidate: candidate)
+                    }
+                } else if provider == .custom {
+                    failedConfig = current
+                    error = interfaceText("请先选用自定义服务并填写接口地址。", "Select the custom service and enter its base URL first.")
+                    return
+                } else if provider != .iflytek {
+                    if provider.hasPolishSupport {
+                        try await APIConnectionTester.testChatCompletion(configuration: .init(provider: provider, model: provider.defaultPolishModel), apiKeyOverride: candidate)
+                    } else {
+                        try await APIConnectionTester.testSTTConnection(configuration: .init(provider: provider, model: provider.defaultSTTModel), apiKeyOverride: candidate)
                     }
                 }
-            }
-
-            if isExpanded {
-                SecureField(provider.keyPlaceholder, text: keyBinding(for: provider))
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("\(provider.rawValue) API key")
-            }
-
-            if !provider.keyURL.isEmpty && !isConfigured {
-                Link("Get \(provider.rawValue) key →", destination: URL(string: provider.keyURL)!)
-                    .font(.system(size: 12))
-            }
-        }
-    }
-
-    // MARK: - Private Helpers
-
-    private func loadState() {
-        keyInputs = Dictionary(uniqueKeysWithValues: KeyVault.managedProviders.map { ($0, "") })
-        keyEditorExpanded = Dictionary(uniqueKeysWithValues: KeyVault.managedProviders.map { ($0, false) })
-    }
-
-    private func keyBinding(for provider: APIProvider) -> Binding<String> {
-        Binding(
-            get: { keyInputs[provider] ?? "" },
-            set: { keyInputs[provider] = $0 }
-        )
-    }
-
-    private func saveKeys() {
-        var allSucceeded = true
-        for provider in KeyVault.managedProviders {
-            let value = (keyInputs[provider] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !value.isEmpty {
-                if KeyVault.saveKey(value, for: provider) {
-                    keyInputs[provider] = ""
-                    keyEditorExpanded[provider] = false
-                } else {
-                    allSucceeded = false
-                    Log.settings.error("Failed to save Keychain key for provider \(provider.rawValue, privacy: .public)")
+                guard current == APIConfig.current, KeyVault.saveKey(candidate, for: provider) else {
+                    error = interfaceText("无法保存密钥，请重试。", "Could not save the key. Try again.")
+                    return
                 }
+                savedOffline = provider == .iflytek
+                dismiss()
+            } catch {
+                self.error = checkMessage(error)
+                if canKeepUncheckedKey(after: error) { failedConfig = current }
             }
         }
-        Task { @MainActor in AuthManager.shared.setAuthMode(.apiKey) }
-        if allSucceeded {
-            keysSaved = true
-            keysSaveFailed = false
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { keysSaved = false }
-        } else {
-            keysSaved = false
-            keysSaveFailed = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { keysSaveFailed = false }
-        }
-    }
-
-    private var hasPendingKeyChanges: Bool {
-        KeyVault.managedProviders.contains { provider in
-            !(keyInputs[provider] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-    }
-
-    private func providerIsInUse(_ provider: APIProvider) -> Bool {
-        let config = APIConfig.current
-        return config.stt.provider == provider || config.polish.provider == provider
-    }
-
-    private func isKeyEditorExpanded(for provider: APIProvider) -> Bool {
-        let hasSavedKey = KeyVault.hasKey(for: provider)
-        if !hasSavedKey && providerIsInUse(provider) {
-            return true
-        }
-        return keyEditorExpanded[provider] ?? false
     }
 }

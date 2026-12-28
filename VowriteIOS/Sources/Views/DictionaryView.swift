@@ -136,10 +136,7 @@ struct DictionaryView: View {
         editing = true
     }
 
-    static func split(_ input: String) -> [String] {
-        input.split(whereSeparator: { $0 == "," || $0 == "，" || $0.isNewline })
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-    }
+    static func split(_ input: String) -> [String] { DictionaryInput.split(input) }
     private var trigger: String { first.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces) }
     private var replacement: String { second.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces) }
     private var valid: Bool {

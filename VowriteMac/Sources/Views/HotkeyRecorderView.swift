@@ -18,8 +18,8 @@ struct HotkeyRecorderButton: View {
         } label: {
             Text(HotkeyDisplay.string(keyCode: currentKeyCode, modifiers: currentModifiers))
                 .font(.system(.body, design: .monospaced, weight: .medium))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.horizontal, VW.Spacing.xl)
+                .padding(.vertical, VW.Spacing.lg)
                 .frame(minWidth: 120)
                 .background(VW.Colors.Surface.secondary)
                 .cornerRadius(VW.Radius.control)
@@ -29,7 +29,7 @@ struct HotkeyRecorderButton: View {
                 )
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Record shortcut")
+        .accessibilityLabel(interfaceText("录制快捷键", "Record shortcut"))
         .accessibilityValue(HotkeyDisplay.string(keyCode: currentKeyCode, modifiers: currentModifiers))
     }
 
@@ -60,7 +60,7 @@ final class HotkeyCapturePanel: NSPanel {
             defer: false
         )
 
-        self.title = "Record Shortcut"
+        self.title = interfaceText("录制快捷键", "Record Shortcut")
         let appearanceMode = AppearanceMode(rawValue: UserDefaults.standard.string(forKey: "appearanceMode") ?? "System") ?? .system
         switch appearanceMode {
         case .system: self.appearance = nil
@@ -120,7 +120,7 @@ final class HotkeyCaptureView: NSView {
         wantsLayer = true
 
         // Main instruction
-        label.stringValue = "Press your shortcut now"
+        label.stringValue = interfaceText("按下新的组合", "Press your shortcut now")
         label.font = .systemFont(ofSize: 20, weight: .semibold)
         label.alignment = .center
         label.isEditable = false
@@ -130,7 +130,7 @@ final class HotkeyCaptureView: NSView {
         addSubview(label)
 
         // Sub instruction
-        sublabel.stringValue = "Use a modifier key (⌘⌥⌃⇧) + another key\nPress Esc to cancel"
+        sublabel.stringValue = interfaceText("同时按住修饰键（⌘⌥⌃⇧）和另一个键\n按 Esc 取消", "Use a modifier key (⌘⌥⌃⇧) + another key\nPress Esc to cancel")
         sublabel.font = .systemFont(ofSize: 14)
         sublabel.textColor = .secondaryLabelColor
         sublabel.alignment = .center
@@ -142,7 +142,7 @@ final class HotkeyCaptureView: NSView {
         addSubview(sublabel)
 
         // Waiting indicator
-        currentLabel.stringValue = "Waiting for your shortcut…"
+        currentLabel.stringValue = interfaceText("等待按键…", "Waiting for your shortcut…")
         currentLabel.font = .systemFont(ofSize: 14, weight: .medium)
         currentLabel.textColor = .secondaryLabelColor
         currentLabel.alignment = .center
@@ -187,10 +187,10 @@ final class HotkeyCaptureView: NSView {
         // Must have at least one modifier
         guard flags.contains(.command) || flags.contains(.option) ||
               flags.contains(.control) || flags.contains(.shift) else {
-            currentLabel.stringValue = "Include a modifier key"
+            currentLabel.stringValue = interfaceText("请加上修饰键", "Include a modifier key")
             currentLabel.textColor = .systemRed
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                self?.currentLabel.stringValue = "Waiting for your shortcut…"
+                self?.currentLabel.stringValue = interfaceText("等待按键…", "Waiting for your shortcut…")
                 self?.currentLabel.textColor = .secondaryLabelColor
             }
             return
@@ -204,7 +204,7 @@ final class HotkeyCaptureView: NSView {
 
         // Show what was captured briefly
         let display = HotkeyDisplay.string(keyCode: code, modifiers: carbonMods)
-        currentLabel.stringValue = "Shortcut: \(display)"
+        currentLabel.stringValue = interfaceText("快捷键：\(display)", "Shortcut: \(display)")
         currentLabel.textColor = .systemGreen
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in

@@ -55,9 +55,9 @@ struct AddPerAppModeMappingSheet: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: VW.Spacing.xxl) {
-                Picker("", selection: $source) {
+                Picker(interfaceText("选择方式", "Selection method"), selection: $source) {
                     ForEach(Source.allCases) { s in
-                        Text(s.rawValue).tag(s)
+                        Text(s == .manual ? interfaceText("手填标识", "Manual entry") : interfaceText("正在运行", "Running apps")).tag(s)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -79,12 +79,12 @@ struct AddPerAppModeMappingSheet: View {
                     .padding(.horizontal, VW.Spacing.section)
 
                 HStack {
-                    Text("Scene")
+                    Text(interfaceText("场景", "Scene"))
                         .font(.body.weight(.semibold))
                     Spacer()
-                    Picker("", selection: $selectedModeId) {
+                    Picker(interfaceText("场景", "Scene"), selection: $selectedModeId) {
                         ForEach(modeManager.modes) { mode in
-                            Text(mode.name).tag(mode.id)
+                            Text(mode.macTitle).tag(mode.id)
                         }
                     }
                     .labelsHidden()
@@ -94,14 +94,15 @@ struct AddPerAppModeMappingSheet: View {
                 .padding(.bottom, VW.Spacing.section)
             }
             .settingsPageStyle()
-            .navigationTitle("Add App Mapping")
+            .interactiveDismissDisabled(!manualBundleID.isEmpty || selectedBundleID != nil)
+            .navigationTitle(interfaceText("加一个 App", "Add App Mapping"))
             .frame(minWidth: 460, idealWidth: 480, minHeight: 420, idealHeight: 460)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button(interfaceText("取消", "Cancel")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") {
+                    Button(interfaceText("添加", "Add")) {
                         guard let bundleID = resolvedBundleID else { return }
                         perAppModeManager.setMapping(bundleID: bundleID, modeId: selectedModeId)
                         dismiss()
@@ -115,12 +116,12 @@ struct AddPerAppModeMappingSheet: View {
     private var runningAppsList: some View {
         Group {
             if runningApps.isEmpty {
-                Text("No running apps found.")
+                Text(interfaceText("没找到正在运行的 App。", "No running apps found."))
                     .font(.caption)
                     .foregroundColor(VW.Colors.Text.secondary)
             } else {
                 ScrollView {
-                    VStack(spacing: 4) {
+                    VStack(spacing: VW.Spacing.xs) {
                         ForEach(runningApps, id: \.bundleIdentifier) { app in
                             appRow(app)
                         }
@@ -137,7 +138,7 @@ struct AddPerAppModeMappingSheet: View {
         return Button {
             selectedBundleID = bundleID
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: VW.Spacing.lg) {
                 if let icon = app.icon {
                     Image(nsImage: icon)
                         .resizable()
@@ -166,13 +167,13 @@ struct AddPerAppModeMappingSheet: View {
     }
 
     private var manualEntryForm: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Bundle Identifier")
+        VStack(alignment: .leading, spacing: VW.Spacing.md) {
+            Text(interfaceText("App 标识", "Bundle Identifier"))
                 .font(.body.weight(.semibold))
-            TextField("e.g. com.tinyspeck.slackmacgap", text: $manualBundleID)
+            TextField(interfaceText("例如 com.tinyspeck.slackmacgap", "e.g. com.tinyspeck.slackmacgap"), text: $manualBundleID)
                 .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
-            Text("Find it via \"osascript -e 'id of app \\\"AppName\\\"'\" in Terminal, or About This App in the app's menu.")
+            Text(interfaceText("可在终端用 osascript 查询 App 标识。", "Look up the bundle identifier using osascript in Terminal."))
                 .font(.caption)
                 .foregroundColor(VW.Colors.Text.secondary)
         }

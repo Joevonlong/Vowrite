@@ -30,13 +30,7 @@ struct WritingPreferences: View {
     @State private var discard = false
     @Environment(\.dismiss) private var dismiss
     @State private var leaving = false
-    private let templates = [
-        (interfaceText("正式", "Formal"), interfaceText("用正式、专业的语气，清楚简洁。", "Use a formal, professional tone. Clear and concise.")),
-        (interfaceText("随意", "Casual"), interfaceText("自然口语，放松一点。", "Keep it natural and relaxed.")),
-        (interfaceText("学术", "Academic"), interfaceText("用学术写法，术语准确。", "Academic style with precise terms.")),
-        (interfaceText("创意", "Creative"), interfaceText("可以有画面感，用词生动。", "Vivid language is welcome.")),
-        (interfaceText("技术", "Technical"), interfaceText("技术词原样保留，准确不含糊。", "Keep technical terms exactly as said."))
-    ]
+    private let templates = WritingDefaults.templates
 
     var body: some View {
         Form {

@@ -1,152 +1,49 @@
 import VowriteKit
 import SwiftUI
 
-// MARK: - About Page
+typealias AboutPageView = GeneralPageView
 
-struct AboutPageView: View {
-    @ObservedObject private var updateManager: MacUpdateManager
-
-    init() {
-        // Always the single shared instance — never construct a second
-        // SPUStandardUpdaterController (see MacUpdateManager.shared).
-        _updateManager = ObservedObject(wrappedValue: MacUpdateManager.shared)
+struct AboutSections: View {
+    @ObservedObject private var updater = MacUpdateManager.shared
+    @State private var copied = false
+    private let repo = "https://github.com/Joevonlong/Vowrite"
+    private var info: String { "macOS \(ProcessInfo.processInfo.operatingSystemVersionString) · \(architecture) · Vowrite \(AppVersion.current)" }
+    private var architecture: String {
+        #if arch(arm64)
+        "Apple Silicon (arm64)"
+        #else
+        "Intel (x86_64)"
+        #endif
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: VW.Spacing.pageLarge) {
-                SettingsPageHeader(title: "About Vowrite", subtitle: "Say it once. Mean it perfectly.")
-
-                VStack(alignment: .leading, spacing: VW.Spacing.xxl) {
-                    HStack(spacing: VW.Spacing.xxl) {
-                        Image(nsImage: NSApp.applicationIconImage)
-                            .resizable()
-                            .interpolation(.high)
-                            .frame(width: 64, height: 64)
-                        VStack(alignment: .leading, spacing: VW.Spacing.xs) {
-                            Text("Vowrite")
-                                .font(.system(size: 32, weight: .semibold))
-                            Text("AI Voice Keyboard")
-                                .font(.system(size: 14))
-                                .foregroundColor(VW.Colors.Text.secondary)
-                        }
-                    }
-                    Text("Say it once. Mean it perfectly.")
-                        .font(.system(size: 14))
-                        .foregroundColor(VW.Colors.Text.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(VW.Spacing.section)
-                .background(VW.Colors.Surface.panel)
-                .clipShape(RoundedRectangle(cornerRadius: VW.Radius.panel))
-                .overlay(RoundedRectangle(cornerRadius: VW.Radius.panel).stroke(VW.Colors.Border.standard))
-
-                // Version & Updates
-                SettingsSection(icon: "arrow.triangle.2.circlepath", title: "Updates") {
-                    VStack(spacing: 12) {
-                        SettingsRow(title: "Version", description: "Current installed version") {
-                            Text("v\(AppVersion.current)")
-                                .font(.body.monospaced())
-                                .foregroundColor(VW.Colors.Text.secondary)
-                        }
-                        Divider()
-                        SettingsRow(title: "Check for Updates", description: "Download the latest version if available") {
-                            Button("Check Now...") {
-                                updateManager.checkForUpdates()
-                            }
-                            .buttonStyle(.bordered)
-                            .disabled(!updateManager.canCheckForUpdates)
-                        }
-                        SettingsRow(title: "Automatic Updates", description: "Periodically check for new versions") {
-                            Toggle("", isOn: Binding(
-                                get: { updateManager.automaticallyChecksForUpdates },
-                                set: { updateManager.setAutomaticChecks($0) }
-                            ))
-                            .toggleStyle(.switch)
-                        }
-                    }
-                }
-
-                // Links
-                SettingsSection(icon: "link", title: "Links") {
-                    VStack(spacing: 12) {
-                        SettingsRow(title: "Website", description: "vowrite.com") {
-                            Link("Open →", destination: URL(string: "https://vowrite.com")!)
-                                .font(.caption)
-                        }
-                        Divider()
-                        SettingsRow(title: "GitHub", description: "Source code and issue tracker") {
-                            Link("Open →", destination: URL(string: "https://github.com/Joevonlong/Vowrite")!)
-                                .font(.caption)
-                        }
-                        Divider()
-                        SettingsRow(title: "Changelog", description: "What's new in each version") {
-                            Link("Open →", destination: URL(string: "https://github.com/Joevonlong/Vowrite/blob/main/CHANGELOG.md")!)
-                                .font(.caption)
-                        }
-                        Divider()
-                        SettingsRow(title: "License", description: "MIT License") {
-                            Link("Open →", destination: URL(string: "https://github.com/Joevonlong/Vowrite/blob/main/LICENSE")!)
-                                .font(.caption)
-                        }
-                    }
-                }
-
-                // System Info
-                SettingsSection(icon: "desktopcomputer", title: "System Info") {
-                    VStack(spacing: 8) {
-                        systemInfoRow("macOS", value: ProcessInfo.processInfo.operatingSystemVersionString)
-                        Divider()
-                        systemInfoRow("Architecture", value: systemArchitecture)
-                        Divider()
-                        systemInfoRow("App Version", value: "v\(AppVersion.current)")
-                    }
-                }
-
-                // Acknowledgments
-                SettingsSection(icon: "heart", title: "Acknowledgments") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Vowrite is built with the help of these open-source projects:")
-                            .font(.caption).foregroundColor(VW.Colors.Text.secondary)
-
-                        acknowledgmentRow("Sparkle", description: "Software update framework for macOS", url: "https://sparkle-project.org")
-                    }
+        SettingsSection(icon: "arrow.triangle.2.circlepath", title: interfaceText("更新", "Updates")) {
+            LabeledContent(interfaceText("版本 ", "Version ") + AppVersion.current) {
+                Button(interfaceText("检查更新", "Check for updates")) { updater.checkForUpdates() }
+                    .disabled(!updater.canCheckForUpdates)
+            }
+            Toggle(interfaceText("自动检查更新", "Check automatically"),
+                   isOn: Binding(get: { updater.automaticallyChecksForUpdates }, set: { updater.setAutomaticChecks($0) }))
+                .toggleStyle(.switch)
+            link(interfaceText("更新记录", "What’s new"), "", repo + "/blob/main/CHANGELOG.md")
+        }
+        SettingsSection(icon: "info.circle", title: interfaceText("关于", "About")) {
+            link(interfaceText("网站", "Website"), "vowrite.com", "https://vowrite.com")
+            link(interfaceText("源代码和问题反馈", "Source code and issues"), "GitHub", repo)
+            link(interfaceText("许可", "License"), "MIT", repo + "/blob/main/LICENSE")
+            link(interfaceText("用到的开源项目", "Open-source credits"), "Sparkle", "https://sparkle-project.org")
+            SettingsRow(title: interfaceText("系统信息", "System information"), description: info) {
+                Button(copied ? interfaceText("已复制", "Copied") : interfaceText("复制", "Copy")) {
+                    NSPasteboard.general.clearContents()
+                    copied = NSPasteboard.general.setString(info, forType: .string)
                 }
             }
-            .padding(VW.Spacing.pageLarge)
-        }
-        .settingsPageStyle()
-    }
-
-    // MARK: - Private
-
-    private func systemInfoRow(_ label: String, value: String) -> some View {
-        HStack {
-            Text(label).font(.body).fontWeight(.medium)
-            Spacer()
-            Text(value).font(.caption.monospaced()).foregroundColor(VW.Colors.Text.secondary)
         }
     }
 
-    private func acknowledgmentRow(_ name: String, description: String, url: String) -> some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name).font(.body).fontWeight(.medium)
-                Text(description).font(.caption).foregroundColor(VW.Colors.Text.secondary)
-            }
-            Spacer()
-            Link("Visit →", destination: URL(string: url)!)
-                .font(.caption)
+    private func link(_ title: String, _ detail: String, _ url: String) -> some View {
+        Link(destination: URL(string: url)!) {
+            HStack { Text(title); Spacer(); Text(detail); Image(systemName: "arrow.up.right") }
         }
-    }
-
-    private var systemArchitecture: String {
-        #if arch(arm64)
-        return "Apple Silicon (arm64)"
-        #elseif arch(x86_64)
-        return "Intel (x86_64)"
-        #else
-        return "Unknown"
-        #endif
     }
 }

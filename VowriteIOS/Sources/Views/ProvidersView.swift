@@ -1,66 +1,6 @@
 import SwiftUI
 import VowriteKit
 
-extension APIProvider {
-    var settingsName: String {
-        switch self {
-        case .custom: interfaceText("自定义服务", "Custom service")
-        case .kimi: "Kimi"
-        case .volcengine: interfaceText("火山引擎", "Volcengine")
-        case .doubaoSpeech: interfaceText("豆包语音", "Doubao Speech")
-        case .qwen: interfaceText("通义千问", "Qwen")
-        case .zhipu: interfaceText("智谱清言", "Zhipu")
-        case .qianfan: interfaceText("百度千帆", "Baidu Qianfan")
-        case .iflytek: interfaceText("讯飞", "iFlytek")
-        case .siliconflow: interfaceText("硅基流动", "SiliconFlow")
-        default: rawValue
-        }
-    }
-}
-
-extension SplitAPIConfiguration {
-    var settingsIssue: (speech: Bool, message: String, field: EndpointSettings.Field)? {
-        for speech in [true, false] {
-            let endpoint = speech ? stt : polish
-            let name = endpoint.provider.settingsName
-            let choices = speech ? APIProvider.availableSTTCases : APIProvider.availablePolishCases
-            guard choices.contains(endpoint.provider) else {
-                return (speech, interfaceText("\(name) 不可用", "\(name) unavailable"), .provider)
-            }
-            let schemes = endpoint.provider == .iflytek ? ["wss"] : endpoint.provider == .custom ? ["https"] : ["https", "http"]
-            guard let url = URL(string: endpoint.resolvedBaseURL), url.host?.isEmpty == false, schemes.contains(url.scheme ?? "") else {
-                return (speech, interfaceText("\(name) 需要有效的接口地址", "\(name) needs a valid base URL"), endpoint.provider == .custom ? .url : .provider)
-            }
-            if endpoint.resolvedModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return (speech, interfaceText("\(name) 缺模型", "\(name) needs a model"), .model)
-            }
-        }
-        return nil
-    }
-    var providers: [APIProvider] { stt.provider == polish.provider ? [stt.provider] : [stt.provider, polish.provider] }
-    var missingKeys: [APIProvider] { providers.filter { $0.requiresAPIKey && ($0 == stt.provider ? !stt.hasKey : !polish.hasKey) } }
-    var summary: String { providers.map(\.settingsName).joined(separator: " + ") }
-
-    func check(_ provider: APIProvider? = nil, candidate: String? = nil) async throws {
-        if provider == nil || provider == stt.provider {
-            try await APIConnectionTester.testSTTConnection(configuration: stt, apiKeyOverride: candidate)
-        }
-        if provider == nil || provider == polish.provider {
-            try await APIConnectionTester.testChatCompletion(configuration: polish, apiKeyOverride: candidate)
-        }
-    }
-}
-
-private func checkMessage(_ error: Error) -> String {
-    let reason = error.localizedDescription
-    if reason.contains("HTTP 401") || reason.contains("HTTP 403") { return interfaceText("密钥无效，请重新复制", "Invalid key. Copy it again.") }
-    if reason.contains("HTTP 429") { return interfaceText("额度受限，请稍后重试", "Rate or quota limit. Retry later.") }
-    if case VowriteError.networkError = error { return interfaceText("没连上，稍后再查", "Couldn’t connect. Check again later.") }
-    if case VowriteError.limited = error { return interfaceText("额度受限，请稍后重试", "Rate or quota limit. Retry later.") }
-    if error is URLError { return interfaceText("没连上，稍后再查", "Couldn’t connect. Check again later.") }
-    return interfaceText("检查失败，请重试", "Check failed. Try again.")
-}
-
 struct ProvidersView: View {
     @State private var config = APIConfig.current
     @State private var recovery = APIConfig.pendingPresetRecovery
@@ -184,7 +124,7 @@ struct EndpointSettings: View {
     let endpoint: APIEndpointConfiguration
     let speech: Bool
     let reload: () -> Void
-    enum Field: String, Identifiable { case provider, model, url; var id: String { rawValue } }
+    typealias Field = SettingsField
     var repair: Field? = nil
     @State private var field: Field?
     @State private var draft = ""
@@ -300,7 +240,7 @@ private struct KeyEditor: View {
                 Button(checking ? interfaceText("正在检查…", "Checking…") : provider == .iflytek ? interfaceText("保存", "Save") : interfaceText("检查并保存", "Check and save")) { save() }
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .onChange(of: draft) { _, _ in failedConfig = nil; error = nil }
-                if let failedConfig, provider == .custom {
+                if let failedConfig {
                     Button(interfaceText("仍然保存", "Save anyway")) { save(override: failedConfig) }
                 }
                 if saved {
@@ -337,7 +277,7 @@ private struct KeyEditor: View {
                 dismiss()
             } catch {
                 self.error = checkMessage(error)
-                if provider == .custom { failedConfig = current }
+                if canKeepUncheckedKey(after: error) { failedConfig = current }
             }
         }
     }

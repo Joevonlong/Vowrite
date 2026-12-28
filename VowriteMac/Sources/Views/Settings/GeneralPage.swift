@@ -2,90 +2,110 @@ import VowriteKit
 import SwiftUI
 import ServiceManagement
 import AppKit
+import AVFoundation
 import BuiltinVoiceEffects
 
 // MARK: - General Page
 
 struct GeneralPageView: View {
-    @EnvironmentObject var appState: AppState
     @AppStorage("appearanceMode") private var appearanceMode: String = AppearanceMode.system.rawValue
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: VW.Spacing.pageLarge) {
-                SettingsPageHeader(title: "General", subtitle: "Make Vowrite fit the way you work.")
-
-                SettingsSection(icon: "keyboard", title: "Keyboard Shortcuts") {
-                    VStack(spacing: 12) {
-                        SettingsRow(title: "Dictate", description: "Press to start and stop dictation.") {
-                            HotkeyRecorderButton(
-                                currentKeyCode: appState.hotkeyManager.keyCode,
-                                currentModifiers: appState.hotkeyManager.modifiers
-                            ) { code, mods in
-                                if appState.hotkeyManager.dictateConflictsWithTranslate(keyCode: code, modifiers: mods) {
-                                    showHotkeyConflictAlert(against: "Translate")
-                                    return
-                                }
-                                appState.hotkeyManager.update(keyCode: code, modifiers: mods)
-                            }
-                        }
-                        // F-063: Dedicated translate hotkey row
-                        SettingsRow(title: "Translate", description: "Press to record and translate into your selected target language. Configure target in Modes → Translate.") {
-                            HotkeyRecorderButton(
-                                currentKeyCode: appState.hotkeyManager.translateKeyCode,
-                                currentModifiers: appState.hotkeyManager.translateModifiers
-                            ) { code, mods in
-                                if appState.hotkeyManager.translateConflictsWithDictate(keyCode: code, modifiers: mods) {
-                                    showHotkeyConflictAlert(against: "Dictate")
-                                    return
-                                }
-                                appState.hotkeyManager.updateTranslate(keyCode: code, modifiers: mods)
-                            }
-                        }
-                        SettingsRow(title: "Push to Talk", description: "Hold hotkey to record, release to stop.") {
-                            Toggle("", isOn: Binding(
-                                get: { appState.hotkeyManager.pushToTalkEnabled },
-                                set: { appState.hotkeyManager.pushToTalkEnabled = $0 }
-                            ))
-                            .toggleStyle(.switch)
-                        }
-                        SettingsRow(title: "Mode Shortcuts", description: "⌃1 through ⌃9 to switch modes.") {
-                            Text("Built-in")
-                                .font(.caption)
-                                .foregroundColor(VW.Colors.Text.secondary)
-                        }
-                    }
-                }
-
-                SettingsSection(icon: "globe", title: "Language & Translation") {
-                    VStack(spacing: VW.Spacing.xxl) {
-                        LanguageContent()
-                        Divider()
-                        TranslationLanguagesContent()
-                    }
-                }
-
-                SettingsSection(icon: "paintpalette", title: "Appearance") {
-                    SettingsRow(title: "Theme", description: "Choose between light, dark, or system appearance.") {
-                        AppearancePicker(selection: $appearanceMode)
-                    }
-                }
-
-                SettingsSection(icon: "lock.shield", title: "Permissions") {
-                    PermissionsContent()
-                }
-
-                SettingsSection(icon: "waveform.circle", title: "Recording Indicator") {
-                    RecordingIndicatorPicker()
-                }
-
-                SettingsSection(icon: "power", title: "Startup & Recording") {
-                    GeneralOptionsContent()
-                }
+        SettingsPage(title: interfaceText("通用", "General")) {
+            SettingsSection(icon: "paintpalette", title: interfaceText("外观", "Appearance")) {
+                Picker(interfaceText("外观", "Appearance"), selection: $appearanceMode) {
+                    Text(interfaceText("跟随系统", "System")).tag(AppearanceMode.system.rawValue)
+                    Text(interfaceText("浅色", "Light")).tag(AppearanceMode.light.rawValue)
+                    Text(interfaceText("深色", "Dark")).tag(AppearanceMode.dark.rawValue)
+                }.pickerStyle(.segmented).labelsHidden()
+                GeneralOptionsContent()
             }
-            .padding(VW.Spacing.pageLarge)
+            SettingsSection(icon: "lock.shield", title: interfaceText("权限", "Permissions")) { PermissionsContent() }
+            AboutSections()
         }
-        .settingsPageStyle()
+    }
+}
+
+struct LanguagePageView: View {
+    var body: some View {
+        SettingsPage(title: interfaceText("语言", "Languages")) {
+            SettingsSection(icon: "mic", title: interfaceText("说话", "Speaking")) { LanguageContent() }
+            SettingsSection(icon: "globe", title: interfaceText("翻译", "Translation")) { TranslationLanguagesContent() }
+        }
+    }
+}
+
+struct RecordingPageView: View {
+    @EnvironmentObject var appState: AppState
+    @State private var sound = SoundFeedback.isEnabled
+    @State private var revision = 0
+    @State private var devices: [AVCaptureDevice] = []
+    @AppStorage("selectedMicrophoneID") private var microphone = ""
+
+    var body: some View {
+        SettingsPage(title: interfaceText("录音", "Recording")) {
+            SettingsSection(icon: "keyboard", title: interfaceText("快捷键", "Keyboard Shortcuts")) {
+                VStack(spacing: VW.Spacing.md) {
+                    SettingsRow(title: interfaceText("听写", "Dictate"), description: "") {
+                        HotkeyRecorderButton(
+                            currentKeyCode: appState.hotkeyManager.keyCode,
+                            currentModifiers: appState.hotkeyManager.modifiers
+                        ) { code, mods in
+                            if appState.hotkeyManager.dictateConflictsWithTranslate(keyCode: code, modifiers: mods) {
+                                showHotkeyConflictAlert(against: interfaceText("翻译", "Translate"))
+                                return
+                            }
+                            appState.hotkeyManager.update(keyCode: code, modifiers: mods)
+                            revision += 1
+                        }.accessibilityLabel(interfaceText("听写快捷键", "Dictate shortcut"))
+                    }
+                    // F-063: Dedicated translate hotkey row
+                    SettingsRow(title: interfaceText("翻译", "Translate"), description: interfaceText("译成", "Into ") + ModeManager.shared.settingsTarget.settingsName) {
+                        HotkeyRecorderButton(
+                            currentKeyCode: appState.hotkeyManager.translateKeyCode,
+                            currentModifiers: appState.hotkeyManager.translateModifiers
+                        ) { code, mods in
+                            if appState.hotkeyManager.translateConflictsWithDictate(keyCode: code, modifiers: mods) {
+                                showHotkeyConflictAlert(against: interfaceText("听写", "Dictate"))
+                                return
+                            }
+                            appState.hotkeyManager.updateTranslate(keyCode: code, modifiers: mods)
+                            revision += 1
+                        }.accessibilityLabel(interfaceText("翻译快捷键", "Translate shortcut"))
+                    }
+                    SettingsRow(title: interfaceText("按住说话，松开结束", "Hold to talk, release to stop"), description: "") {
+                        Toggle(interfaceText("按住说话", "Hold to talk"), isOn: Binding(
+                            get: { appState.hotkeyManager.pushToTalkEnabled },
+                            set: { appState.hotkeyManager.pushToTalkEnabled = $0; revision += 1 }
+                        ))
+                        .labelsHidden().toggleStyle(.switch)
+                    }
+                    SettingsRow(title: interfaceText("换场景", "Switch scene"), description: "") {
+                        Text("⌃1 – ⌃9")
+                            .font(.caption)
+                            .foregroundColor(VW.Colors.Text.secondary)
+                    }
+                }.id(revision)
+            }
+            SettingsSection(icon: "mic", title: interfaceText("麦克风", "Microphone")) {
+                if devices.isEmpty { Text(interfaceText("没找到麦克风，请检查连接。", "No microphones found. Check the connection.")) }
+                ForEach(devices, id: \.uniqueID) { device in
+                    let selected = device.uniqueID == (microphone.isEmpty ? AVCaptureDevice.default(for: .audio)?.uniqueID : microphone)
+                    Button { microphone = device.uniqueID } label: {
+                        HStack {
+                            Text(device.localizedName)
+                            Spacer()
+                            if selected { Image(systemName: "checkmark").foregroundStyle(VW.Colors.Action.primary) }
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }.onAppear {
+                devices = AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified).devices
+            }
+            SettingsSection(icon: "waveform", title: interfaceText("录音时的样子", "While recording")) { RecordingIndicatorPicker() }
+            Toggle(interfaceText("提示音", "Sounds"), isOn: $sound).toggleStyle(.switch)
+                .onChange(of: sound) { _, value in SoundFeedback.isEnabled = value }
+        }
     }
 }
 
@@ -93,10 +113,10 @@ struct GeneralPageView: View {
 @MainActor
 fileprivate func showHotkeyConflictAlert(against otherName: String) {
     let alert = NSAlert()
-    alert.messageText = "Shortcut already in use"
-    alert.informativeText = "This combination is already assigned to “\(otherName)”. Please choose a different shortcut."
+    alert.messageText = interfaceText("快捷键已被占用", "Shortcut already in use")
+    alert.informativeText = interfaceText("这个组合已用于\(otherName)，请换一个。", "Already assigned to \(otherName). Choose another shortcut.")
     alert.alertStyle = .warning
-    alert.addButton(withTitle: "OK")
+    alert.addButton(withTitle: interfaceText("好", "OK"))
     alert.runModal()
 }
 
@@ -106,10 +126,10 @@ struct LanguageContent: View {
     @State private var selectedLanguage: SupportedLanguage = LanguageConfig.globalLanguage
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: VW.Spacing.xl) {
             SettingsRow(
-                title: "Default Language",
-                description: "Language hint for speech recognition. \"Auto-detect\" works best for most users. Some languages also offer a region variant (e.g. Simplified vs. Traditional Chinese)."
+                title: interfaceText("我说的语言", "Language I speak"),
+                description: ""
             ) {
                 LanguageRegionPicker(selection: $selectedLanguage)
                     .onChange(of: selectedLanguage) { _, v in
@@ -118,11 +138,11 @@ struct LanguageContent: View {
             }
 
             if selectedLanguage != .auto {
-                HStack(spacing: 6) {
+                HStack(spacing: VW.Spacing.sm) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundColor(VW.Colors.Status.warning)
                         .font(.caption)
-                    Text("Setting a specific language forces the speech engine to that language. If you speak multiple languages or mix languages, use \"Auto-detect\".")
+                    Text(interfaceText("只按这一种语言听。会混着说几种语言的话，选自动识别。", "Only this language is recognised. If you mix languages, choose automatic."))
                         .font(.caption)
                         .foregroundColor(VW.Colors.Status.warning)
                     Spacer()
@@ -141,11 +161,10 @@ struct TranslationLanguagesContent: View {
         modeManager.modes.firstIndex { $0.isBuiltin && $0.isTranslation }
     }
 
+    @AppStorage(StorageKeys.globalLanguage) private var global = SupportedLanguage.auto.rawValue
     private var source: SupportedLanguage {
-        guard let i = translateIndex,
-              let raw = modeManager.modes[i].language,
-              let lang = SupportedLanguage(rawValue: raw) else { return .auto }
-        return lang
+        let raw = translateIndex.flatMap { modeManager.modes[$0].language } ?? global
+        return SupportedLanguage(rawValue: raw) ?? .auto
     }
 
     private var target: SupportedLanguage {
@@ -157,20 +176,20 @@ struct TranslationLanguagesContent: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            SettingsRow(title: "Source Language", description: "Speech-recognition hint for the Translate mode. Auto-detect handles mixed-language input.") {
-                LanguageRegionPicker(selection: Binding(get: { source }, set: setSource))
-            }
-
-            SettingsRow(title: "Target Language", description: "Translate output is rendered in this language.") {
+        VStack(spacing: VW.Spacing.xl) {
+            SettingsRow(title: interfaceText("译成", "Translate into"), description: "") {
                 LanguageRegionPicker(selection: Binding(get: { target }, set: setTarget), excludeAuto: true)
             }
 
-            HStack(spacing: 6) {
+            SettingsRow(title: interfaceText("翻译时我说的语言", "Language I speak when translating"), description: "") {
+                LanguageRegionPicker(selection: Binding(get: { source }, set: setSource))
+            }
+
+            HStack(spacing: VW.Spacing.sm) {
                 Image(systemName: "info.circle")
                     .foregroundColor(VW.Colors.Text.secondary)
                     .font(.caption)
-                Text("Applies to the built-in Translate mode (⌃⌥⇧Space). Custom translation modes keep their own settings.")
+                Text(interfaceText("仅用于内置翻译场景，自定义场景保留自己的语言。", "Custom translation scenes keep their own languages."))
                     .font(.caption)
                     .foregroundColor(VW.Colors.Text.secondary)
                 Spacer()
@@ -181,7 +200,7 @@ struct TranslationLanguagesContent: View {
     private func setSource(_ lang: SupportedLanguage) {
         guard let i = translateIndex else { return }
         var mode = modeManager.modes[i]
-        mode.language = (lang == .auto) ? nil : lang.rawValue
+        mode.settingsSource = lang
         modeManager.updateMode(mode)
     }
 
@@ -196,26 +215,30 @@ struct TranslationLanguagesContent: View {
 // MARK: - Permissions Content
 
 struct PermissionsContent: View {
-    @State private var hasMic = MacPermissionManager.hasMicrophoneAccess()
+    @State private var micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
     @State private var hasAcc = MacPermissionManager.hasAccessibilityAccess()
     @State private var timer: Timer?
 
     var body: some View {
-        VStack(spacing: 12) {
-            SettingsRow(title: "Microphone", description: "Required for voice recording") {
-                if hasMic {
-                    Label("Granted", systemImage: "checkmark.circle.fill").foregroundColor(VW.Colors.Status.success).font(.caption)
+        VStack(spacing: VW.Spacing.xl) {
+            SettingsRow(title: interfaceText("麦克风", "Microphone"), description: interfaceText("录你说的话", "Required for voice recording")) {
+                if micStatus == .authorized {
+                    Label(interfaceText("已允许", "Allowed"), systemImage: "checkmark.circle.fill").foregroundColor(VW.Colors.Status.success).font(.caption)
+                } else if micStatus == .denied || micStatus == .restricted {
+                    Button(interfaceText("打开系统设置", "Open System Settings")) {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+                    }.buttonStyle(.bordered)
                 } else {
-                    Button("Grant") {
-                        MacPermissionManager.requestMicrophoneAccess { g in Task { @MainActor in hasMic = g } }
+                    Button(interfaceText("允许", "Allow")) {
+                        MacPermissionManager.requestMicrophoneAccess { _ in Task { @MainActor in micStatus = AVCaptureDevice.authorizationStatus(for: .audio) } }
                     }.buttonStyle(.bordered)
                 }
             }
-            SettingsRow(title: "Accessibility", description: "Required to paste text into apps") {
+            SettingsRow(title: interfaceText("辅助功能", "Accessibility"), description: interfaceText("把文字输入到别的 App", "Required to paste text into apps")) {
                 if hasAcc {
-                    Label("Granted", systemImage: "checkmark.circle.fill").foregroundColor(VW.Colors.Status.success).font(.caption)
+                    Label(interfaceText("已允许", "Allowed"), systemImage: "checkmark.circle.fill").foregroundColor(VW.Colors.Status.success).font(.caption)
                 } else {
-                    Button("Open Settings") {
+                    Button(interfaceText("打开系统设置", "Open System Settings")) {
                         DispatchQueue.global().async { MacPermissionManager.requestAccessibilityAccess() }
                     }.buttonStyle(.bordered)
                 }
@@ -223,7 +246,7 @@ struct PermissionsContent: View {
         }
         .onAppear {
             timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
-                Task { @MainActor in hasMic = MacPermissionManager.hasMicrophoneAccess(); hasAcc = MacPermissionManager.hasAccessibilityAccess() }
+                Task { @MainActor in micStatus = AVCaptureDevice.authorizationStatus(for: .audio); hasAcc = MacPermissionManager.hasAccessibilityAccess() }
             }
         }
         .onDisappear { timer?.invalidate() }
@@ -239,12 +262,12 @@ struct RecordingIndicatorPicker: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Choose the visual style shown while recording.")
+        VStack(alignment: .leading, spacing: VW.Spacing.xl) {
+            Text(interfaceText("选择录音浮窗的样式。", "Choose the visual style shown while recording."))
                 .font(.caption)
                 .foregroundColor(VW.Colors.Text.secondary)
 
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 144))], spacing: VW.Spacing.xl) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110))], spacing: VW.Spacing.xl) {
                 ForEach(IndicatorPreset.allCases, id: \.rawValue) { preset in
                     Button {
                         withAnimation(reduceMotion ? nil : VW.Anim.easeQuick) {
@@ -258,7 +281,7 @@ struct RecordingIndicatorPicker: View {
                             indicatorPreview(for: preset)
                                 .frame(width: 80, height: 48)
 
-                            Text(preset.displayName)
+                            Text(preset.settingsTitle)
                                 .font(.caption)
                                 .fontWeight(isSelected(preset) ? .semibold : .regular)
                                 .foregroundColor(isSelected(preset) ? VW.Colors.Action.primary : VW.Colors.Text.secondary)
@@ -282,20 +305,20 @@ struct RecordingIndicatorPicker: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(preset.displayName)
+                    .accessibilityLabel(preset.settingsTitle)
                     .accessibilityAddTraits(isSelected(preset) ? [.isSelected] : [])
                 }
             }
 
             if selectedPreset == .classicBar || builtinSelection.selectedID != nil {
-                SettingsRow(title: "Bar size", description: "Choose a compact bar or a larger bar with a recording timer.") {
-                    Picker("Bar size", selection: $overlayStyle) {
+                SettingsRow(title: interfaceText("长条大小", "Bar size"), description: "") {
+                    Picker(interfaceText("长条大小", "Bar size"), selection: $overlayStyle) {
                         ForEach(OverlayStyle.allCases, id: \.rawValue) { style in
-                            Text(style.rawValue).tag(style)
+                            Text(style == .compact ? interfaceText("小", "Compact") : interfaceText("大，带时间", "Large, with timer")).tag(style)
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 120)
+                    .frame(width: 180)
                     .onChange(of: overlayStyle) { _, style in
                         OverlayStyle.current = style
                         MacOverlayController.shared.update()
@@ -303,12 +326,9 @@ struct RecordingIndicatorPicker: View {
                 }
             }
 
-            Divider().padding(.vertical, 4)
-            BuiltinVoiceEffectSelectorView(
-                selection: builtinSelection,
-                previewSize: overlayStyle == .compact ? .compact : .normal
-            ) {
-                MacOverlayController.shared.update()
+            Divider().padding(.vertical, VW.Spacing.xs)
+            DisclosureGroup(interfaceText("更多动效", "More effects")) {
+                RecordingEffects(selection: builtinSelection, size: overlayStyle == .compact ? .compact : .normal)
             }
         }
     }
@@ -321,7 +341,7 @@ struct RecordingIndicatorPicker: View {
     private func indicatorPreview(for preset: IndicatorPreset) -> some View {
         switch preset {
         case .classicBar:
-            HStack(spacing: 2) {
+            HStack(spacing: VW.Spacing.xxs) {
                 ForEach(0..<7, id: \.self) { i in
                     let center = 3.0
                     let dist = abs(Double(i) - center) / center
@@ -330,8 +350,8 @@ struct RecordingIndicatorPicker: View {
                         .frame(width: 2, height: CGFloat(6 + (1.0 - dist) * 10))
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.horizontal, VW.Spacing.lg)
+            .padding(.vertical, VW.Spacing.md)
             .background(Capsule().fill(Color.black.opacity(0.85)))
 
         case .orbPulse:
@@ -394,9 +414,9 @@ struct GeneralOptionsContent: View {
     @State private var launchAtLoginError: String?
 
     var body: some View {
-        VStack(spacing: 12) {
-            SettingsRow(title: "Launch at login", description: "Start Vowrite when you log in") {
-                Toggle("", isOn: $launchAtLogin)
+        VStack(spacing: VW.Spacing.xl) {
+            SettingsRow(title: interfaceText("登录时打开", "Launch at login"), description: "") {
+                Toggle(interfaceText("登录时打开", "Open at login"), isOn: $launchAtLogin).labelsHidden()
                     .toggleStyle(.switch)
                     .onChange(of: launchAtLogin) { _, v in
                         // Skip the no-op assignment that fires when `.onAppear` seeds
@@ -412,7 +432,7 @@ struct GeneralOptionsContent: View {
                     }
             }
             if let launchAtLoginError {
-                HStack(spacing: 6) {
+                HStack(spacing: VW.Spacing.sm) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundColor(VW.Colors.Status.error)
                         .font(.caption)
@@ -422,16 +442,59 @@ struct GeneralOptionsContent: View {
                     Spacer()
                 }
             }
-            SettingsRow(title: "Sound feedback", description: "Play audio cues when recording starts and stops.") {
-                Toggle("", isOn: Binding(
-                    get: { SoundFeedback.isEnabled },
-                    set: { SoundFeedback.isEnabled = $0 }
-                ))
-                .toggleStyle(.switch)
-            }
         }
         .onAppear {
             launchAtLogin = SMAppService.mainApp.status == .enabled
+        }
+    }
+}
+
+private extension IndicatorPreset {
+    var settingsTitle: String {
+        switch self {
+        case .classicBar: interfaceText("经典长条", "Classic bar")
+        case .orbPulse: interfaceText("光球", "Orb pulse")
+        case .rippleRing: interfaceText("水波", "Ripple ring")
+        case .spectrumArc: interfaceText("彩虹弧", "Spectrum arc")
+        case .minimalDot: interfaceText("小圆点", "Minimal dot")
+        }
+    }
+}
+
+private struct RecordingEffects: View {
+    @ObservedObject var selection: BuiltinVoiceEffectSelection
+    let size: BuiltinVoiceEffectCapsuleSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var category = BuiltinVoiceEffectCatalog.categories.first ?? ""
+    private let names = ["无框线条": "Lines", "粒子点阵": "Particles", "光带流体": "Light trails",
+                         "几何机械": "Geometric", "特殊结构": "Special", "环形轨道": "Orbits"]
+
+    var body: some View {
+        if BuiltinVoiceEffectCatalog.all.isEmpty {
+            Text(interfaceText("内置动效资源不可用。", "Built-in effects are unavailable."))
+        } else {
+            Picker(interfaceText("类别", "Category"), selection: $category) {
+                ForEach(BuiltinVoiceEffectCatalog.categories, id: \.self) { Text(interfaceText($0, names[$0] ?? $0)).tag($0) }
+            }.onAppear { category = selection.selectedEffect?.category ?? category }
+            let effects = BuiltinVoiceEffectCatalog.all.filter { $0.category == category }
+            Picker(interfaceText("动效", "Effect"), selection: Binding<Int?>(
+                get: { selection.selectedEffect?.category == category ? selection.selectedID : nil },
+                set: { if let id = $0 { selection.select(id); MacOverlayController.shared.update() } }
+            )) {
+                Text(interfaceText("选择动效", "Choose an effect")).tag(Int?.none)
+                ForEach(effects) { effect in
+                    Text(effect.number + "  " + interfaceText(effect.name, effect.english)).tag(Optional(effect.id))
+                }
+            }
+            if let effect = selection.selectedEffect {
+                TimelineView(.animation(minimumInterval: 1.0 / 15, paused: reduceMotion)) { context in
+                    let time = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
+                    BuiltinVoiceEffectCapsule(effect: effect, frame: .init(phase: .listening, time: time,
+                        level: 0.55 + sin(time * 3.2) * 0.3, reducedMotion: reduceMotion),
+                        size: size, durationText: size == .normal ? "0:08" : nil)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }.frame(height: size.dimensions.height)
+            }
         }
     }
 }

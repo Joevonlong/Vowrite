@@ -7,6 +7,7 @@ import AuthenticationServices
 /// Allows ChatGPT Plus/Pro users to sign in with their subscription account
 /// as an alternative to providing an API Key.
 struct OpenAICodexOAuthSection: View {
+    var changed: () -> Void = {}
     @State private var isAuthenticating = false
     @State private var authError: String?
 
@@ -17,47 +18,50 @@ struct OpenAICodexOAuthSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: VW.Spacing.xl) {
-            Text("Connect with your ChatGPT Plus or Pro subscription.")
+            Text(interfaceText("用 ChatGPT Plus 或 Pro 订阅登录。", "Connect with your ChatGPT Plus or Pro subscription."))
                 .font(.system(size: 13))
                 .foregroundStyle(VW.Colors.Text.secondary)
             if isOAuthMode && hasOAuth {
                 // Active OAuth session
-                HStack(spacing: 8) {
+                HStack(spacing: VW.Spacing.md) {
                     Image(systemName: "person.circle.fill").foregroundColor(VW.Colors.Status.success)
                     if let email = storedToken?.email {
                         Text(email).font(.caption)
                     }
-                    Text("ChatGPT connected").font(.caption).foregroundColor(VW.Colors.Text.secondary)
+                    Text(interfaceText("已连接 ChatGPT", "ChatGPT connected")).font(.caption).foregroundColor(VW.Colors.Text.secondary)
                     Spacer()
-                    Button("Use API Key") {
+                    Button(interfaceText("使用密钥", "Use API Key")) {
                         KeyVault.setPreferredAuthMethod("apiKey", for: .openai)
+                        changed()
                     }
                     .font(.caption).buttonStyle(.borderless)
-                    Button("Sign Out") {
+                    Button(interfaceText("退出登录", "Sign Out")) {
                         OpenAICodexOAuthService.signOut()
+                        changed()
                     }
                     .font(.caption).buttonStyle(.borderless).foregroundColor(VW.Colors.Status.error)
                 }
             } else if isOAuthMode && isExpired {
                 // Expired OAuth session
-                HStack(spacing: 8) {
+                HStack(spacing: VW.Spacing.md) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundColor(VW.Colors.Status.warning)
-                    Text("ChatGPT session expired").font(.caption).foregroundColor(VW.Colors.Text.secondary)
+                    Text(interfaceText("ChatGPT 登录已过期", "ChatGPT session expired")).font(.caption).foregroundColor(VW.Colors.Text.secondary)
                     Spacer()
-                    Button("Sign In Again") { startOAuthFlow() }
+                    Button(interfaceText("重新登录", "Sign In Again")) { startOAuthFlow() }
                         .font(.caption).buttonStyle(.borderless)
-                    Button("Use API Key") {
+                    Button(interfaceText("使用密钥", "Use API Key")) {
                         KeyVault.setPreferredAuthMethod("apiKey", for: .openai)
+                        changed()
                     }
                     .font(.caption).buttonStyle(.borderless)
                 }
             } else {
                 // Default: show sign-in option
-                HStack(spacing: 8) {
+                HStack(spacing: VW.Spacing.md) {
                     Button {
                         startOAuthFlow()
                     } label: {
-                        Label("Sign In with ChatGPT", systemImage: "person.circle")
+                        Label(interfaceText("用 ChatGPT 登录", "Sign In with ChatGPT"), systemImage: "person.circle")
                             .font(.system(size: 14, weight: .medium))
                     }
                     .buttonStyle(.bordered)
@@ -68,7 +72,7 @@ struct OpenAICodexOAuthSection: View {
             if isAuthenticating {
                 HStack(spacing: VW.Spacing.md) {
                     ProgressView().controlSize(.small)
-                    Text("Waiting for sign-in…")
+                    Text(interfaceText("等待登录…", "Waiting for sign-in…"))
                         .font(.system(size: 13))
                         .foregroundStyle(VW.Colors.Text.secondary)
                 }
@@ -90,6 +94,7 @@ struct OpenAICodexOAuthSection: View {
                 let anchor = NSApp.keyWindow ?? NSApp.windows.first ?? ASPresentationAnchor()
                 _ = try await OpenAICodexOAuthService.signIn(presentationAnchor: anchor)
                 KeyVault.setPreferredAuthMethod("oauth", for: .openai)
+                changed()
             } catch is CancellationError {
                 // User cancelled
             } catch {

@@ -16,19 +16,18 @@ struct PerAppModesSectionView: View {
     @State private var isAddingAppMapping = false
 
     private var autoSwitchDescription: String {
-        "Automatically applies a scene based on which app is frontmost when you start recording. "
-            + "Manually switching scenes wins until you move to a different mapped app."
+        interfaceText("手动选择的场景优先，直到切到另一个指定了场景的 App。", "Manual changes take priority until you switch to another mapped app.")
     }
 
     var body: some View {
-        SettingsSection(icon: "square.stack.3d.up", title: "Scenes by App") {
+        SettingsSection(icon: "square.stack.3d.up", title: interfaceText("按 App 换场景", "Scenes by App")) {
             VStack(alignment: .leading, spacing: VW.Spacing.xl) {
-                SettingsRow(title: "Auto-switch by app", description: autoSwitchDescription) {
-                    Toggle("", isOn: Binding(
+                SettingsRow(title: interfaceText("录音时按当前 App 自动换", "Auto-switch by app"), description: autoSwitchDescription) {
+                    Toggle(interfaceText("按 App 换场景", "Scene by app"), isOn: Binding(
                         get: { perAppModeManager.enabled },
                         set: { perAppModeManager.enabled = $0 }
                     ))
-                    .toggleStyle(.switch)
+                    .labelsHidden().toggleStyle(.switch)
                 }
 
                 if perAppModeManager.enabled {
@@ -39,7 +38,7 @@ struct PerAppModesSectionView: View {
                         Button {
                             isAddingAppMapping = true
                         } label: {
-                            Label("Add App", systemImage: "plus")
+                            Label(interfaceText("加一个 App", "Add App"), systemImage: "plus")
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
@@ -71,11 +70,11 @@ struct PerAppModesSectionView: View {
     @ViewBuilder
     private var mappingList: some View {
         if sortedMappingEntries.isEmpty {
-            Text("No apps mapped yet.")
+            Text(interfaceText("还没有为 App 指定场景。", "No apps mapped yet."))
                 .font(.caption)
                 .foregroundColor(VW.Colors.Text.secondary)
         } else {
-            VStack(spacing: 10) {
+            VStack(spacing: VW.Spacing.lg) {
                 ForEach(sortedMappingEntries, id: \.bundleID) { entry in
                     mappingRow(entry)
                     if entry.bundleID != sortedMappingEntries.last?.bundleID {
@@ -116,8 +115,8 @@ struct PerAppModesSectionView: View {
                     .frame(width: 32, height: 32)
             }
             .buttonStyle(.plain)
-            .help("Remove mapping")
-            .accessibilityLabel("Remove mapping for \(displayName(for: entry.bundleID))")
+            .help(interfaceText("移除关联", "Remove mapping"))
+            .accessibilityLabel(interfaceText("移除 \(displayName(for: entry.bundleID)) 的关联", "Remove mapping for \(displayName(for: entry.bundleID))"))
         }
     }
 
@@ -129,22 +128,22 @@ struct PerAppModesSectionView: View {
     @ViewBuilder
     private func mappedModePicker(for entry: MappingEntry) -> some View {
         let target = modeManager.modes.first { $0.id == entry.modeId }
-        HStack(spacing: 6) {
+        HStack(spacing: VW.Spacing.sm) {
             if target == nil {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundColor(VW.Colors.Status.warning)
                     .font(.caption2)
-                    .help("The scene this app was mapped to was deleted.")
+                    .help(interfaceText("这个 App 的场景已被删除。", "The scene this app was mapped to was deleted."))
             }
-            Picker("", selection: Binding<UUID>(
+            Picker(displayName(for: entry.bundleID), selection: Binding<UUID>(
                 get: { entry.modeId },
                 set: { perAppModeManager.setMapping(bundleID: entry.bundleID, modeId: $0) }
             )) {
                 if target == nil {
-                    Text("Missing scene").tag(entry.modeId)
+                    Text(interfaceText("场景已丢失", "Missing scene")).tag(entry.modeId)
                 }
                 ForEach(modeManager.modes) { mode in
-                    Text(mode.name).tag(mode.id)
+                    Text(mode.macTitle).tag(mode.id)
                 }
             }
             .labelsHidden()

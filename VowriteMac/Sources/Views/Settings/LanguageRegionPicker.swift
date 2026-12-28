@@ -25,13 +25,13 @@ struct LanguageRegionPicker: View {
     }
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            Picker("Language", selection: Binding(
+        VStack(alignment: .trailing, spacing: VW.Spacing.md) {
+            Picker(interfaceText("语言", "Language"), selection: Binding(
                 get: { family },
                 set: { selection = $0 }
             )) {
                 ForEach(familyOptions) { lang in
-                    Text(lang.displayName).tag(lang)
+                    Text(lang.settingsName).tag(lang)
                 }
             }
             .labelsHidden()
@@ -39,10 +39,10 @@ struct LanguageRegionPicker: View {
             .controlSize(.large)
 
             if !family.regionVariants.isEmpty {
-                Picker("Region", selection: $selection) {
-                    Text("Auto / Default").tag(family)
+                Picker(interfaceText("地区", "Region"), selection: $selection) {
+                    Text(interfaceText("自动 / 默认", "Auto / Default")).tag(family)
                     ForEach(family.regionVariants) { variant in
-                        Text(variant.regionLabel ?? variant.displayName).tag(variant)
+                        Text(variant.settingsName).tag(variant)
                     }
                 }
                 .labelsHidden()

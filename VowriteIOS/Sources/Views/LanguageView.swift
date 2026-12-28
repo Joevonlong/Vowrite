@@ -1,22 +1,6 @@
 import SwiftUI
 import VowriteKit
 
-extension SupportedLanguage {
-    var settingsName: String {
-        if self == .auto { return interfaceText("自动识别", "Automatic") }
-        let locale = Locale(identifier: interfaceText("zh-Hans", "en"))
-        return locale.localizedString(forIdentifier: rawValue) ?? displayName
-    }
-}
-
-extension ModeManager {
-    var settingsTranslation: Mode? { modes.first { $0.isBuiltin && $0.isTranslation } }
-    var settingsTarget: SupportedLanguage {
-        guard let raw = settingsTranslation?.targetLanguage, let value = SupportedLanguage(rawValue: raw), value != .auto else { return .en }
-        return value
-    }
-}
-
 struct LanguageView: View {
     private enum Field: String, Identifiable {
         case target, source, speech, add

@@ -32,14 +32,20 @@ public enum KeychainHelper {
     private static func save(service svc: String, account acct: String, value: String) -> Bool {
         guard let data = value.data(using: .utf8) else { return false }
 
-        let deleteQuery = baseQuery(service: svc, account: acct)
-        SecItemDelete(deleteQuery as CFDictionary)
+        return upsert(query: baseQuery(service: svc, account: acct), data: data,
+                      update: SecItemUpdate, add: { SecItemAdd($0, nil) })
+    }
 
-        var addQuery = baseQuery(service: svc, account: acct)
-        addQuery[kSecValueData as String] = data
-        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
-
-        return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
+    static func upsert(query: [String: Any], data: Data,
+                       update: (CFDictionary, CFDictionary) -> OSStatus,
+                       add: (CFDictionary) -> OSStatus) -> Bool {
+        let changes = [kSecValueData as String: data]
+        let status = update(query as CFDictionary, changes as CFDictionary)
+        guard status == errSecItemNotFound else { return status == errSecSuccess }
+        var item = query
+        item[kSecValueData as String] = data
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
+        return add(item as CFDictionary) == errSecSuccess
     }
 
     private static func load(service svc: String, account acct: String) -> String? {
@@ -53,9 +59,11 @@ public enum KeychainHelper {
         return String(data: data, encoding: .utf8)
     }
 
-    private static func delete(service svc: String, account acct: String) {
+    @discardableResult
+    static func delete(service svc: String, account acct: String, remove: (CFDictionary) -> OSStatus = SecItemDelete) -> Bool {
         let query = baseQuery(service: svc, account: acct)
-        SecItemDelete(query as CFDictionary)
+        let status = remove(query as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 
     // MARK: - Google OAuth Tokens
@@ -109,7 +117,6 @@ public enum KeychainHelper {
     @discardableResult
     public static func deleteValue(forAccount acct: String) -> Bool {
         delete(service: service, account: acct)
-        return true
     }
 
     // MARK: - iOS Keychain Migration

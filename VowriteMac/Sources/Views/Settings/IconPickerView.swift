@@ -18,13 +18,17 @@ struct IconPickerView: View {
         "brain.head.profile", "text.bubble.fill",
     ]
 
+    private let names = ["麦克风", "闪光", "邮件", "对话", "笔记", "代码", "文档", "列表", "人物", "公文包",
+                         "学位帽", "画笔", "工具", "爱心", "星星", "闪电", "地球", "音乐", "相机", "书",
+                         "铅笔", "扩音器", "旗帜", "标签", "书签", "报纸", "电话", "图表", "大脑", "消息"]
+
     var body: some View {
-        VStack(spacing: 12) {
-            Text("Choose Icon")
+        VStack(spacing: VW.Spacing.xl) {
+            Text(interfaceText("选择图标", "Choose Icon"))
                 .font(.headline)
 
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(44)), count: 6), spacing: 8) {
-                ForEach(Self.icons, id: \.self) { icon in
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(44)), count: 6), spacing: VW.Spacing.md) {
+                ForEach(Array(Self.icons.enumerated()), id: \.element) { index, icon in
                     let isSelected = selected == icon
                     Button {
                         selected = icon
@@ -36,9 +40,9 @@ struct IconPickerView: View {
                             .background(isSelected
                                 ? VW.Colors.Action.soft
                                 : VW.Colors.Surface.secondary)
-                            .cornerRadius(8)
+                            .cornerRadius(VW.Radius.control)
                             .overlay(
-                                RoundedRectangle(cornerRadius: 8)
+                                RoundedRectangle(cornerRadius: VW.Radius.control)
                                     .stroke(isSelected
                                         ? VW.Colors.Action.primary
                                         : VW.Colors.Border.standard, lineWidth: 1)
@@ -46,12 +50,12 @@ struct IconPickerView: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundColor(isSelected ? VW.Colors.Action.primary : VW.Colors.Text.primary)
-                    .accessibilityLabel(icon.replacingOccurrences(of: ".", with: " "))
+                    .accessibilityLabel(interfaceText(names[index], icon.replacingOccurrences(of: ".", with: " ")))
                     .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                 }
             }
         }
-        .padding(16)
+        .padding(VW.Spacing.xxl)
         .frame(width: 344)
         .settingsPageStyle()
     }
