@@ -17,10 +17,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com).
 
 ### Changed
 
-- **Daily dictation totals on iPhone and keyboard** start at zero on first launch after the update. Chinese and Japanese characters count individually, other languages by word. Existing history is preserved and used for on-device word frequency analysis.
-- **Standby no longer holds the microphone**: Vowrite stays ready in the background through a tiny Picture in Picture window, plays no silent audio, and opens the microphone only between start and stop, so music and videos in other apps keep playing. Standby defaults to Always. Choose 5 min, 10 min, 1 h or 24 h in Settings to switch it off automatically, even across restarts. An existing 1 min selection becomes 5 min. If standby is unavailable, or no sound arrives within about two seconds, the keyboard records by itself, which starts more slowly and pauses other audio.
+- **Home** shows one square per day, all-time totals, words you say often and recent dictations. Totals count new dictations from the date shown, while older entries stay in History and contribute to word frequency.
+- **History** groups entries by day. Open a day from Home, search original and polished text, or select several entries to delete together.
+- **Settings** now has separate pages for writing scenes, writing preferences, languages, voice service, and keyboard permissions. Check microphone and Full Access status and try the keyboard in place.
+- **Models and keys** opens a sheet to check and save a key, and you can test both speech recognition and polish. Custom service addresses must use HTTPS.
+- **Voice service** uses Picture in Picture for standby and opens the microphone only while recording. When you turn it on, choose Always on or a 5-minute, 10-minute, 1-hour or 24-hour timer (the old 1-minute option becomes 5 minutes).
 - **New voice keyboard**: tap the microphone to dictate. Hold to speak, then slide up and release to translate. Releasing in place or sliding down cancels. Slide up before speaking to start a translation recording, then tap Finish. "Recording" appears only once the microphone actually hears something.
-- **New first-run setup**: you dictate a first sentence before adding the keyboard. Groq is the suggested provider, and one key covers speech, polish and translation. Setup follows the phone's language.
+- **New first-run setup**: follow the steps to set up a key, add the keyboard and practice dictation and translation. Groq is the suggested provider, and one key covers speech, polish and translation. Setup follows the phone's language.
 - **F-092 Provider model maintenance**: Shared provider metadata now keeps saved legacy model choices recoverable while showing only documented curated model choices. OpenRouter and Sherpa STT are unavailable until their runtime contracts are validated, and DeepSeek's fresh default is `deepseek-flash`.
 
 ### Added
@@ -29,10 +32,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com).
 - **Writing scenes on the pencil key**: X post, message, email, instructions for AI and notes, plus your own, each with a polish level (as is, light, smooth, rewrite). Existing scenes are kept. Long X posts are split into a numbered thread that you insert one post at a time.
 - **Retry with the same recording**: when speech recognition or translation fails, Retry uses the recording you already made. It is kept for up to ten minutes in a protected temporary file and deleted when it is used, discarded, or you leave the keyboard.
 - The keyboard tells a used-up quota from a short-term limit, and says when a key is rejected or a recording is too long.
-- **Recording inside the keyboard**: tapping the microphone records in the keyboard itself, for dictation and translation, without opening Vowrite first. "Recording" appears once the first sound arrives; a recording ends by itself after five minutes (three with Qwen or Doubao Speech) and is then transcribed, and so is one cut short by a call. When standby is unavailable, or the keyboard gets no sound within about two seconds, it records by itself. Audio stays in memory while recording; one protected temporary file exists only during transcription and is deleted afterwards.
+- **Recording inside the keyboard** takes over when standby is unavailable or no sound arrives within about two seconds. Recordings stop after five minutes (three with Qwen or Doubao Speech) or when a call interrupts them.
 - **F-093 Doubao Speech transcription**: iOS and the keyboard can select Doubao Speech BigASR Flash with its separate Speech console API Key. Shared transcription converts recordings to bounded 16 kHz mono WAV and uses the native Flash request contract; asynchronous standard, idle, and streaming APIs remain unavailable.
 
 ### Fixed
+
+- A rejected Doubao Speech key now prompts you to correct it and no longer offers Save anyway.
 
 - **Finish and cancel** now respond in the recording keyboard, including while the microphone opens. Finish keeps speech captured before the tap, even if the keyboard still says it is getting ready. A quick double tap starts just one recording.
 - Polishing has an overall time limit, so a slow provider no longer leaves the keyboard waiting.

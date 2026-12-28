@@ -13,7 +13,8 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 
 ### Added
 
-- **Daily dictation totals on Mac** start at zero on first launch after the update. Chinese and Japanese characters count individually, other languages by word. Existing history is preserved and used for on-device word frequency analysis.
+- **Home** shows daily activity, totals, frequently used words and recent dictations. Counting starts on the date shown, and earlier history stays available for search and word frequency analysis.
+- **History** groups dictations by day and lets you search original and polished text or delete several entries at once.
 - **Cancel while processing**: Esc now cancels transcription, polish or translation as well as recording. Vowrite takes over Esc only while it is working and returns it afterwards.
 - If a translation fails, Vowrite pastes nothing by itself and offers two buttons: Retry, and Insert original.
 - A "Groq only" preset covers speech and polish with one key.
@@ -21,11 +22,16 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 
 ### Changed
 
+- **Navigation and setup** now use a redesigned sidebar, menu bar controls and first-run guide. Settings are organized by task, and Dictionary brings vocabulary and replacements together.
+- **Custom services** let you save a key offline, even before you finish entering the URL and model. A rejected key must be corrected before saving.
+
 - The idle macOS menu-bar icon now uses Vowrite's adaptive monochrome V-leaves logo at a compact 16-point size. Recording, processing, and error indicators retain their existing status symbols.
 - Reduced the classic recording bar's compact and normal sizes, including its controls and waveform. All five indicator styles remain available in General settings, with bar size alongside the style picker; changing either immediately updates an active overlay without moving its bottom-center anchor.
 - **New default hotkeys**: Dictation now defaults to ⌃⇧Space and Translate to ⌃⌥⇧Space. The previous ⌥Space default collided with the Claude and ChatGPT desktop apps, so Vowrite never received it. Hotkeys you have customized are kept; you can rebind either one in Settings → General → Keyboard Shortcuts.
 
 ### Fixed
+
+- A rejected Doubao Speech key now prompts you to correct it and no longer offers Save anyway.
 
 - Vowrite checks that the field you started in still has focus before pasting, as far as macOS reports it. If focus moved, nothing is pasted and you can insert the text at the cursor or copy it.
 - Polishing has an overall time limit, including with Claude and backup providers.
