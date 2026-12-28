@@ -33,6 +33,28 @@ public enum PolishFailureMessage {
     }
 }
 
+struct DictationOutput {
+    var text: String
+    let translation: Bool
+    var warning: String?
+
+    func record(raw: String, duration: TimeInterval, save: ((String, String, TimeInterval, Bool) -> Void)?) {
+        save?(raw, text, duration, translation)
+    }
+
+    static func finish(
+        _ text: String, translation: Bool, replace: (String) -> String = ReplacementManager.apply(to:)
+    ) -> String {
+        translation ? text : replace(text)
+    }
+
+    static func fallback(_ transcript: String, translation: Bool, error: Error) -> Self? {
+        guard !Task.isCancelled, !(error is CancellationError) else { return nil }
+        return Self(text: transcript, translation: translation,
+                    warning: PolishFailureMessage.macMessage(isTranslation: translation))
+    }
+}
+
 @MainActor
 public final class DictationEngine: ObservableObject {
     @Published public var state: VowriteState = .idle
@@ -388,7 +410,7 @@ public final class DictationEngine: ObservableObject {
                 }
 
                 // Layer 3: Post-transcription hallucination filter
-                guard !HallucinationFilter.isHallucination(rawTranscript) else {
+                guard await !HallucinationFilter.isHallucination(rawTranscript, recording: url) else {
                     logger.debug("Hallucination filtered: '\(rawTranscript, privacy: .private)'")
                     sessionModeOverride = nil   // F-063
                     state = .error("未检测到语音，请重试")
@@ -404,15 +426,11 @@ public final class DictationEngine: ObservableObject {
 
                 // Step 2: AI Polish (skip if mode has polishEnabled=false)
                 // F-033: Uses speculative pre-built request for near-instant LLM fire
-                var finalText = correctedTranscript
-                // BUG-017: true whenever polish/translate was attempted and threw —
-                // covers BOTH translation and plain-polish failures. "Skipped"
-                // (effectivePolishEnabled == false, the `else` branch below) is not
-                // a failure and must never set this — only an attempted-and-threw
-                // call falls back to raw text without the user asking for that.
-                var polishFailed = false
+                var output = DictationOutput(text: correctedTranscript, translation: modeConfig.isTranslation)
                 let effectivePolishEnabled = polishEnabledOverride ?? modeConfig.polishEnabled
                 if effectivePolishEnabled {
+                    var acceptingPartials = true
+                    defer { acceptingPartials = false }
                     do {
                         logger.debug("Starting AI polish (speculative)...")
                         let polished = try await speculativePolish.execute(
@@ -421,26 +439,39 @@ public final class DictationEngine: ObservableObject {
                             promptContext: promptContext,
                             onPartial: { [weak self] partial in
                                 Task { @MainActor in
+                                    guard acceptingPartials else { return }
                                     self?.lastResult = partial
                                 }
                             }
                         )
-                        // F-051: Apply replacement rules again after LLM (catches re-introduced errors)
-                        finalText = ReplacementManager.apply(to: polished)
+                        // F-051: fix re-introduced terms only in the source language.
+                        output.text = DictationOutput.finish(polished, translation: modeConfig.isTranslation)
                         logger.debug("Polish result: '\(polished, privacy: .private)'")
-                        if finalText != polished {
-                            logger.debug("Post-polish replacement: '\(polished, privacy: .private)' → '\(finalText, privacy: .private)'")
+                        if output.text != polished {
+                            logger.debug("Post-polish replacement: '\(polished, privacy: .private)' → '\(output.text, privacy: .private)'")
                         }
                     } catch {
+                        guard let fallback = DictationOutput.fallback(
+                            correctedTranscript, translation: modeConfig.isTranslation, error: error
+                        ) else {
+                            lastResult = nil
+                            speculativePolish.reset()
+                            promptContext = nil
+                            sessionModeOverride = nil
+                            overlay.hide()
+                            state = .idle
+                            return
+                        }
+                        output = fallback
                         // BUG-017: was `.debug` — a silently-swallowed polish failure
                         // must be visible in release sysdiagnose, not just local debug
                         // builds.
                         logger.error("Polish failed (using corrected transcript): \(error.localizedDescription, privacy: .public)")
-                        polishFailed = true
                     }
                 } else {
                     logger.debug("Polish skipped (Dictation mode)")
                 }
+                let finalText = output.text
                 lastResult = finalText
 
                 // Step 3: Hide overlay
@@ -460,7 +491,7 @@ public final class DictationEngine: ObservableObject {
                 }
 
                 // Step 5: Save to history via callback
-                onRecordComplete?(rawTranscript, finalText, recordingDuration, modeConfig.isTranslation)
+                output.record(raw: rawTranscript, duration: recordingDuration, save: onRecordComplete)
 
                 // Step 6: Update stats
                 updateStats(duration: recordingDuration, text: finalText)
@@ -473,14 +504,13 @@ public final class DictationEngine: ObservableObject {
                     feedback.playErrorSound()
                     polishWarning = nil
                     state = .error("粘贴失败，请手动复制文本")
-                } else if polishFailed {
+                } else if let message = output.warning {
                     // BUG-017: any attempted-and-failed polish/translate must be
                     // visibly surfaced — was previously silent (success sound +
                     // .idle) for non-translation modes, which is exactly the
                     // "polish没有进行却不告诉我" defect. `polishWarning` gives
                     // platform layers a dedicated hook (e.g. a toast) distinct
                     // from the general `.error` surface.
-                    let message = PolishFailureMessage.macMessage(isTranslation: modeConfig.isTranslation)
                     feedback.playErrorSound()
                     polishWarning = message
                     state = .error(message)

@@ -121,6 +121,141 @@ final class SpeculativePolishSessionTests: XCTestCase {
         }
     }
 
+    private func ordinary(claude: Bool, limit: TimeInterval) -> AIPolishService {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubURLProtocol.self]
+        let session = URLSession(configuration: config)
+        var endpoint = configuration
+        if claude { endpoint.provider = .claude }
+        return AIPolishService(
+            configurationProvider: { endpoint }, credentialProvider: { _ in "stub" },
+            claudeService: ClaudePolishService(session: session, requestTimeLimit: limit),
+            session: session, requestTimeLimit: limit
+        )
+    }
+
+    func testOrdinaryTimeoutCancelsSilentAndTricklingRequests() async {
+        for claude in [true, false] {
+            for behavior in [StubURLProtocol.Behavior.trickle, .respond(after: 3, streaming: false)] {
+                StubURLProtocol.reset()
+                StubURLProtocol.behavior = behavior
+                let stopped = expectation(description: "network cancelled")
+                StubURLProtocol.onStop = { stopped.fulfill() }
+                do {
+                    _ = try await ordinary(claude: claude, limit: 0.5).polish(text: "hello", modeConfig: mode)
+                    XCTFail("Accepted partial or late result")
+                } catch {
+                    XCTAssertEqual((error as? URLError)?.code, .timedOut)
+                    XCTAssertEqual(DictationOutput.fallback("hello", translation: false, error: error)?.text, "hello")
+                    let output = DictationOutput.fallback("hello", translation: true, error: error)
+                    var history: [String] = []
+                    output?.record(raw: "hello", duration: 1) { raw, final, _, translated in
+                        XCTAssertEqual(raw, "hello")
+                        XCTAssertTrue(translated)
+                        history.append(final)
+                    }
+                    XCTAssertEqual(history, ["hello"])
+                    XCTAssertEqual(output?.warning, "翻译失败，已输出原文")
+                }
+                await fulfillment(of: [stopped], timeout: 2)
+            }
+        }
+    }
+
+    func testTransportCancellationAloneKeepsOriginal() {
+        let output = DictationOutput.fallback("hello", translation: false, error: URLError(.cancelled))
+        XCTAssertEqual(output?.text, "hello")
+        XCTAssertEqual(output?.warning, "润色失败，已输出原文")
+    }
+
+    func testFinishReasonWithoutDone() async throws {
+        StubURLProtocol.behavior = .finish("stop")
+        let result = try await run(makeSubject(limit: 3), streaming: true)
+        XCTAssertEqual(result, "done")
+    }
+
+    func testRejectedFinishReasonDoesNotDeliverPartialText() async {
+        for reason in ["error", "content_filter"] {
+            StubURLProtocol.behavior = .finish(reason)
+            do {
+                _ = try await run(makeSubject(limit: 3), streaming: true)
+                XCTFail("Accepted rejected stream")
+            } catch {
+                XCTAssertEqual(error.localizedDescription, "接口返回失败结束标记")
+            }
+        }
+    }
+
+    func testEarlyEOFDoesNotDeliverPartialText() async {
+        StubURLProtocol.behavior = .incomplete
+        for claude in [true, false] {
+            do {
+                if claude {
+                    _ = try await ordinary(claude: true, limit: 3).polish(text: "hello", modeConfig: mode)
+                } else {
+                    _ = try await run(makeSubject(limit: 3), streaming: true)
+                }
+                XCTFail("Accepted an incomplete stream")
+            } catch {
+                XCTAssertTrue(error is VowriteError)
+                XCTAssertEqual(error.localizedDescription, "接口没有发送结束标记")
+            }
+        }
+    }
+
+    func testNativeClaudeDirectCallStopsMidStream() async {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubURLProtocol.self]
+        let service = ClaudePolishService(session: URLSession(configuration: config), requestTimeLimit: 0.5)
+        StubURLProtocol.behavior = .trickle
+        let stopped = expectation(description: "Claude cancelled")
+        StubURLProtocol.onStop = { stopped.fulfill() }
+        do {
+            _ = try await service.polish(text: "hello", systemPrompt: "", userPrompt: "hello",
+                                         apiKey: "stub", model: "test", baseURL: "https://polish.test", temperature: 0)
+            XCTFail("Accepted partial Claude output")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .timedOut)
+        }
+        await fulfillment(of: [stopped], timeout: 2)
+    }
+
+    func testFallbackSelectionDoesNotRestartDeadline() async {
+        StubURLProtocol.behavior = .respond(after: 0.7, streaming: false)
+        let service = ordinary(claude: false, limit: 3)
+        let stopped = expectation(description: "fallback stopped")
+        StubURLProtocol.onStop = { stopped.fulfill() }
+        let subject = SpeculativePolish(configurationProvider: { self.configuration }, fallbackPolish: { text, mode, _ in
+            try await Task.sleep(for: .milliseconds(500))
+            return try await service.polish(text: text, modeConfig: mode)
+        }, requestTimeLimit: 0.9)
+        await assertFails(subject, streaming: false, with: .timedOut)
+        await fulfillment(of: [stopped], timeout: 2)
+    }
+
+    func testUserCancellationIsNotTimeout() async {
+        for claude in [false, true] {
+            StubURLProtocol.reset()
+            StubURLProtocol.behavior = .trickle
+            let sent = expectation(description: "sent partial")
+            let stopped = expectation(description: "cancelled")
+            StubURLProtocol.onToken = { sent.fulfill() }
+            StubURLProtocol.onStop = { stopped.fulfill() }
+            let service = ordinary(claude: claude, limit: 3)
+            let task = Task { try await service.polish(text: "hello", modeConfig: mode) }
+            await fulfillment(of: [sent], timeout: 2)
+            task.cancel()
+            do {
+                _ = try await task.value
+                XCTFail("Accepted cancelled output")
+            } catch {
+                XCTAssertTrue(error is CancellationError)
+                XCTAssertNil(DictationOutput.fallback("hello", translation: false, error: error))
+            }
+            await fulfillment(of: [stopped], timeout: 2)
+        }
+    }
+
     func testProductionLimits() {
         XCTAssertEqual(SpeculativePolish.warmUpTimeLimit, 5)
         XCTAssertEqual(SpeculativePolish.requestTimeLimit, 120)
@@ -138,6 +273,8 @@ final class SpeculativePolishSessionTests: XCTestCase {
 private final class StubURLProtocol: URLProtocol {
     enum Behavior {
         case respond(after: TimeInterval, streaming: Bool)
+        case finish(String)
+        case incomplete
         case trickle
         case status(Int)
         case offline
@@ -146,6 +283,7 @@ private final class StubURLProtocol: URLProtocol {
     static var behavior = Behavior.offline
     static var onStart: (() -> Void)?
     static var onStop: (() -> Void)?
+    static var onToken: (() -> Void)?
     static var headTimeout: TimeInterval?
 
     private let queue = DispatchQueue(label: "StubURLProtocol")
@@ -155,6 +293,7 @@ private final class StubURLProtocol: URLProtocol {
         behavior = .offline
         onStart = nil
         onStop = nil
+        onToken = nil
         headTimeout = nil
     }
 
@@ -182,6 +321,15 @@ private final class StubURLProtocol: URLProtocol {
                 self.send(body)
                 self.client?.urlProtocolDidFinishLoading(self)
             }
+        case let .finish(reason):
+            sendHeaders(200)
+            send(Self.event("done"))
+            send(#"data: {"choices":[{"delta":{},"finish_reason":"\#(reason)"}]}"# + "\n\n")
+            client?.urlProtocolDidFinishLoading(self)
+        case .incomplete:
+            sendHeaders(200)
+            sendToken()
+            client?.urlProtocolDidFinishLoading(self)
         case .trickle:
             sendHeaders(200)
             trickle(remaining: 50)
@@ -210,8 +358,17 @@ private final class StubURLProtocol: URLProtocol {
                 self.client?.urlProtocolDidFinishLoading(self)
                 return
             }
-            self.send(Self.event("x"))
+            self.sendToken()
+            if remaining == 50 { Self.onToken?() }
             self.trickle(remaining: remaining - 1)
+        }
+    }
+
+    private func sendToken() {
+        if request.url?.lastPathComponent == "messages" {
+            send(#"data: {"type":"content_block_delta","delta":{"text":"x"}}"# + "\n\n")
+        } else {
+            send(Self.event("x"))
         }
     }
 

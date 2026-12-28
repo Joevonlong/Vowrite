@@ -60,6 +60,7 @@ public final class SpeculativePolish {
     /// One session for the instance's lifetime: warm-up and requests share its
     /// connection pool, and it is never replaced under an in-flight request.
     let session: URLSession
+    private let requestTimeLimit: TimeInterval
     private let warmUpTimeLimit: TimeInterval
     private let configurationProvider: () -> APIEndpointConfiguration
     private let fallbackPolish: FallbackPolish
@@ -86,6 +87,7 @@ public final class SpeculativePolish {
     ) {
         self.configurationProvider = configurationProvider
         self.fallbackPolish = fallbackPolish
+        self.requestTimeLimit = requestTimeLimit
         self.warmUpTimeLimit = warmUpTimeLimit
         sessionConfiguration.timeoutIntervalForResource = requestTimeLimit
         session = URLSession(configuration: sessionConfiguration)
@@ -155,7 +157,7 @@ public final class SpeculativePolish {
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 120
+        request.timeoutInterval = requestTimeLimit
         provider.applyHeaders(to: &request)
 
         // Kimi Code Coding Plan endpoint requires coding-agent UA + device headers
@@ -200,6 +202,15 @@ public final class SpeculativePolish {
         modeConfig: ModeConfig,
         promptContext: PromptContext? = nil,
         onPartial: ((String) -> Void)? = nil
+    ) async throws -> String {
+        try await PolishDeadline.run(seconds: requestTimeLimit) { [self] in
+            try await executeWithinLimit(transcript: transcript, modeConfig: modeConfig,
+                                         promptContext: promptContext, onPartial: onPartial)
+        }
+    }
+
+    private func executeWithinLimit(
+        transcript: String, modeConfig: ModeConfig, promptContext: PromptContext?, onPartial: ((String) -> Void)?
     ) async throws -> String {
         let currentConfiguration = configurationProvider()
         let currentProvider = currentConfiguration.provider
@@ -334,15 +345,34 @@ public final class SpeculativePolish {
             )
         }
 
+        return try await PolishDeadline.consume(bytes) {
+            try await Self.readStream(bytes, source: source, onPartial: onPartial)
+        }
+    }
+
+    private static func readStream(
+        _ bytes: URLSession.AsyncBytes, source: String, onPartial: (String) -> Void
+    ) async throws -> String {
         var result = ""
+        var complete = false
         for try await line in bytes.lines {
+            try Task.checkCancellation()
             guard line.hasPrefix("data: ") else { continue }
             let jsonString = String(line.dropFirst(6))
-            guard jsonString != "[DONE]",
-                  let data = jsonString.data(using: .utf8),
+            if jsonString == "[DONE]" {
+                complete = true
+                break
+            }
+            guard let data = jsonString.data(using: .utf8),
                   let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let choices = event["choices"] as? [[String: Any]] else { continue }
-            try PolishOutputCleaner.checkComplete(choices.first?["finish_reason"])
+            if let reason = choices.first?["finish_reason"] as? String {
+                guard reason != "error", reason != "content_filter" else {
+                    throw VowriteError.apiError("接口返回失败结束标记")
+                }
+                try PolishOutputCleaner.checkComplete(reason)
+                if !reason.isEmpty { complete = true }
+            }
             guard let delta = choices.first?["delta"] as? [String: Any],
                   let token = delta["content"] as? String,
                   !token.isEmpty else { continue }
@@ -351,6 +381,7 @@ public final class SpeculativePolish {
             onPartial(Self.displayPartial(forAccumulated: result))
         }
 
+        guard complete else { throw VowriteError.apiError("接口没有发送结束标记") }
         guard !result.isEmpty else {
             throw VowriteError.apiError("Empty streaming response from polish API")
         }

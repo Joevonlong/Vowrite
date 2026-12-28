@@ -4,6 +4,7 @@ public final class AIPolishService {
     private let configurationProvider: () -> APIEndpointConfiguration
     private let credentialProvider: (APIEndpointConfiguration) -> String?
     private let claudeService: ClaudePolishService
+    private let requestTimeLimit: TimeInterval
     private let session: URLSession
 
     public convenience init() {
@@ -19,15 +20,23 @@ public final class AIPolishService {
         configurationProvider: @escaping () -> APIEndpointConfiguration,
         credentialProvider: @escaping (APIEndpointConfiguration) -> String?,
         claudeService: ClaudePolishService,
-        session: URLSession
+        session: URLSession,
+        requestTimeLimit: TimeInterval = SpeculativePolish.requestTimeLimit
     ) {
         self.configurationProvider = configurationProvider
         self.credentialProvider = credentialProvider
         self.claudeService = claudeService
         self.session = session
+        self.requestTimeLimit = requestTimeLimit
     }
 
     public func polish(text: String, modeConfig: ModeConfig? = nil, promptContext: PromptContext? = nil) async throws -> String {
+        try await PolishDeadline.run(seconds: requestTimeLimit) { [self] in
+            try await polishWithinLimit(text: text, modeConfig: modeConfig, promptContext: promptContext)
+        }
+    }
+
+    private func polishWithinLimit(text: String, modeConfig: ModeConfig?, promptContext: PromptContext?) async throws -> String {
         let configuration = configurationProvider()
         let baseURL = configuration.resolvedBaseURL
         let provider = configuration.provider
@@ -110,7 +119,7 @@ public final class AIPolishService {
         }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         // Longer timeout for large text (more tokens = longer generation)
-        request.timeoutInterval = 120
+        request.timeoutInterval = requestTimeLimit
 
         // Provider-specific headers (e.g. OpenRouter requires HTTP-Referer)
         provider.applyHeaders(to: &request)

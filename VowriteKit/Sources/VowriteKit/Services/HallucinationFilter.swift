@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 /// Adds up how long a recording actually carries sound, frame by frame, so a
@@ -91,12 +92,8 @@ public enum HallucinationFilter {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let lowered = trimmed.lowercased()
 
-        if let voicedDuration, voicedDuration >= minimumVoicedDuration {
-            let parts = lowered.split(whereSeparator: { "。.！!，, ".contains($0) }).map(String.init)
-            if let first = parts.first, spokenReplies.contains(first),
-               parts.count <= 2, parts.allSatisfy({ $0 == first }) {
-                return false
-            }
+        if let voicedDuration, voicedDuration >= minimumVoicedDuration, isSpokenReply(lowered) {
+            return false
         }
 
         // 1. Exact match against known hallucination phrases
@@ -118,6 +115,37 @@ public enum HallucinationFilter {
         }
 
         return false
+    }
+
+    private static func isSpokenReply(_ lowered: String) -> Bool {
+        let parts = lowered.split(whereSeparator: { "。.！!，, ".contains($0) }).map(String.init)
+        guard let first = parts.first, spokenReplies.contains(first) else { return false }
+        return parts.count <= 2 && parts.allSatisfy { $0 == first }
+    }
+
+    /// The app recorder can use either an engine tap or AVAudioRecorder.
+    /// Check the saved audio off the main actor only for ambiguous replies.
+    static func isHallucination(_ text: String, recording: URL) async -> Bool {
+        guard isHallucination(text) else { return false }
+        guard isSpokenReply(text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()),
+              let input = try? AVAudioFile(forReading: recording),
+              let buffer = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: 16_384)
+        else { return true }
+
+        var meter = VoiceMeter(sampleRate: input.processingFormat.sampleRate)
+        while !Task.isCancelled {
+            do {
+                try input.read(into: buffer, frameCount: buffer.frameCapacity)
+            } catch {
+                return true
+            }
+            guard buffer.frameLength > 0, let samples = buffer.floatChannelData?[0] else { break }
+            for i in 0..<Int(buffer.frameLength) { meter.add(samples[i]) }
+            if let duration = meter.voicedDuration, duration >= minimumVoicedDuration {
+                return false
+            }
+        }
+        return true
     }
 
     /// Detects text that is just the same short phrase repeated.

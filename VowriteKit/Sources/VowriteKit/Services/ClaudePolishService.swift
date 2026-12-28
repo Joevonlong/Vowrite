@@ -3,13 +3,16 @@ import Foundation
 /// Claude (Anthropic) Messages API client for text polishing.
 /// Claude uses its own API format — not OpenAI-compatible.
 public actor ClaudePolishService {
+    private let requestTimeLimit: TimeInterval
     private let session: URLSession
 
     public init() {
         self.session = .shared
+        self.requestTimeLimit = SpeculativePolish.requestTimeLimit
     }
 
-    init(session: URLSession) {
+    init(session: URLSession, requestTimeLimit: TimeInterval = SpeculativePolish.requestTimeLimit) {
+        self.requestTimeLimit = requestTimeLimit
         self.session = session
     }
 
@@ -33,7 +36,7 @@ public actor ClaudePolishService {
         request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
         request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 120
+        request.timeoutInterval = requestTimeLimit
 
         // F-082: per-model overrides from providers.json apply to the native
         // Messages payload too. Claude 5-era models need them: Sonnet 5 wants
@@ -54,7 +57,15 @@ public actor ClaudePolishService {
 
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-        let (bytes, response) = try await session.bytes(for: request)
+        return try await PolishDeadline.run(seconds: requestTimeLimit) { [session, request] in
+            let (bytes, response) = try await session.bytes(for: request)
+            return try await PolishDeadline.consume(bytes) {
+                try await Self.readStream(bytes, response: response)
+            }
+        }
+    }
+
+    private static func readStream(_ bytes: URLSession.AsyncBytes, response: URLResponse) async throws -> String {
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw VowriteError.networkError("Invalid response from Claude API")
@@ -70,7 +81,9 @@ public actor ClaudePolishService {
         }
 
         var result = ""
+        var complete = false
         for try await line in bytes.lines {
+            try Task.checkCancellation()
             guard line.hasPrefix("data: ") else { continue }
             let jsonString = String(line.dropFirst(6))
             guard let data = jsonString.data(using: .utf8),
@@ -84,10 +97,12 @@ public actor ClaudePolishService {
             } else if type == "message_delta" {
                 try PolishOutputCleaner.checkComplete((event["delta"] as? [String: Any])?["stop_reason"])
             } else if type == "message_stop" {
+                complete = true
                 break
             }
         }
 
+        guard complete else { throw VowriteError.apiError("接口没有发送结束标记") }
         guard !result.isEmpty else {
             throw VowriteError.apiError("Empty response from Claude API")
         }
