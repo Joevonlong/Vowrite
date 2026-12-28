@@ -26,13 +26,13 @@ jobs:
   # ── 1. macOS Build ──────────────────────────────────────────────────────────
   build-mac:
     name: Build (macOS)
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Cache SPM packages
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/Library/Caches/org.swift.swiftpm
@@ -64,13 +64,13 @@ jobs:
   # ── 2. VowriteKit Tests ─────────────────────────────────────────────────────
   test-kit:
     name: Test (VowriteKit)
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Cache SPM packages
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/Library/Caches/org.swift.swiftpm
@@ -84,20 +84,17 @@ jobs:
         run: swift test
 
   # ── 3. iOS Build (advisory until runner toolchain confirmed) ───────────────
-  # TODO(promote to hard gate): the keyboard uses iOS 26 APIs behind
-  # #available guards (e.g. .glassEffect in RecordArea.swift), which need an
-  # iOS 26 SDK to *compile*. macos-14's Xcode 15.4 predates it, so this job is
-  # continue-on-error until a runner image whose newest Xcode carries the
-  # iOS 26 SDK is confirmed — the "Available Xcodes" step below logs what the
-  # image has. The F-076 plist guard stays HARD in its own job (below), and
-  # ops/scripts/test.sh still compile-checks iOS locally on every run.
+  # The job selects the newest Xcode installed on macos-15 so the iOS 26 SDK is
+  # available for APIs behind #available guards (e.g. .glassEffect). It remains
+  # advisory pending a successful run on GitHub Actions; the F-076 plist guard
+  # stays hard in its own job, and ops/scripts/test.sh compile-checks iOS locally.
   build-ios:
     name: Build (iOS)
     runs-on: macos-15
     timeout-minutes: 30
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Available Xcodes (for promoting this job to a hard gate)
         run: ls -d /Applications/Xcode*.app | sort -V
@@ -106,7 +103,7 @@ jobs:
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)/Contents/Developer" && xcodebuild -version
 
       - name: Cache SPM & DerivedData
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/Library/Caches/org.swift.swiftpm
@@ -123,10 +120,10 @@ jobs:
   # ── 3b. F-076 plist regression guard (hard gate, toolchain-independent) ─────
   f076-guard:
     name: F-076 Mic Suppression Guard
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: F-076 iOS Keyboard Dictation Mic Suppression (plist regression check)
         run: |
@@ -142,10 +139,10 @@ jobs:
   # ── 4. Lint (SwiftLint hard gate + swift-format advisory) ──────────────────
   lint:
     name: Lint
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install SwiftLint
         run: brew install swiftlint
@@ -178,11 +175,11 @@ jobs:
   # ── 5. iOS-macOS Feature Parity ────────────────────────────────────────────
   parity:
     name: Parity Check
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 10
     continue-on-error: true  # Advisory until parity gaps are resolved
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Check iOS-macOS feature parity
         run: bash scripts/check-parity.sh
@@ -193,7 +190,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0  # Full history for gitleaks detect
 
@@ -216,14 +213,14 @@ jobs:
   # ── 7. Review Scan ──────────────────────────────────────────────────────────
   review-scan:
     name: Review Scan
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 20
     continue-on-error: true  # Soft mode: advisory until baseline cleared
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Cache SPM packages
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/Library/Caches/org.swift.swiftpm
