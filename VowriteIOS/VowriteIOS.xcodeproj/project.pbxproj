@@ -42,10 +42,14 @@
 		A1B00212 /* KeyboardInputView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00212 /* KeyboardInputView.swift */; };
 		A1B0020E /* MemoryMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F0020E /* MemoryMonitor.swift */; };
 		A1B0020F /* VowriteKit in Frameworks */ = {isa = PBXBuildFile; productRef = A1D00002 /* VowriteKit */; };
-		A1B00301 /* BackgroundRecordingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00301 /* BackgroundRecordingService.swift */; };
 		A1B00302 /* RecordingDelivery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00302 /* RecordingDelivery.swift */; };
 		A1B00303 /* RecordingDelivery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00302 /* RecordingDelivery.swift */; };
 		A1B00304 /* DirectRecording.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00303 /* DirectRecording.swift */; };
+		A1B00305 /* DirectRecording.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00303 /* DirectRecording.swift */; };
+		A1B00306 /* PiPTrial.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00304 /* PiPTrial.swift */; };
+		A1B00307 /* PiPTrialSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00305 /* PiPTrialSession.swift */; };
+		A1B00308 /* PiPTrialService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00306 /* PiPTrialService.swift */; };
+		A1B00309 /* PiPTrialView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00307 /* PiPTrialView.swift */; };
 		A1B00213 /* WebMic.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00213 /* WebMic.swift */; };
 		A1B00214 /* THIRD_PARTY_LICENSES.txt in Resources */ = {isa = PBXBuildFile; fileRef = A1F00214 /* THIRD_PARTY_LICENSES.txt */; };
 /* End PBXBuildFile section */
@@ -114,6 +118,10 @@
 		A1F00301 /* BackgroundRecordingService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundRecordingService.swift; sourceTree = "<group>"; };
 		A1F00302 /* RecordingDelivery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingDelivery.swift; sourceTree = "<group>"; };
 		A1F00303 /* DirectRecording.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectRecording.swift; sourceTree = "<group>"; };
+		A1F00304 /* PiPTrial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PiPTrial.swift; sourceTree = "<group>"; };
+		A1F00305 /* PiPTrialSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PiPTrialSession.swift; sourceTree = "<group>"; };
+		A1F00306 /* PiPTrialService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PiPTrialService.swift; sourceTree = "<group>"; };
+		A1F00307 /* PiPTrialView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PiPTrialView.swift; sourceTree = "<group>"; };
 		A1F00213 /* WebMic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebMic.swift; sourceTree = "<group>"; };
 		A1F00214 /* THIRD_PARTY_LICENSES.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = THIRD_PARTY_LICENSES.txt; sourceTree = "<group>"; };
 		A1P00001 /* VowriteIOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = VowriteIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -184,6 +192,7 @@
 				A1F00105 /* ModeEditorSheet.swift */,
 				A1F00106 /* ModeTemplatePickerSheet.swift */,
 				A1F00109 /* SherpaModelsSection.swift */,
+				A1F00307 /* PiPTrialView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -222,6 +231,9 @@
 				A1F00301 /* BackgroundRecordingService.swift */,
 				A1F00302 /* RecordingDelivery.swift */,
 				A1F00303 /* DirectRecording.swift */,
+				A1F00304 /* PiPTrial.swift */,
+				A1F00305 /* PiPTrialSession.swift */,
+				A1F00306 /* PiPTrialService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -402,8 +414,12 @@
 				A1B0000A /* iOSPermissionManager.swift in Sources */,
 				A1B0000B /* iOSFeedback.swift in Sources */,
 				A1B0000C /* iOSOverlayProvider.swift in Sources */,
-				A1B00301 /* BackgroundRecordingService.swift in Sources */,
 				A1B00302 /* RecordingDelivery.swift in Sources */,
+				A1B00305 /* DirectRecording.swift in Sources */,
+				A1B00306 /* PiPTrial.swift in Sources */,
+				A1B00307 /* PiPTrialSession.swift in Sources */,
+				A1B00308 /* PiPTrialService.swift in Sources */,
+				A1B00309 /* PiPTrialView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

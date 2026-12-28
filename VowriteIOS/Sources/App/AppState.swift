@@ -23,7 +23,7 @@ final class AppState: ObservableObject {
 
     let modelContainer: ModelContainer
     let engine: DictationEngine
-    let backgroundService = BackgroundRecordingService()
+    let backgroundService = PiPRecordingService()
 
     private var cancellables = Set<AnyCancellable>()
 

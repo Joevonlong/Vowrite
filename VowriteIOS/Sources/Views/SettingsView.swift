@@ -45,6 +45,9 @@ struct SettingsView: View {
                     NavigationLink { generalPage } label: {
                         settingsDestination("Language & Feedback", detail: "Translation and sound preferences", icon: "slider.horizontal.3")
                     }
+                    NavigationLink { RecordingDiagnosticsView(log: appState.backgroundService.session.log) } label: {
+                        settingsDestination("录音诊断", detail: "画中画待机与麦克风记录", icon: "pip")
+                    }
                 }
                 Section("About") {
                     HStack(spacing: 12) {
