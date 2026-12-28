@@ -39,6 +39,8 @@ public enum StorageKeys {
 
     // MARK: - Modes (ModeManager)
 
+    static let polishLevel = "vowritePolishLevel"
+    static let scenesMigrated = "vowriteScenesMigratedV1"
     public static let vowriteModes = "vowriteModes"
     public static let vowriteCurrentModeId = "vowriteCurrentModeId"
 
@@ -142,7 +144,7 @@ public enum StorageKeys {
         splitAPISelectedPresetID, splitAPIInvalidatedPresetID,
         splitAPIUserPresets, splitAPIMigrationV1Complete,
         providerModelCompatibilityMigrationID, providerModelCompatibilityRulesetHash,
-        vowriteModes, vowriteCurrentModeId,
+        vowriteModes, vowriteCurrentModeId, polishLevel, scenesMigrated,
         vowriteOutputStyles,
         promptUserPrompt, promptUserPromptLocked,
         personalVocabulary,

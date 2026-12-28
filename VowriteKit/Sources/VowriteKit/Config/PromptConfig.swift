@@ -31,6 +31,11 @@ public enum PromptConfig {
     }
 
     public static var effectiveSystemPrompt: String {
+        effectiveSystemPrompt(mobile: Mode.isMobile)
+    }
+
+    static func effectiveSystemPrompt(mobile: Bool) -> String {
+        if mobile { return ScenePrompt.rules }
         let base = systemPrompt
         let user = userPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if user.isEmpty {

@@ -8,30 +8,72 @@ public final class ModeManager: ObservableObject {
     nonisolated private static let currentModeIdKey = StorageKeys.vowriteCurrentModeId
     nonisolated private static let defaultModeId = UUID(uuidString: "00000000-0000-0000-0000-000000000002")! // Clean mode
 
+    private let store: UserDefaults
+    private let mobile: Bool
+    private var reloading = false
+
     @Published public var modes: [Mode] {
-        didSet { saveModes() }
+        didSet { if !reloading { saveModes() } }
     }
 
     @Published public var currentModeId: UUID {
-        didSet { VowriteStorage.defaults.set(currentModeId.uuidString, forKey: Self.currentModeIdKey) }
+        didSet {
+            if !reloading { store.set(currentModeId.uuidString, forKey: Self.currentModeIdKey) }
+        }
     }
 
     public var currentMode: Mode {
-        modes.first { $0.id == currentModeId } ?? modes[0]
+        if mobile, currentModeId == Self.defaultModeId || currentModeId == Mode.legacyModes[0].id {
+            return dictationMode
+        }
+        return modes.first { $0.id == currentModeId } ?? modes[0]
     }
 
-    private init() {
+    /// Snapshot the mic setting in the Mode sent from the keyboard to the app.
+    public var dictationMode: Mode {
+        let level = polishLevel
+        let fallback = Mode.mobileModes[level == .raw ? 0 : 1]
+        var mode = modes.first { $0.id == fallback.id } ?? fallback
+        mode.polishLevel = level
+        mode.polishEnabled = level != .raw
+        return mode
+    }
+
+    public var scenes: [Mode] {
+        guard mobile else { return [] }
+        return WritingScene.allCases.compactMap { scene in modes.first { $0.writingScene == scene } }
+    }
+
+    public var polishLevel: PolishLevel { PolishLevel.read(from: store) }
+
+    public func selectLevel(_ level: PolishLevel) {
+        guard mobile else { return }
+        level.save(to: store)
+        currentModeId = level == .raw ? Mode.legacyModes[0].id : Self.defaultModeId
+    }
+
+    private convenience init() {
+        let defaults = VowriteStorage.defaults
+        if Mode.isMobile {
+            ProviderModelConfigurationLock.performMutation { Mode.migrateScenes(in: defaults) }
+        }
+        self.init(store: defaults, mobile: Mode.isMobile)
+    }
+
+    init(store: UserDefaults, mobile: Bool) {
+        self.store = store
+        self.mobile = mobile
         // Load saved modes or use builtins
-        if let data = VowriteStorage.defaults.data(forKey: Self.modesKey),
+        if let data = store.data(forKey: Self.modesKey),
            let saved = try? JSONDecoder().decode([Mode].self, from: data),
            !saved.isEmpty {
-            self.modes = Self.mergeBuiltins(saved: saved)
+            self.modes = Self.mergeBuiltins(saved: saved, mobile: mobile)
         } else {
-            self.modes = Mode.builtinModes
+            self.modes = mobile ? Mode.mobileModes : Mode.legacyModes
         }
 
         // Load current mode selection
-        if let idStr = VowriteStorage.defaults.string(forKey: Self.currentModeIdKey),
+        if let idStr = store.string(forKey: Self.currentModeIdKey),
            let id = UUID(uuidString: idStr) {
             self.currentModeId = id
         } else {
@@ -40,9 +82,13 @@ public final class ModeManager: ObservableObject {
     }
 
     /// Ensure all builtin modes exist (user may have customized them)
-    private static func mergeBuiltins(saved: [Mode]) -> [Mode] {
+    private static func mergeBuiltins(saved: [Mode], mobile: Bool) -> [Mode] {
+        if mobile {
+            return Mode.mobileModes.map { builtin in saved.first { $0.id == builtin.id } ?? builtin }
+                + saved.filter { mode in !Mode.mobileModes.contains { $0.id == mode.id } }
+        }
         var result = saved
-        for builtin in Mode.builtinModes {
+        for builtin in Mode.legacyModes {
             if !result.contains(where: { $0.id == builtin.id }) {
                 result.insert(builtin, at: 0)
             }
@@ -51,6 +97,8 @@ public final class ModeManager: ObservableObject {
     }
 
     public func select(_ mode: Mode) {
+        if mobile, mode.id == Mode.legacyModes[0].id { PolishLevel.raw.save(to: store) }
+        if mobile, mode.id == Self.defaultModeId && polishLevel == .raw { PolishLevel.smooth.save(to: store) }
         currentModeId = mode.id
     }
 
@@ -75,13 +123,16 @@ public final class ModeManager: ObservableObject {
     /// Reload all data from UserDefaults.
     /// Used by iOS keyboard extension: user may have changed config in Container App.
     public func reload() {
-        if let data = VowriteStorage.defaults.data(forKey: Self.modesKey),
+        reloading = true
+        defer { reloading = false }
+        store.synchronize()
+        if let data = store.data(forKey: Self.modesKey),
            let saved = try? JSONDecoder().decode([Mode].self, from: data),
            !saved.isEmpty {
-            self.modes = Self.mergeBuiltins(saved: saved)
+            self.modes = Self.mergeBuiltins(saved: saved, mobile: mobile)
         }
 
-        if let idStr = VowriteStorage.defaults.string(forKey: Self.currentModeIdKey),
+        if let idStr = store.string(forKey: Self.currentModeIdKey),
            let id = UUID(uuidString: idStr) {
             self.currentModeId = id
         }
@@ -89,7 +140,7 @@ public final class ModeManager: ObservableObject {
 
     public func resetBuiltinMode(_ mode: Mode) {
         guard mode.isBuiltin,
-              let original = Mode.builtinModes.first(where: { $0.id == mode.id }),
+              let original = (mobile ? Mode.mobileModes : Mode.legacyModes).first(where: { $0.id == mode.id }),
               let idx = modes.firstIndex(where: { $0.id == mode.id }) else { return }
         modes[idx] = original
     }
@@ -97,7 +148,7 @@ public final class ModeManager: ObservableObject {
     private func saveModes() {
         if let data = try? JSONEncoder().encode(modes) {
             ProviderModelConfigurationLock.performMutation {
-                VowriteStorage.defaults.set(data, forKey: Self.modesKey)
+                store.set(data, forKey: Self.modesKey)
             }
         }
     }
@@ -136,24 +187,50 @@ public struct ModeConfig {
     public let polishEnabled: Bool
     public let polishModel: String?
     public let sttModel: String?
-    public let language: String?
+    public private(set) var language: String?
     public let systemPrompt: String
     public let userPrompt: String
     public let temperature: Double
     public let autoPaste: Bool
     public let modeName: String
-    public let outputStyleId: UUID?
+    public private(set) var outputStyleId: UUID?
     // F-063: Translation mode flags
     public let isTranslation: Bool
     public let targetLanguage: String?
 
+    public let usesSceneRules: Bool
+    public let expandsVariables: Bool
+
     public init(from mode: Mode) {
+        self.init(from: mode, mobile: Mode.isMobile, store: VowriteStorage.defaults)
+    }
+
+    init(from source: Mode, mobile: Bool, store: UserDefaults) {
+        var mode = source
+        if mobile, !mode.isTranslation, mode.id == Mode.legacyModes[0].id || mode.id == Mode.legacyModes[1].id {
+            let selected = PolishLevel.read(from: store)
+            let currentID = store.string(forKey: StorageKeys.vowriteCurrentModeId).flatMap(UUID.init(uuidString:))
+                ?? Mode.legacyModes[1].id
+            let fallback: PolishLevel = mode.id == Mode.legacyModes[0].id ? .raw : (selected == .raw ? .smooth : selected)
+            mode.polishLevel = mode.polishLevel ?? (mode.id == currentID ? selected : fallback)
+            mode.polishEnabled = mode.polishLevel != .raw
+        }
+        usesSceneRules = mobile && !mode.isTranslation && mode.polishEnabled && mode.polishLevel != .raw
+        let legacyTemplate = mode.polishLevel == nil || (mode.isBuiltin && mode.writingScene == nil)
+        expandsVariables = !mode.isTranslation && (!mobile || legacyTemplate)
         self.polishEnabled = mode.polishEnabled
         self.polishModel = mode.polishModel
         self.sttModel = mode.sttModel
         self.language = mode.language
-        self.systemPrompt = mode.systemPrompt
-        self.userPrompt = mode.userPrompt
+        if mobile {
+            (self.systemPrompt, self.userPrompt) = ScenePrompt.sections(
+                for: mode, level: .smooth,
+                preferences: mode.isTranslation ? "" : store.string(forKey: StorageKeys.promptUserPrompt) ?? ""
+            )
+        } else {
+            self.systemPrompt = mode.systemPrompt
+            self.userPrompt = mode.userPrompt
+        }
         self.temperature = mode.temperature
         self.autoPaste = mode.autoPaste
         self.modeName = mode.name
@@ -165,13 +242,9 @@ public struct ModeConfig {
     /// Returns a copy with the output style overridden.
     /// Used by iOS keyboard extension when user selects a style independent of mode.
     public func withStyleOverride(_ styleId: UUID?) -> ModeConfig {
-        ModeConfig(
-            polishEnabled: polishEnabled, polishModel: polishModel, sttModel: sttModel,
-            language: language, systemPrompt: systemPrompt, userPrompt: userPrompt,
-            temperature: temperature, autoPaste: autoPaste, modeName: modeName,
-            outputStyleId: styleId,
-            isTranslation: isTranslation, targetLanguage: targetLanguage
-        )
+        var copy = self
+        copy.outputStyleId = styleId
+        return copy
     }
 
     /// Returns a copy with `language` replaced by an already-resolved tag —
@@ -180,31 +253,8 @@ public struct ModeConfig {
     /// Used before `SpeculativePolish.prepare(modeConfig:)` so the polish
     /// system prompt sees the same effective language as the STT path (F-079).
     public func withResolvedLanguage(_ resolvedLanguage: String?) -> ModeConfig {
-        ModeConfig(
-            polishEnabled: polishEnabled, polishModel: polishModel, sttModel: sttModel,
-            language: resolvedLanguage, systemPrompt: systemPrompt, userPrompt: userPrompt,
-            temperature: temperature, autoPaste: autoPaste, modeName: modeName,
-            outputStyleId: outputStyleId,
-            isTranslation: isTranslation, targetLanguage: targetLanguage
-        )
-    }
-
-    private init(polishEnabled: Bool, polishModel: String?, sttModel: String?,
-                 language: String?, systemPrompt: String, userPrompt: String,
-                 temperature: Double, autoPaste: Bool, modeName: String,
-                 outputStyleId: UUID?,
-                 isTranslation: Bool, targetLanguage: String?) {
-        self.polishEnabled = polishEnabled
-        self.polishModel = polishModel
-        self.sttModel = sttModel
-        self.language = language
-        self.systemPrompt = systemPrompt
-        self.userPrompt = userPrompt
-        self.temperature = temperature
-        self.autoPaste = autoPaste
-        self.modeName = modeName
-        self.outputStyleId = outputStyleId
-        self.isTranslation = isTranslation
-        self.targetLanguage = targetLanguage
+        var copy = self
+        copy.language = resolvedLanguage
+        return copy
     }
 }

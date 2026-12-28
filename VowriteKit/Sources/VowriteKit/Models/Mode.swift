@@ -11,6 +11,7 @@ public struct Mode: Identifiable, Codable, Equatable {
     public var language: String?     // nil = use global default (SupportedLanguage rawValue)
 
     // Polish settings
+    public var polishLevel: PolishLevel?
     public var polishEnabled: Bool   // false = pure transcription, no AI polish
     public var polishModel: String?  // nil = use global default
     public var systemPrompt: String
@@ -72,7 +73,7 @@ public struct Mode: Identifiable, Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case id, name, icon, isBuiltin
         case sttModel, language
-        case polishEnabled, polishModel, systemPrompt, userPrompt, temperature, autoPaste
+        case polishLevel, polishEnabled, polishModel, systemPrompt, userPrompt, temperature, autoPaste
         case outputStyleId
         case shortcutIndex
         case isTranslation, targetLanguage
@@ -86,6 +87,7 @@ public struct Mode: Identifiable, Codable, Equatable {
         self.isBuiltin = try c.decode(Bool.self, forKey: .isBuiltin)
         self.sttModel = try c.decodeIfPresent(String.self, forKey: .sttModel)
         self.language = try c.decodeIfPresent(String.self, forKey: .language)
+        polishLevel = try? c.decode(PolishLevel.self, forKey: .polishLevel)
         self.polishEnabled = try c.decode(Bool.self, forKey: .polishEnabled)
         self.polishModel = try c.decodeIfPresent(String.self, forKey: .polishModel)
         self.systemPrompt = try c.decode(String.self, forKey: .systemPrompt)
@@ -98,7 +100,15 @@ public struct Mode: Identifiable, Codable, Equatable {
         self.targetLanguage = try c.decodeIfPresent(String.self, forKey: .targetLanguage)
     }
 
-    public static let builtinModes: [Mode] = [
+    #if os(iOS)
+    static let isMobile = true
+    #else
+    static let isMobile = false
+    #endif
+
+    public static let builtinModes = isMobile ? mobileModes : legacyModes
+
+    static let legacyModes: [Mode] = [
         Mode(
             id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
             name: "Dictation",
