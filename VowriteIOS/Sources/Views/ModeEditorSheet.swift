@@ -1,326 +1,166 @@
 import SwiftUI
 import VowriteKit
 
+let sceneChinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+func sceneCopy(_ zh: String, _ en: String) -> String { sceneChinese ? zh : en }
+
 struct ModeEditorSheet: View {
     let existingMode: Mode?
-    let onSave: (Mode) -> Void
-    let onDelete: ((Mode) -> Void)?
-
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var styleManager = OutputStyleManager.shared
+    @State private var name: String
+    @State private var instructions: String
+    @State private var level: PolishLevel
+    @State private var icon: String
+    @State private var showIcons = false
+    @State private var confirmChange = false
+    @State private var discard = false
 
-    @State private var draft: Mode
-    /// Snapshot of the mode at sheet open. `draft != baseline` means the user
-    /// has unsaved edits; we use this to block swipe-to-dismiss and to
-    /// confirm before discarding via Cancel.
-    @State private var baseline: Mode
-    @State private var showIconPicker = false
-    @State private var showDeleteConfirm = false
-    @State private var showCancelConfirm = false
-
-    /// F-077: `template` seeds a new (non-builtin) Mode's name/icon/prompt
-    /// from a `ModeTemplate` preset. Ignored when `existingMode` is set.
-    init(existingMode: Mode?, template: ModeTemplate? = nil, onSave: @escaping (Mode) -> Void, onDelete: ((Mode) -> Void)? = nil) {
-        self.existingMode = existingMode
-        self.onSave = onSave
-        self.onDelete = onDelete
-
-        let initial: Mode
-        if let existingMode {
-            initial = existingMode
-        } else if let template {
-            initial = Mode(
-                id: UUID(),
-                name: template.name,
-                icon: template.icon,
-                isBuiltin: false,
-                sttModel: nil,
-                language: nil,
-                polishEnabled: true,
-                polishModel: nil,
-                systemPrompt: template.systemPrompt,
-                userPrompt: "",
-                temperature: 0.3,
-                autoPaste: true,
-                outputStyleId: nil,
-                shortcutIndex: nil
-            )
-        } else {
-            initial = Mode(
-                id: UUID(),
-                name: "",
-                icon: "sparkles",
-                isBuiltin: false,
-                sttModel: nil,
-                language: nil,
-                polishEnabled: true,
-                polishModel: nil,
-                systemPrompt: "",
-                userPrompt: "",
-                temperature: 0.3,
-                autoPaste: true,
-                outputStyleId: nil,
-                shortcutIndex: nil
-            )
-        }
-        _draft = State(initialValue: initial)
-        _baseline = State(initialValue: initial)
+    init(existingMode mode: Mode?) {
+        existingMode = mode
+        _name = State(initialValue: Self.editableName(mode))
+        _instructions = State(initialValue: mode?.editableInstructions ?? "")
+        _level = State(initialValue: mode?.sceneLevel ?? .smooth)
+        _icon = State(initialValue: mode?.icon ?? "pencil")
     }
 
-    private var isDirty: Bool { draft != baseline }
+    // The full English label "Prompt for AI" exceeds the editor's twelve-character limit.
+    private static func editableName(_ mode: Mode?) -> String {
+        guard let mode else { return "" }
+        let title = mode.sceneTitle(chinese: sceneChinese)
+        return title.count > 12 ? mode.sceneTitle(chinese: sceneChinese, keyboard: true) : title
+    }
 
-    private var isNew: Bool { existingMode == nil }
-    private var canSave: Bool {
-        guard !draft.name.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
-        // F-064: translation mode requires a non-empty, recognised target language
-        if draft.isTranslation {
-            guard let target = draft.targetLanguage,
-                  !target.isEmpty,
-                  SupportedLanguage(rawValue: target) != nil else { return false }
-        }
-        return true
+    private var instructionsTitle: String {
+        existingMode?.usesFactoryPrompt == true ? sceneCopy("补充要求（选填）", "Additional instructions (optional)")
+            : sceneCopy("想写成什么样", "How it should read")
+    }
+
+    private var valid: Bool {
+        name.count <= 12 && instructions.count <= 500 && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        (existingMode?.usesFactoryPrompt == true || !instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+            existingMode?.editableInstructions == "")
+    }
+
+    private var reset: Bool { existingMode?.writingScene != nil }
+    private var changeTitle: String {
+        reset ? sceneCopy("恢复默认", "Restore defaults") : sceneCopy("删除场景", "Delete scene")
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                // Basic
-                Section("Scene Identity") {
-                    HStack(spacing: 12) {
-                        Button { showIconPicker = true } label: {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 10)
-                                    .fill(VW.Colors.Action.soft)
-                                    .frame(width: 44, height: 44)
-                                Image(systemName: draft.icon)
-                                    .font(.title3)
-                                    .foregroundColor(.accentColor)
-                            }
-                        }
-                        .buttonStyle(.plain)
-
-                        TextField("Scene Name", text: $draft.name)
-                    }
+                Section {
+                    TextField(sceneCopy("名称", "Name"), text: $name)
+                        .accessibilityLabel(sceneCopy("名称", "Name"))
+                } header: {
+                    heading(sceneCopy("名称", "Name"), name.count, 12)
                 }
-
-                // F-064: Mode Type — mirrors macOS ModeEditorSheet
-                Section("Mode Type") {
-                    Toggle("Translation Mode", isOn: Binding(
-                        get: { draft.isTranslation },
-                        set: { newVal in
-                            draft.isTranslation = newVal
-                            if newVal {
-                                if draft.targetLanguage == nil || draft.targetLanguage?.isEmpty == true {
-                                    draft.targetLanguage = SupportedLanguage.en.rawValue
+                Section {
+                    TextField(sceneCopy("描述你的要求", "Describe the result"), text: $instructions, axis: .vertical)
+                        .lineLimit(5...12)
+                        .accessibilityLabel(instructionsTitle)
+                } header: {
+                    heading(instructionsTitle, instructions.count, 500)
+                }
+                Section(sceneCopy("改动多少", "How much to change")) {
+                    let levels = PolishLevel.allCases.filter { $0 != .raw }
+                    if level == .raw {
+                        Text(sceneCopy("现在是原样，不润色。选一档就会打开。", "As is. Choose a level to turn on polishing."))
+                            .font(.footnote).foregroundStyle(VW.Colors.Text.secondary)
+                        HStack {
+                            ForEach(levels, id: \.self) { value in
+                                Button { level = value } label: {
+                                    Text(value.label(chinese: sceneChinese)).frame(maxWidth: .infinity, minHeight: 44)
                                 }
-                                // Translation always needs the LLM step.
-                                draft.polishEnabled = true
+                            }
+                        }.buttonStyle(.borderless)
+                    } else {
+                        Picker(sceneCopy("改动多少", "How much to change"), selection: $level) {
+                            ForEach(levels, id: \.self) { value in
+                                Text(value.label(chinese: sceneChinese)).tag(value)
                             }
                         }
-                    ))
-                    .animation(.easeInOut(duration: 0.2), value: draft.isTranslation)
-                    .disabled(draft.isBuiltin && draft.isTranslation)
-
-                    if draft.isTranslation {
-                        HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: "info.circle")
-                                .foregroundColor(.accentColor)
-                            Text("Speech is translated into your target language. Output Style and User Prompt are not used in this mode.")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
+                        .pickerStyle(.segmented)
+                    }
+                    if existingMode?.losesVariables(level: level, instructions: instructions) == true {
+                        Text(sceneCopy("更改档位后，模板变量会当作普通文字，不再替换。",
+                                       "Changing the level will treat template variables as plain text."))
+                            .font(.footnote).foregroundStyle(VW.Colors.Status.warning)
                     }
                 }
-
-                if draft.isTranslation {
-                    translationSections
-                } else {
-                    polishSections
-                }
-
-                // Danger zone
-                if !isNew {
-                    Section {
-                        if draft.isBuiltin {
-                            Button("Reset to Default") {
-                                resetToDefault()
-                            }
-                            .foregroundColor(.orange)
-                        } else {
-                            Button("Delete This Scene", role: .destructive) {
-                                showDeleteConfirm = true
-                            }
-                        }
+                Section {
+                    Button { showIcons = true } label: {
+                        Label(sceneCopy("图标（选填）", "Icon (optional)"), systemImage: icon)
                     }
+                }
+                if let mode = existingMode {
+                    Button(changeTitle, role: .destructive) { confirmChange = true }
+                        .confirmationDialog(changeTitle, isPresented: $confirmChange, titleVisibility: .visible) {
+                            Button(changeTitle, role: .destructive) {
+                                let manager = ModeManager.shared
+                                manager.reload()
+                                if reset { manager.resetBuiltinMode(mode) } else { manager.deleteMode(mode) }
+                                dismiss()
+                            }
+                            Button(sceneCopy("取消", "Cancel"), role: .cancel) {}
+                        }
                 }
             }
+            .textCase(nil)
             .vwIOSForm()
-            .navigationTitle(isNew ? "New Scene" : "Edit Scene")
+            .navigationTitle(existingMode == nil ? sceneCopy("新建场景", "New scene") : sceneCopy("编辑场景", "Edit scene"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { requestCancel() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }
-                        .fontWeight(.semibold)
-                        .disabled(!canSave)
-                }
-            }
-            // Block swipe-to-dismiss while there are unsaved edits. Cancel is
-            // the only path out, and Cancel will prompt to confirm if dirty.
-            .interactiveDismissDisabled(isDirty)
-            .sheet(isPresented: $showIconPicker) {
-                iOSIconPickerView(selected: $draft.icon)
-            }
-            .confirmationDialog(
-                "Delete \"\(draft.name)\"?",
-                isPresented: $showDeleteConfirm,
-                titleVisibility: .visible
-            ) {
-                Button("Delete", role: .destructive) {
-                    onDelete?(draft)
-                    dismiss()
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("This scene and all its settings will be permanently removed.")
-            }
-            .confirmationDialog(
-                "Discard your changes?",
-                isPresented: $showCancelConfirm,
-                titleVisibility: .visible
-            ) {
-                Button("Discard Changes", role: .destructive) { dismiss() }
-                Button("Keep Editing", role: .cancel) {}
-            } message: {
-                Text("Unsaved edits to this scene will be lost.")
-            }
-        }
-    }
-
-    private func requestCancel() {
-        if isDirty {
-            showCancelConfirm = true
-        } else {
-            dismiss()
-        }
-    }
-
-    // MARK: - F-064 Translation Sections
-
-    @ViewBuilder
-    private var translationSections: some View {
-        Section("Languages") {
-            LanguageRegionPicker(label: "Source Language", selection: Binding(
-                get: { SupportedLanguage(rawValue: draft.language ?? "") ?? .auto },
-                set: { draft.language = ($0 == .auto) ? nil : $0.rawValue }
-            ))
-
-            LanguageRegionPicker(label: "Target Language", selection: Binding(
-                get: { SupportedLanguage(rawValue: draft.targetLanguage ?? "") ?? .en },
-                set: { draft.targetLanguage = $0.rawValue }
-            ), excludeAuto: true)
-
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.right")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                Text("\(SupportedLanguage(rawValue: draft.language ?? "auto")?.displayName ?? "Auto-detect") → \(SupportedLanguage(rawValue: draft.targetLanguage ?? "")?.displayName ?? "—")")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-        }
-
-        Section("AI Polish") {
-            HStack {
-                Text("Temperature")
-                Slider(value: $draft.temperature, in: 0...1, step: 0.1)
-                Text(String(format: "%.1f", draft.temperature))
-                    .font(.caption.monospaced())
-                    .foregroundColor(.secondary)
-                    .frame(width: 28)
-            }
-            Text("Lower values produce more literal translations. The translation step always runs through the AI provider configured for Polish.")
-                .font(.caption)
-                .foregroundColor(.secondary)
-        }
-
-        Section("Advanced") {
-            DisclosureGroup("Additional translate instructions (optional)") {
-                VStack(alignment: .leading, spacing: 4) {
-                    TextEditor(text: $draft.systemPrompt)
-                        .font(.system(.body, design: .monospaced))
-                        .frame(minHeight: 80)
-                    Text("Appended to the built-in translation prompt. Example: \"Translate into British English\" or \"Use formal register only\".")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-            }
-
-            Toggle("Auto-paste after processing", isOn: $draft.autoPaste)
-        }
-    }
-
-    // MARK: - Existing Polish Sections (extracted unchanged)
-
-    @ViewBuilder
-    private var polishSections: some View {
-        // AI Polish
-        Section("AI Polish") {
-            Toggle("Enable Polish", isOn: $draft.polishEnabled)
-                .animation(.easeInOut(duration: 0.2), value: draft.polishEnabled)
-
-            if draft.polishEnabled {
-                HStack {
-                    Text("Temperature")
-                    Slider(value: $draft.temperature, in: 0...1, step: 0.1)
-                    Text(String(format: "%.1f", draft.temperature))
-                        .font(.caption.monospaced())
-                        .foregroundColor(.secondary)
-                        .frame(width: 28)
-                }
-
-                Picker("Output Style", selection: $draft.outputStyleId) {
-                    Text("None").tag(UUID?.none)
-                    ForEach(styleManager.styles.filter { $0.id != OutputStyle.noneId }) { style in
-                        Label(style.name, systemImage: style.icon)
-                            .tag(Optional(style.id))
+                    Button(sceneCopy("取消", "Cancel")) {
+                        if changed { discard = true } else { dismiss() }
                     }
                 }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(sceneCopy("完成", "Done"), action: save).disabled(!valid)
+                }
             }
+            .interactiveDismissDisabled(changed)
+            .confirmationDialog(sceneCopy("放弃更改？", "Discard changes?"), isPresented: $discard, titleVisibility: .visible) {
+                Button(sceneCopy("放弃更改", "Discard changes"), role: .destructive) { dismiss() }
+                Button(sceneCopy("继续编辑", "Keep editing"), role: .cancel) {}
+            }
+            .sheet(isPresented: $showIcons) { iOSIconPickerView(selected: $icon) }
         }
+        .tint(VW.Colors.Action.primary)
+    }
 
-        // Prompts
-        if draft.polishEnabled {
-            Section("System Prompt") {
-                TextEditor(text: $draft.systemPrompt)
-                    .font(.system(.body, design: .monospaced))
-                    .frame(minHeight: 80)
-            }
+    private var changed: Bool {
+        name != Self.editableName(existingMode) ||
+        instructions != (existingMode?.editableInstructions ?? "") || icon != (existingMode?.icon ?? "pencil") ||
+        level != (existingMode?.sceneLevel ?? .smooth)
+    }
 
-            Section("User Prompt (optional)") {
-                TextEditor(text: $draft.userPrompt)
-                    .font(.system(.body, design: .monospaced))
-                    .frame(minHeight: 60)
-            }
-        }
-
-        // Advanced
-        Section("Advanced") {
-            Toggle("Auto-paste after processing", isOn: $draft.autoPaste)
+    @ViewBuilder private func heading(_ title: String, _ count: Int, _ limit: Int) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text("\(count)/\(limit)").monospacedDigit()
+                .foregroundStyle(count > limit ? VW.Colors.Status.error : VW.Colors.Text.secondary)
+        }.textCase(nil)
+        if count > limit {
+            Text(sceneCopy("请缩短到 \(limit) 字以内才能保存", "Shorten to \(limit) characters to save."))
+                .foregroundStyle(VW.Colors.Status.error).textCase(nil)
         }
     }
 
     private func save() {
-        onSave(draft)
+        guard valid else { return }
+        let manager = ModeManager.shared
+        manager.reload()
+        if let mode = existingMode {
+            manager.updateMode(mode.editingScene(name: name == Self.editableName(mode) ? mode.name : name,
+                                                 instructions: instructions, level: level, icon: icon))
+        } else if var draft = Mode.customScene(name: name, prompt: instructions, level: level) {
+            draft.icon = icon
+            manager.addMode(draft)
+        }
         dismiss()
-    }
-
-    private func resetToDefault() {
-        guard draft.isBuiltin,
-              let original = Mode.builtinModes.first(where: { $0.id == draft.id }) else { return }
-        draft = original
     }
 }
 
@@ -361,11 +201,11 @@ private struct iOSIconPickerView: View {
                                 .cornerRadius(VW.Radius.xxl)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: VW.Radius.xxl)
-                                        .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 2)
+                                        .stroke(isSelected ? VW.Colors.Action.primary : Color.clear, lineWidth: 2)
                                 )
                         }
                         .buttonStyle(.plain)
-                        .foregroundColor(isSelected ? .accentColor : .primary)
+                        .foregroundStyle(isSelected ? VW.Colors.Action.primary : VW.Colors.Text.primary)
                         .accessibilityLabel(icon.replacingOccurrences(of: ".", with: " "))
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
@@ -374,11 +214,11 @@ private struct iOSIconPickerView: View {
             }
             .background(VW.Colors.Surface.canvas)
             .tint(VW.Colors.Action.primary)
-            .navigationTitle("Choose Icon")
+            .navigationTitle(sceneCopy("选择图标", "Choose icon"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
+                    Button(sceneCopy("完成", "Done")) { dismiss() }
                 }
             }
         }

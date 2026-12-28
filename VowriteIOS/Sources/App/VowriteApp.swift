@@ -13,6 +13,7 @@ struct VowriteApp: App {
 
     @AppStorage("voiceSetup.step") private var setupStep = -1
     @State private var selectedTab: Tab = .dashboard
+    @State private var showsScenes = false
     @State private var pendingDeepLink: String?
     @State private var showActivationOverlay = false
 
@@ -130,7 +131,7 @@ struct VowriteApp: App {
                 }
                 .tag(Tab.dashboard)
 
-            PersonalizationView()
+            PersonalizationView(showsScenes: $showsScenes)
                 .tabItem {
                     Label("Personalization", systemImage: "sparkles")
                 }
@@ -255,6 +256,9 @@ struct VowriteApp: App {
         print("[Vowrite App] Deep link received: \(url.absoluteString)")
         #endif
         switch url.host {
+        case "scenes":
+            selectedTab = .personalization
+            showsScenes = true
         case "settings":
             selectedTab = .settings
         case "setup":

@@ -70,23 +70,23 @@ struct DashboardView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Express it your way").font(.title3.weight(.semibold))
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), alignment: .top)], spacing: 12) {
-                ForEach(modeManager.modes) { mode in
+                ForEach(modeManager.pencilScenes) { mode in
                     Button { modeManager.select(mode) } label: {
                         VStack(alignment: .leading, spacing: 12) {
                             Image(systemName: mode.icon).font(.title3)
-                            Text(mode.name).font(.subheadline.weight(.semibold))
-                            Text(mode.isTranslation ? "Translate your voice" : mode.polishEnabled ? "Clear, natural expression" : "Keep your original words")
+                            Text(mode.sceneTitle(chinese: sceneChinese)).font(.subheadline.weight(.semibold))
+                            Text((mode.polishLevel ?? mode.writingScene?.level ?? .smooth).label(chinese: sceneChinese))
                                 .font(.caption)
                                 .foregroundStyle(VW.Colors.Text.secondary)
                         }
                         .frame(maxWidth: .infinity, minHeight: 108, alignment: .topLeading)
                         .padding(16)
-                        .background(mode.id == modeManager.currentModeId ? VW.Colors.Action.soft : VW.Colors.Surface.panel, in: RoundedRectangle(cornerRadius: VW.Radius.panel))
-                        .overlay(RoundedRectangle(cornerRadius: VW.Radius.panel).stroke(mode.id == modeManager.currentModeId ? VW.Colors.Action.primary : VW.Colors.Border.standard, lineWidth: 1))
+                        .background(mode.id == modeManager.pencilScene.id ? VW.Colors.Action.soft : VW.Colors.Surface.panel, in: RoundedRectangle(cornerRadius: VW.Radius.panel))
+                        .overlay(RoundedRectangle(cornerRadius: VW.Radius.panel).stroke(mode.id == modeManager.pencilScene.id ? VW.Colors.Action.primary : VW.Colors.Border.standard, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(VW.Colors.Action.primary)
-                    .accessibilityAddTraits(mode.id == modeManager.currentModeId ? .isSelected : [])
+                    .accessibilityAddTraits(mode.id == modeManager.pencilScene.id ? .isSelected : [])
                 }
             }
         }

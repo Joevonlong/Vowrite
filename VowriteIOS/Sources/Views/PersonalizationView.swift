@@ -3,7 +3,7 @@ import VowriteKit
 import UniformTypeIdentifiers
 
 struct PersonalizationView: View {
-    @StateObject private var modeManager = ModeManager.shared
+    @Binding var showsScenes: Bool
     @StateObject private var styleManager = OutputStyleManager.shared
     @StateObject private var vocabManager = VocabularyManager.shared
     @StateObject private var replacementManager = ReplacementManager.shared
@@ -17,17 +17,6 @@ struct PersonalizationView: View {
     @State private var stashedPrompt = ""
     @State private var showDiscardConfirm = false
     @State private var showClearConfirm = false
-
-    // Mode editor state
-    @State private var editingMode: Mode? = nil
-    @State private var isCreatingNew = false
-
-    // F-077: Template picker state. `selectedTemplate` is only ever non-nil
-    // in the window between a template pick and the create sheet's dismissal
-    // — reset in the create sheet's onDismiss, so a later blank "New Scene"
-    // never accidentally inherits a stale template.
-    @State private var isPickingTemplate = false
-    @State private var selectedTemplate: ModeTemplate? = nil
 
     // Vocabulary state
     @State private var newVocabWord = ""
@@ -55,84 +44,14 @@ struct PersonalizationView: View {
                         .padding(.vertical, 8)
                 }
                 .listRowBackground(Color.clear)
-                // Modes
                 Section {
-                    ForEach(modeManager.modes) { mode in
-                        HStack(spacing: 8) {
-                            Button { modeManager.select(mode) } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: mode.icon)
-                                        .font(.title3)
-                                        .foregroundStyle(VW.Colors.Action.primary)
-                                        .frame(width: 40, height: 40)
-                                        .background(VW.Colors.Action.soft, in: RoundedRectangle(cornerRadius: VW.Radius.control))
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(mode.name).font(.body.weight(.medium))
-                                        Text(mode.isTranslation ? "Translate your voice" : mode.polishEnabled ? "Clear, natural expression" : "Keep your original words")
-                                            .font(.caption)
-                                            .foregroundStyle(VW.Colors.Text.secondary)
-                                    }
-                                    Spacer(minLength: 0)
-                                    if mode.id == modeManager.currentModeId {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .foregroundStyle(VW.Colors.Action.primary)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(mode.id == modeManager.currentModeId ? .isSelected : [])
-                            Button { editingMode = mode } label: {
-                                Image(systemName: "pencil").frame(width: 44, height: 44)
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("Edit \(mode.name)")
-                        }
-                        .padding(.vertical, 8)
-                        .listRowBackground(mode.id == modeManager.currentModeId ? VW.Colors.Action.soft : VW.Colors.Surface.panel)
-                        .swipeActions(edge: .trailing) {
-                            Button {
-                                editingMode = mode
-                            } label: {
-                                Label("Edit", systemImage: "pencil")
-                            }
-                            .tint(.blue)
-
-                            if !mode.isBuiltin {
-                                Button(role: .destructive) {
-                                    withAnimation {
-                                        modeManager.reload()
-                                        modeManager.deleteMode(mode)
-                                    }
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
-                                }
-                            }
-                        }
+                    Button { showsScenes = true } label: {
+                        HStack {
+                            Label(sceneCopy("场景", "Scenes"), systemImage: "pencil")
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(VW.Colors.Text.secondary)
+                        }.frame(minHeight: 44)
                     }
-                } header: {
-                    HStack {
-                        Text("Expression Scenes")
-                        Spacer()
-                        Button {
-                            isPickingTemplate = true
-                        } label: {
-                            Image(systemName: "square.grid.2x2")
-                                .font(.body)
-                                .frame(width: 44, height: 44)
-                        }
-                        .accessibilityLabel("Choose a scene template")
-                        Button {
-                            isCreatingNew = true
-                        } label: {
-                            Image(systemName: "plus.circle.fill")
-                                .font(.body)
-                                .frame(width: 44, height: 44)
-                        }
-                    }
-                } footer: {
-                    Text("Tap to select · Swipe for edit/delete")
                 }
 
                 // Output Styles
@@ -330,53 +249,7 @@ struct PersonalizationView: View {
             .vwIOSForm()
             .navigationTitle("Personalization")
             .navigationBarTitleDisplayMode(.inline)
-            // Edit sheet
-            .sheet(item: $editingMode) { mode in
-                ModeEditorSheet(
-                    existingMode: mode,
-                    onSave: { updated in
-                        modeManager.reload()
-                        var saved = updated
-                        // A keyboard change may have happened while the sheet held its draft.
-                        if updated.targetLanguage == mode.targetLanguage,
-                           let latest = modeManager.modes.first(where: { $0.id == mode.id }) {
-                            saved.targetLanguage = latest.targetLanguage
-                        }
-                        modeManager.updateMode(saved)
-                    },
-                    onDelete: { mode in
-                        withAnimation {
-                            modeManager.reload()
-                            modeManager.deleteMode(mode)
-                        }
-                    }
-                )
-            }
-            // Create sheet
-            .sheet(isPresented: $isCreatingNew, onDismiss: { selectedTemplate = nil }) {
-                ModeEditorSheet(
-                    existingMode: nil,
-                    template: selectedTemplate,
-                    onSave: { newMode in
-                        withAnimation {
-                            modeManager.reload()
-                            modeManager.addMode(newMode)
-                        }
-                    }
-                )
-            }
-            // F-077: Template picker sheet. Presenting the create sheet in
-            // onDismiss (rather than from the picker's own pick action) avoids
-            // the two `.sheet` modifiers racing on the same view.
-            .sheet(isPresented: $isPickingTemplate, onDismiss: {
-                if selectedTemplate != nil {
-                    isCreatingNew = true
-                }
-            }) {
-                ModeTemplatePickerSheet(onPick: { template in
-                    selectedTemplate = template
-                })
-            }
+            .navigationDestination(isPresented: $showsScenes) { SceneList() }
         }
     }
 
@@ -629,5 +502,37 @@ struct VocabularyCSVDocumentIOS: FileDocument {
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
         let data = Data(csv.utf8)
         return FileWrapper(regularFileWithContents: data)
+    }
+}
+
+private struct SceneList: View {
+    @ObservedObject private var manager = ModeManager.shared
+    @State private var editing: Mode?
+    @State private var creating = false
+
+    var body: some View {
+        List(manager.pencilScenes) { mode in
+            Button { editing = mode } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: mode.icon).frame(width: 26)
+                    Text(mode.sceneTitle(chinese: sceneChinese))
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.footnote).foregroundStyle(VW.Colors.Text.secondary)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+                .foregroundStyle(VW.Colors.Text.primary)
+            }
+            .accessibilityHint(sceneCopy("编辑场景", "Edit scene"))
+        }
+        .vwIOSForm()
+        .navigationTitle(sceneCopy("场景", "Scenes"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button(sceneCopy("新建", "New")) { creating = true }
+            }
+        }
+        .sheet(item: $editing) { ModeEditorSheet(existingMode: $0) }
+        .sheet(isPresented: $creating) { ModeEditorSheet(existingMode: nil) }
     }
 }

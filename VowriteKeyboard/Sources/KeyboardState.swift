@@ -27,7 +27,12 @@ final class KeyboardState: ObservableObject {
     var heardSpeech: Bool { voicedTicks >= 2 }
     private var voicedTicks = 0
     /// For "try again" after a recording that produced nothing.
-    private(set) var lastWasTranslation = false
+    private var lastRoute = Pencil.Route.mic
+    var lastWasTranslation: Bool { lastRoute == .translation }
+    var recordingScene: String? {
+        guard let mode = request?.mode, mode.writingScene != nil || (!mode.isBuiltin && !mode.isTranslation) else { return nil }
+        return mode.sceneTitle(chinese: KeyboardText.isChinese, keyboard: true)
+    }
 
     /// What the voice panel shows. The recording itself is driven by `viewState`.
     enum Stage { case ready, preparing, listening, working }
@@ -151,14 +156,7 @@ final class KeyboardState: ObservableObject {
 
         modes = modeManager.modes
         styles = OutputStyleManager.shared.styles
-        currentMode = modeManager.currentMode
-        aiEnabled = currentMode.polishEnabled
-
-        if let styleId = currentMode.outputStyleId {
-            currentStyleName = styles.first { $0.id == styleId }?.name ?? "Default"
-        } else {
-            currentStyleName = "Default"
-        }
+        syncMode()
 
         // Check API config
         let sttConfig = APIConfig.stt
@@ -209,9 +207,18 @@ final class KeyboardState: ObservableObject {
 
     func switchMode(to mode: Mode) {
         ModeManager.shared.select(mode)
-        currentMode = mode
-        aiEnabled = mode.polishEnabled
-        if let styleId = mode.outputStyleId {
+        syncMode()
+    }
+
+    func changeLevel(_ level: PolishLevel) {
+        ModeManager.shared.changeMicLevel(level)
+        syncMode()
+    }
+
+    private func syncMode() {
+        currentMode = ModeManager.shared.currentMode
+        aiEnabled = currentMode.polishEnabled
+        if let styleId = currentMode.outputStyleId {
             currentStyleName = styles.first { $0.id == styleId }?.name ?? "None"
         } else {
             currentStyleName = "None"
@@ -259,11 +266,19 @@ final class KeyboardState: ObservableObject {
 
     // MARK: - Recording via IPC
 
-    func startRecording() { start(oneShot: false) }
-    func startTranslateRecording() { start(oneShot: true) }
-    func startAgain() { start(oneShot: lastWasTranslation) }
+    func startRecording() { start(.mic) }
+    func startScene() {
+        guard stage == .ready, !needsActivation else { return }
+        switch viewState {
+        case .idle, .warning: start(.pencil)
+        default: break
+        }
+    }
+    func startTranslateRecording() { start(.translation) }
+    func startAgain() { start(lastRoute) }
 
-    private func start(oneShot: Bool) {
+    private func start(_ route: Pencil.Route) {
+        guard stage == .ready else { return }
         if let owner = Self.owner, owner !== self { owner.interrupt(.replaced) }
         // Never replay a tap later: the keyboard or input target may have changed.
         micClosing = !DirectRecording.canStart(after: direct)
@@ -272,7 +287,8 @@ final class KeyboardState: ObservableObject {
         if case .error(let code) = viewState, LimitNotice(code) != nil {
             viewState = .idle
         }
-        lastWasTranslation = oneShot
+        lastRoute = route
+        let mode = route.resolve(ModeManager.shared, translation: translation)
         discardHeld()
         _ = RecordingStop.takeRecent(in: VowriteStorage.defaults)
         // Update the label too, so the tap has a visible effect even if the app does not open.
@@ -284,9 +300,9 @@ final class KeyboardState: ObservableObject {
         let field = RecordingTarget(id: Self.documentID(proxy), context: Self.fieldHash(proxy))
         // Polish runs in the containing app, so keyboard memory never turns it off.
         guard let attempt = RecordingRequest.start(
-            keyboard: keyboard, selected: currentMode, oneShot: oneShot, modes: modes,
-            aiEnabled: aiEnabled,
-            style: currentStyleName, globalLanguage: LanguageConfig.globalLanguage
+            keyboard: keyboard, selected: mode, oneShot: lastWasTranslation, modes: modes,
+            aiEnabled: mode.polishEnabled,
+            style: nil, globalLanguage: LanguageConfig.globalLanguage
         ) else { viewState = .error("Translate mode not configured"); return }
         Self.owner = self
         request = attempt
@@ -342,7 +358,7 @@ final class KeyboardState: ObservableObject {
                 // The microphone is off by now, so the containing app may take it.
                 finish(.idle, cancel: true)
                 if !ipc.isServiceAlive { directFailed = true }
-                start(oneShot: request.source.intent == .oneShotTranslation)
+                startAgain()
             case .interrupted:
                 finish(.error("Recording interrupted (phone call or other audio)"), cancel: true)
             }

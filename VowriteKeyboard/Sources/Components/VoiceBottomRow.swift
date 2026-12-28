@@ -5,8 +5,8 @@ import VowriteKit
 /// The keys around the microphone. Every screen keeps the globe, so the user can always leave.
 struct VoiceKeys: View {
     @ObservedObject var state: KeyboardState
-    let showsScene: Bool
-    @State private var showModes = false
+    let canRecord: Bool
+    @Binding var choosesLanguage: Bool
 
     var body: some View {
         VStack(spacing: 10) {
@@ -18,24 +18,10 @@ struct VoiceKeys: View {
             }
             .zIndex(1) // The delete popup opens above the row's own bounds.
             HStack(spacing: 8) {
-                if showsScene {
-                    Button { showModes = true } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "pencil").font(.body.weight(.medium))
-                            Text(state.currentMode.name).lineLimit(1)
-                            Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
-                        }
-                        .font(.subheadline)
-                        .keyCap()
-                    }
-                    .popover(isPresented: $showModes) {
-                        ModePopover(state: state, isPresented: $showModes)
-                    }
-                    .accessibilityLabel(tr("当前场景：\(state.currentMode.name)", "Scene: \(state.currentMode.name)"))
-                    .accessibilityHint(tr("点按更换", "Tap to change"))
-                }
+                PencilKey(state: state, canRecord: canRecord, choosesLanguage: $choosesLanguage)
                 Button { state.insertReturn() } label: {
-                    Text(tr("换行", "return")).font(.subheadline.weight(.medium)).keyCap(fills: true)
+                    Text(tr("换行", "return")).font(.subheadline.weight(.medium))
+                        .lineLimit(1).minimumScaleFactor(0.65).keyCap(fills: true).frame(minWidth: 76)
                 }
                 Button { state.insertText("@") } label: {
                     Image(systemName: "at").font(.body.weight(.medium)).frame(width: 20).keyCap()
@@ -45,6 +31,104 @@ struct VoiceKeys: View {
             .buttonStyle(KeyStyle())
         }
         .padding(12)
+    }
+}
+
+private struct PencilKey: View {
+    @ObservedObject var state: KeyboardState
+    let canRecord: Bool
+    @Binding var choosesLanguage: Bool
+    @Environment(PencilPanel.self) private var panel
+    @GestureState private var touching = false
+    @State private var started: Date?
+    @State private var farthest: CGFloat = 0
+    @State private var timer: DispatchWorkItem?
+
+    var body: some View {
+        let title = ModeManager.shared.pencilScene.sceneTitle(chinese: KeyboardText.isChinese, keyboard: true)
+        HStack(spacing: 0) {
+            Image(systemName: "pencil").font(.body.weight(.medium))
+                .foregroundStyle(VW.Colors.Text.primary)
+                .frame(width: 48, height: 48).contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                    .updating($touching) { _, active, _ in active = true }
+                    .onChanged(move)
+                    .onEnded(end))
+                .accessibilityElement()
+                .accessibilityLabel(tr("按“\(title)”场景说话", "Speak as \(title)"))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { if canRecord { state.startScene() } }
+                .disabled(!canRecord)
+                .opacity(canRecord ? 1 : 0.4)
+            Rectangle().fill(VW.Colors.Key.secondary).frame(width: 1, height: 20)
+            Button { if panel.presented { panel.close() } else { open() } } label: {
+                HStack(spacing: 2) {
+                    Text(title).font(.subheadline).lineLimit(1).minimumScaleFactor(0.65)
+                    Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                }
+                .foregroundStyle(VW.Colors.Text.secondary)
+                .padding(.leading, 6).padding(.trailing, 12)
+                .frame(minWidth: 44, maxWidth: 130, minHeight: 48).contentShape(Rectangle())
+            }
+            .accessibilityLabel(tr("当前场景：\(title)", "Scene: \(title)"))
+            .accessibilityHint(tr("点按更换", "Tap to change"))
+        }
+        .background(VW.Colors.Key.fill, in: Capsule())
+        .onChange(of: touching) { _, down in
+            if !down { DispatchQueue.main.async { if !touching { reset() } } }
+        }
+        .onDisappear { reset() }
+    }
+
+    private func open() {
+        choosesLanguage = false
+        panel.presented = true
+    }
+
+    private func move(_ value: DragGesture.Value) {
+        guard canRecord, state.stage == .ready else { reset(); return }
+        farthest = max(farthest, hypot(value.translation.width, value.translation.height))
+        if started == nil {
+            started = value.time
+            let timer = DispatchWorkItem {
+                guard touching, started == value.time, state.stage == .ready else { return }
+                panel.dragging = true
+                open()
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            }
+            self.timer = timer
+            DispatchQueue.main.asyncAfter(deadline: .now() + Pencil.delay, execute: timer)
+        }
+        guard panel.dragging else { return }
+        if case .choose(let id) = release(value) { panel.highlighted = id }
+        else { panel.highlighted = nil }
+    }
+
+    private func release(_ value: DragGesture.Value) -> Pencil.Release {
+        let elapsed = value.time.timeIntervalSince(started ?? value.time)
+        return Pencil.release(elapsed: panel.dragging ? max(Pencil.delay, elapsed) : elapsed,
+                              point: value.location, frames: panel.dragging ? panel.frames : [:], viewport: panel.viewport,
+                              travel: max(farthest, hypot(value.translation.width, value.translation.height)))
+    }
+
+    private func end(_ value: DragGesture.Value) {
+        defer { reset() }
+        guard started != nil, canRecord, state.stage == .ready else { return }
+        switch release(value) {
+        case .cancel: break
+        case .record: panel.close(); choosesLanguage = false; state.startScene()
+        case .panel: open()
+        case .choose(let id): panel.choose(id, state: state)
+        }
+    }
+
+    private func reset() {
+        timer?.cancel()
+        timer = nil
+        started = nil
+        farthest = 0
+        panel.dragging = false
+        panel.highlighted = nil
     }
 }
 

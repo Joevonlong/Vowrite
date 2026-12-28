@@ -8,9 +8,8 @@ import VowriteKit
 /// around it, so switching screens under a resting finger cannot end the touch.
 struct VoicePanel: View {
     @ObservedObject var state: KeyboardState
-    /// The scenes are already listed beside this panel.
-    let isWide: Bool
     @Binding var choosesLanguage: Bool
+    @Environment(PencilPanel.self) private var pencil
 
     private enum Touch: Equatable {
         case mic(MicPress), finish(cancels: Bool, appElapsed: Duration?)
@@ -52,11 +51,11 @@ struct VoicePanel: View {
                 } else {
                     microphone
                 }
-                VoiceKeys(state: state, showsScene: !isWide)
+                VoiceKeys(state: state, canRecord: message == nil, choosesLanguage: $choosesLanguage)
             } else {
                 busy
             }
-            touchLayer(enabled: message == nil && [.ready, .listening].contains(state.stage))
+            touchLayer(enabled: !pencil.dragging && message == nil && [.ready, .listening].contains(state.stage))
         }
         .onChange(of: touching) { _, touching in
             // Wait a turn, so a normal end always runs first.
@@ -278,6 +277,8 @@ struct VoicePanel: View {
                 }
                 if translates {
                     Text(tr("译成\(language)", "To \(language)"))
+                } else if let scene = state.recordingScene, state.stage == .listening {
+                    Text(tr("写成\(scene)", "As \(scene)")).lineLimit(1).minimumScaleFactor(0.7)
                 } else if state.stage == .listening {
                     Text(tr("正在听", "Listening"))
                 }

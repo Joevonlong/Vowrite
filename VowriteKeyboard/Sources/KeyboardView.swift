@@ -57,19 +57,20 @@ struct KeyboardView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var choosesLanguage = false
+    @State private var pencil = PencilPanel()
 
     var body: some View {
         GeometryReader { geometry in
             let columns = state.inputMode == .voice ? KeyboardColumns.widths(for: geometry.size.width) : nil
             // On one column the list takes the whole keyboard. The backdrop is clear, so hide what is below.
-            let covered = choosesLanguage && columns == nil
+            let covered = (choosesLanguage || pencil.presented) && columns == nil
             HStack(spacing: 16) {
                 if let columns {
                     Group {
                         if choosesLanguage {
                             LanguagePanel(state: state, isPresented: $choosesLanguage)
                         } else {
-                            ModePanel(state: state)
+                            ModePanel(state: state, wide: true)
                         }
                     }
                     .frame(width: columns.side)
@@ -77,7 +78,7 @@ struct KeyboardView: View {
                 ZStack {
                     Group {
                         if state.inputMode == .voice {
-                            VoicePanel(state: state, isWide: columns != nil, choosesLanguage: $choosesLanguage)
+                            VoicePanel(state: state, choosesLanguage: $choosesLanguage)
                         } else {
                             VStack(spacing: 0) {
                                 TopBar(state: state, choosesLanguage: $choosesLanguage).frame(height: 48)
@@ -86,22 +87,29 @@ struct KeyboardView: View {
                         }
                     }
                     .opacity(covered ? 0 : 1)
-                    .allowsHitTesting(!covered)
+                    .allowsHitTesting(!covered || pencil.dragging)
                     .accessibilityHidden(covered)
-                    if covered { LanguagePanel(state: state, isPresented: $choosesLanguage) }
+                    if covered {
+                        if choosesLanguage { LanguagePanel(state: state, isPresented: $choosesLanguage) }
+                        else { ModePanel(state: state, wide: false) }
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .environment(pencil)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge) // The keyboard cannot grow with the text.
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: state.inputMode)
         .background(KeyboardTheme.background.ignoresSafeArea())
         .onAppear {
             state.openURLAction = openURL
             choosesLanguage = false
+            pencil.close()
         }
+        .onChange(of: choosesLanguage) { if choosesLanguage { pencil.close() } }
+        .onChange(of: state.inputMode) { pencil.close() }
         .onChange(of: state.stage) { _, stage in
-            if stage != .ready { choosesLanguage = false }
+            if stage != .ready { choosesLanguage = false; pencil.close() }
         }
         .transaction { transaction in
             if reduceMotion { transaction.animation = nil; transaction.disablesAnimations = true }

@@ -1,57 +1,142 @@
 import SwiftUI
 import VowriteKit
 
-struct ModePopover: View {
-    @ObservedObject var state: KeyboardState
-    @Binding var isPresented: Bool
+@Observable final class PencilPanel {
+    var presented = false
+    var dragging = false
+    var highlighted: UUID?
+    var frames: [UUID: CGRect] = [:]
+    var viewport: CGRect = .zero
 
-    var body: some View {
-        ScrollView {
-        VStack(spacing: 0) {
-            ForEach(state.modes) { mode in
-                Button {
-                    state.switchMode(to: mode)
-                    isPresented = false
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: mode.icon)
-                            .font(.body)
-                            .foregroundStyle(KeyboardTheme.chipActiveText)
-                        Text(mode.name)
-                            .font(.subheadline)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        if mode.id == state.currentMode.id {
-                            Image(systemName: "checkmark")
-                                .font(.caption)
-                                .foregroundColor(.accentColor)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                }
-            }
-        }
-        }
-        .frame(width: 260)
-        .frame(maxHeight: 240)
-        .presentationCompactAdaptation(.popover)
+    func close() {
+        presented = false
+        dragging = false
+        highlighted = nil
+    }
+
+    @MainActor func choose(_ id: UUID, state: KeyboardState) {
+        guard state.stage == .ready, let scene = ModeManager.shared.pencilScenes.first(where: { $0.id == id })
+        else { return }
+        state.switchMode(to: scene)
+        close()
     }
 }
 
-/// The same choice, always visible beside the microphone on an unfolded screen.
+private struct SceneFrames: PreferenceKey {
+    static let defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}
+
 struct ModePanel: View {
     @ObservedObject var state: KeyboardState
+    let wide: Bool
+    @Environment(PencilPanel.self) private var panel
+    @ObservedObject private var manager = ModeManager.shared
 
     var body: some View {
-        OptionPanel(title: tr("场景", "Scene"), close: nil) {
-            ForEach(state.modes) { mode in
-                OptionTile(title: mode.name, icon: mode.icon, isSelected: mode.id == state.currentMode.id) {
-                    state.switchMode(to: mode)
+        GeometryReader { geometry in
+            let count = Pencil.columns(width: geometry.size.width)
+            let compact = count == 2
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Label(tr("铅笔写成", "Pencil writes"), systemImage: "pencil")
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    if !wide || panel.presented {
+                        Button { panel.close() } label: {
+                            Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(tr("关闭", "Close"))
+                    }
                 }
+                .frame(height: compact ? 32 : 44)
+                ScrollView {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: count),
+                              spacing: compact ? 4 : 6) {
+                        ForEach(manager.pencilScenes) { scene in
+                            let title = scene.sceneTitle(chinese: KeyboardText.isChinese, keyboard: true)
+                            let level = scene.sceneLevel.label(chinese: KeyboardText.isChinese)
+                            tile(title, selected: scene.id == manager.pencilScene.id, raw: scene.sceneLevel == .raw,
+                                 hot: panel.highlighted == scene.id) { panel.choose(scene.id, state: state) }
+                                .accessibilityValue(level)
+                                .background(GeometryReader { proxy in
+                                    Color.clear.preference(key: SceneFrames.self, value: [scene.id: proxy.frame(in: .global)])
+                                })
+                        }
+                        let allowed = Pencil.canCustomize(awaitingInsert: state.viewState == .awaitingInsert)
+                        let reason = tr("请先插入文字", "Insert text first")
+                        tile(allowed ? tr("自定义", "Customize") : reason, selected: false, more: allowed) {
+                            guard state.viewState != .awaitingInsert else { return }
+                            panel.close()
+                            state.openContainerApp(path: "scenes")
+                        }
+                        .disabled(!allowed)
+                        .accessibilityLabel(allowed ? tr("自定义", "Customize") : tr("自定义，先插入文字", "Customize, insert text first"))
+                        .accessibilityHint(allowed ? tr("打开场景设置", "Open scene settings") : reason)
+                    }
+                }
+                .background(GeometryReader { proxy in
+                    Color.clear.onChange(of: proxy.frame(in: .global), initial: true) { _, rect in panel.viewport = rect }
+                })
+                .onPreferenceChange(SceneFrames.self) { panel.frames = $0 }
+                .onDisappear { panel.frames = [:] }
+                Label(tr("话筒听写：改动多少", "Mic dictation: edits"), systemImage: "mic")
+                    .accessibilityAddTraits(.isHeader).frame(height: 32)
+                HStack(spacing: 0) {
+                    ForEach(PolishLevel.allCases, id: \.self) { level in
+                        let selected = manager.polishLevel == level
+                        Button { state.changeLevel(level) } label: {
+                            Text(level.label(chinese: KeyboardText.isChinese))
+                                .font(compact ? .footnote : .subheadline)
+                                .fontWeight(selected ? .semibold : .regular)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .background(selected ? VW.Colors.Key.fill : .clear, in: RoundedRectangle(cornerRadius: 12))
+                                .overlay { if selected { outline } }
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                .padding(2).background(VW.Colors.Key.secondary, in: RoundedRectangle(cornerRadius: 14))
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(VW.Colors.Text.primary)
+            .lineLimit(1).minimumScaleFactor(0.55)
+            .buttonStyle(KeyStyle())
+            .padding(.horizontal, compact ? 6 : 12)
+            .padding(.vertical, 6)
+            .overlay { if wide && panel.dragging { outline.allowsHitTesting(false) } }
+            .disabled(state.stage != .ready || panel.dragging)
+        }
+    }
+
+    private var outline: some View {
+        RoundedRectangle(cornerRadius: 12).strokeBorder(VW.Colors.Ink.fill, lineWidth: 2)
+    }
+
+    private func tile(_ title: String, selected: Bool, raw: Bool = false, hot: Bool = false,
+                      more: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 2) {
+                VStack(spacing: 0) {
+                    Text(title)
+                    if raw { Text(PolishLevel.raw.label(chinese: KeyboardText.isChinese)).font(.caption2) }
+                }
+                if more { Image(systemName: "chevron.right").font(.caption2) }
+            }
+            .font(.subheadline.weight(selected ? .semibold : .regular))
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(VW.Colors.Key.fill, in: RoundedRectangle(cornerRadius: 12))
+            .overlay {
+                if hot { RoundedRectangle(cornerRadius: 12).strokeBorder(VW.Colors.Action.primary, lineWidth: 3) }
+                else if selected { outline }
             }
         }
-        .disabled(state.stage != .ready)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
