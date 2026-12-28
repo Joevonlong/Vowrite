@@ -3,14 +3,15 @@ import Foundation
 public enum APIConnectionTester {
     public static func testChatCompletion(
         configuration: APIEndpointConfiguration,
-        apiKeyOverride: String? = nil
+        apiKeyOverride: String? = nil,
+        session: URLSession = .shared
     ) async throws {
         let apiKey = apiKeyOverride?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? configuration.key
         let payload = chatCompletionProbePayload(configuration: configuration)
 
         // Claude uses its own Messages API
         if configuration.provider == .claude {
-            try await testClaudeConnection(configuration: configuration, apiKey: apiKey, payload: payload)
+            try await testClaudeConnection(configuration: configuration, apiKey: apiKey, payload: payload, session: session)
             return
         }
 
@@ -32,7 +33,7 @@ public enum APIConnectionTester {
         configuration.provider.applyHeaders(to: &request)
 
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw VowriteError.networkError("Invalid response")
@@ -52,7 +53,8 @@ public enum APIConnectionTester {
     private static func testClaudeConnection(
         configuration: APIEndpointConfiguration,
         apiKey: String?,
-        payload: [String: Any]
+        payload: [String: Any],
+        session: URLSession
     ) async throws {
         let endpoint = "\(configuration.resolvedBaseURL)/messages"
         guard let url = URL(string: endpoint) else {
@@ -70,7 +72,7 @@ public enum APIConnectionTester {
         }
 
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw VowriteError.networkError("Invalid response")
@@ -133,7 +135,7 @@ public enum APIConnectionTester {
         }
 
         if configuration.provider == .deepgram {
-            try await testDeepgramConnection(configuration: configuration)
+            try await testDeepgramConnection(configuration: configuration, apiKeyOverride: apiKeyOverride, session: session)
             return
         }
 
@@ -146,11 +148,11 @@ public enum APIConnectionTester {
         request.httpMethod = "GET"
         request.timeoutInterval = 15
 
-        if let apiKey = configuration.key {
+        if let apiKey = apiKeyOverride?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? configuration.key {
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         }
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw VowriteError.networkError("Invalid response")
@@ -196,7 +198,7 @@ public enum APIConnectionTester {
 
     /// Deepgram has no /models endpoint; validate via GET /projects with Token auth.
     private static func testDeepgramConnection(
-        configuration: APIEndpointConfiguration
+        configuration: APIEndpointConfiguration, apiKeyOverride: String?, session: URLSession
     ) async throws {
         let endpoint = "\(configuration.resolvedBaseURL)/projects"
         guard let url = URL(string: endpoint) else {
@@ -207,11 +209,11 @@ public enum APIConnectionTester {
         request.httpMethod = "GET"
         request.timeoutInterval = 15
 
-        if let apiKey = configuration.key {
+        if let apiKey = apiKeyOverride?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? configuration.key {
             request.setValue("Token \(apiKey)", forHTTPHeaderField: "Authorization")
         }
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw VowriteError.networkError("Invalid response")

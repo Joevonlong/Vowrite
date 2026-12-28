@@ -18,6 +18,7 @@ public enum BuiltInAPIPreset: String, CaseIterable, Identifiable {
     case siliconflowKimi
     case localOllama
     case localMLX
+    case groqOnly
 
     public var id: String {
         "builtin:\(rawValue)"
@@ -31,6 +32,7 @@ public enum BuiltInAPIPreset: String, CaseIterable, Identifiable {
 
     public var name: String {
         switch self {
+        case .groqOnly: return Locale.current.language.languageCode?.identifier == "zh" ? "只用 Groq" : "Groq only"
         case .recommended: return "Recommended"
         case .openAIAllInOne: return "OpenAI all-in-one"
         case .siliconflowKimi: return "SiliconFlow + Kimi"
@@ -41,6 +43,8 @@ public enum BuiltInAPIPreset: String, CaseIterable, Identifiable {
 
     public var summary: String {
         switch self {
+        case .groqOnly:
+            return Locale.current.language.languageCode?.identifier == "zh" ? "Groq 语音识别和润色" : "Groq STT and polish"
         case .recommended:
             return "Groq STT + DeepSeek polish"
         case .openAIAllInOne:
@@ -56,6 +60,11 @@ public enum BuiltInAPIPreset: String, CaseIterable, Identifiable {
 
     public var configuration: SplitAPIConfiguration {
         switch self {
+        case .groqOnly:
+            return SplitAPIConfiguration(
+                stt: APIEndpointConfiguration(provider: .groq, model: APIProvider.groq.defaultSTTModel),
+                polish: APIEndpointConfiguration(provider: .groq, model: APIProvider.groq.defaultPolishModel)
+            )
         case .recommended:
             return .recommended
         case .openAIAllInOne:
@@ -220,5 +229,144 @@ public enum APIPresetStore {
     private static func writeUserPresets(_ presets: [UserAPIPreset], to defaults: UserDefaults) {
         guard let data = try? JSONEncoder().encode(presets) else { return }
         defaults.set(data, forKey: userPresetsKey)
+    }
+}
+
+/// Only non-sensitive navigation and capability flags belong in setup progress.
+public struct VoiceSetup: Equatable {
+    public enum Step: Int, CaseIterable, Codable {
+        case uses, microphone, keys, first, keyboard, practice, remaining
+    }
+
+    public static let plans: [BuiltInAPIPreset] = [.groqOnly, .openAIAllInOne, .recommended, .siliconflowKimi]
+
+    /// Check before migration creates the default endpoints on first launch.
+    public static func isNewInstallation(shared: UserDefaults, legacy: UserDefaults) -> Bool {
+        let saved = [StorageKeys.splitAPISelectedPresetID, StorageKeys.splitAPISTTProvider,
+                     StorageKeys.splitAPIPolishProvider, StorageKeys.splitAPISTTModel, StorageKeys.splitAPIPolishModel,
+                     StorageKeys.splitAPISTTBaseURL, StorageKeys.splitAPIPolishBaseURL]
+        let previous = ["apiProvider", "apiBaseURL", "apiSTTModel", "apiPolishModel", "dualAPI_enabled"]
+        return !shared.bool(forKey: StorageKeys.hasCompletedOnboarding) &&
+            !shared.bool(forKey: StorageKeys.splitAPIMigrationV1Complete) &&
+            saved.allSatisfy { shared.object(forKey: $0) == nil } &&
+            previous.allSatisfy { legacy.object(forKey: $0) == nil }
+    }
+
+    public var microphone = false
+    public var speech = false
+    public var polish = false
+    public var keyboard = false
+    public var fullAccess: Bool?
+    public var raw: Bool { speech && !polish }
+    public var canSpeak: Bool { microphone && speech }
+    public var canPractice: Bool { canSpeak && keyboard && fullAccess != false }
+    public var missing: [Step] {
+        var steps: [Step] = []
+        if !microphone { steps.append(.microphone) }
+        if !speech { steps.append(.keys) }
+        if !keyboard || fullAccess != true { steps.append(.keyboard) }
+        return steps
+    }
+
+    public init() {}
+
+    public mutating func check(_ configuration: SplitAPIConfiguration, available: (APIEndpointConfiguration) -> Bool) {
+        speech = available(configuration.stt)
+        polish = available(configuration.polish)
+    }
+
+    public func next(after step: Step, repairing: Bool = false) -> Step? {
+        for target in Step.allCases where target.rawValue > step.rawValue {
+            switch target {
+            case .first where !canSpeak || repairing: continue
+            case .practice where !canPractice: continue
+            case .remaining: return missing.isEmpty ? nil : .remaining
+            case .microphone, .keys, .keyboard:
+                if repairing && !missing.contains(target) { continue }
+            default: break
+            }
+            return target
+        }
+        return nil
+    }
+
+    public func resume(_ step: Step) -> Step {
+        switch step {
+        case .first, .practice:
+            if !microphone { return .microphone }
+            if !speech { return .keys }
+            if step == .practice && !canPractice { return .keyboard }
+        default: break
+        }
+        return step
+    }
+
+    public func back(from step: Step) -> Step {
+        if step == .keyboard && !canSpeak { return .keys }
+        return Step(rawValue: step.rawValue - 1) ?? .uses
+    }
+}
+
+extension VoiceSetup {
+    /// Short-lived rendezvous between the focused exercise field and direct keyboard recording.
+    public struct Exercise: Codable, Equatable {
+        private static let active = "voiceSetup.active"
+        private static let receipt = "voiceSetup.receipt"
+        private let id: UUID
+        public let raw: Bool
+        private var issued: Date
+
+        public init(raw: Bool) { self.id = UUID(); self.raw = raw; self.issued = Date() }
+
+        public func open(in store: UserDefaults = VowriteStorage.defaults) {
+            store.removeObject(forKey: Self.receipt)
+            store.set(try? JSONEncoder().encode(self), forKey: Self.active)
+        }
+
+        public func renew(in store: UserDefaults = VowriteStorage.defaults) {
+            guard var active = Self.live(in: store), active.id == id else { return }
+            active.issued = Date()
+            store.set(try? JSONEncoder().encode(active), forKey: Self.active)
+        }
+
+        public static func live(in store: UserDefaults = VowriteStorage.defaults, now: Date = Date()) -> Self? {
+            guard let data = store.data(forKey: active), let value = try? JSONDecoder().decode(Self.self, from: data),
+                  (0..<5).contains(now.timeIntervalSince(value.issued)) else { return nil }
+            return value
+        }
+
+        public func close(in store: UserDefaults = VowriteStorage.defaults) {
+            guard let data = store.data(forKey: Self.active),
+                  (try? JSONDecoder().decode(Self.self, from: data))?.id == id else { return }
+            Self.reset(in: store)
+        }
+
+        public static func reset(in store: UserDefaults = VowriteStorage.defaults) {
+            store.removeObject(forKey: Self.active)
+            store.removeObject(forKey: Self.receipt)
+        }
+
+        public func report(_ intent: RecordingMailbox.Intent, text: String, original: String,
+                           in store: UserDefaults = VowriteStorage.defaults) {
+            guard Self.live(in: store)?.id == id, !text.isEmpty else { return }
+            store.set(["id": id.uuidString, "intent": intent.rawValue, "text": text,
+                       "original": raw ? original : ""], forKey: Self.receipt)
+        }
+
+        /// A generated result may still be held by the keyboard. Wait for insertion.
+        public func consume(field: String, before: String, stage: Int,
+                            in store: UserDefaults = VowriteStorage.defaults) -> String? {
+            guard Self.live(in: store)?.id == id, let item = store.dictionary(forKey: Self.receipt) as? [String: String],
+                  item["id"] == id.uuidString, let text = item["text"], !text.isEmpty,
+                  field != before, let range = field.range(of: text, options: .backwards),
+                  field.replacingCharacters(in: range, with: "") == before else { return nil }
+            store.removeObject(forKey: Self.receipt)
+            let wanted: RecordingMailbox.Intent = stage == 0 ? .dictation : .oneShotTranslation
+            guard stage < 2, item["intent"] == wanted.rawValue else { return nil }
+            if raw, let original = item["original"], !original.isEmpty {
+                return field.replacingCharacters(in: range, with: original)
+            }
+            return field
+        }
     }
 }

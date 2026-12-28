@@ -1,5 +1,6 @@
 // swiftlint:disable file_length
 import AVFoundation
+import Combine
 import SwiftUI
 import VowriteKit
 
@@ -52,6 +53,9 @@ enum BGServiceDuration: Int, CaseIterable, Identifiable {
 @MainActor
 // swiftlint:disable:next type_body_length
 final class BackgroundRecordingService: ObservableObject {
+    // Ephemeral signal for the in-app keyboard exercise. No transcript is persisted here.
+    let generated = PassthroughSubject<(RecordingMailbox.Intent, String), Never>()
+    var verbatimExercise = false
     @Published var isActive = false
     @Published var isRecording = false
     @Published var activationError: String?
@@ -488,7 +492,10 @@ final class BackgroundRecordingService: ObservableObject {
 
     private func startRecording(_ request: RecordingRequest) {
         guard latest?.source == request.source, Self.mailbox?.begin(request.source) == true else { return }
-        let session = Session(request: request, context: request.mode.isTranslation ? nil : PromptContext.capture())
+        // Scope the exercise to this foreground request without editing the saved mode.
+        let raw = verbatimExercise && UIApplication.shared.applicationState == .active
+        let request = raw ? RecordingRequest(source: request.source, mode: request.mode, useAI: false) : request
+        let session = Session(request: request, context: raw || request.mode.isTranslation ? nil : PromptContext.capture())
         active = session
         guard request.control(current: latest, recording: true) == .wait else { finish(session, .cancelled); return }
         guard let format = inputFormat, audioEngine?.isRunning == true else {
@@ -637,7 +644,10 @@ final class BackgroundRecordingService: ObservableObject {
         let terminal = owns(session) ? outcome : .cancelled
         if let mailbox = Self.mailbox {
             let published = ledger.publish(terminal, from: session.source, mailbox: mailbox, raw: raw, duration: duration)
-            if case .done? = published { account() }
+            if case let .done(text, _)? = published {
+                generated.send((session.source.intent, text))
+                account()
+            }
         }
 
         guard active?.source == session.source else { return }

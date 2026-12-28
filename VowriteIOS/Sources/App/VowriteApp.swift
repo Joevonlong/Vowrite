@@ -11,6 +11,7 @@ struct VowriteApp: App {
 
     @Environment(\.scenePhase) private var scenePhase
 
+    @AppStorage("voiceSetup.step") private var setupStep = -1
     @State private var selectedTab: Tab = .dashboard
     @State private var pendingDeepLink: String?
     @State private var showActivationOverlay = false
@@ -22,6 +23,7 @@ struct VowriteApp: App {
     init() {
         // 1. Configure shared storage (must be first)
         VowriteStorage.configure(suiteName: VowriteStorage.appGroupID)
+        VoiceSetup.Exercise.reset() // Discard any undelivered exercise left by process termination.
 
         // 2. Migrate old data (UserDefaults.standard -> App Group)
         StorageMigration.runIfNeeded()
@@ -40,7 +42,12 @@ struct VowriteApp: App {
         MiniMaxOAuthPurge.runIfNeeded()
 
         // 6. Run v0.1.x legacy migration (if needed)
+        let freshInstall = VoiceSetup.isNewInstallation(shared: VowriteStorage.defaults, legacy: .standard)
         APIConfigMigration.runIfNeeded()
+        if freshInstall {
+            let plan = BuiltInAPIPreset.groqOnly
+            APIConfig.apply(plan.configuration, presetID: plan.id)
+        }
         APIConfig.migratePresetIDs()
 
         // 7. Repair APIConfig entries corrupted by the pre-fix setters persisting
@@ -60,7 +67,7 @@ struct VowriteApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if hasCompletedOnboarding {
+            if hasCompletedOnboarding && setupStep < 0 {
                 contentView
                     .environmentObject(appState)
                     .modelContainer(appState.modelContainer)
@@ -101,7 +108,9 @@ struct VowriteApp: App {
                         }
                     }
             } else {
-                OnboardingView {
+                OnboardingView(reopening: hasCompletedOnboarding) {
+                    UserDefaults.standard.removeObject(forKey: "voiceSetup.exerciseStage")
+                    setupStep = -1
                     hasCompletedOnboarding = true
                 }
                 .environmentObject(appState)
@@ -245,7 +254,7 @@ struct VowriteApp: App {
         case "settings":
             selectedTab = .settings
         case "setup":
-            hasCompletedOnboarding = false
+            setupStep = VoiceSetup.Step.uses.rawValue
         case "activate":
             // Keyboard extension requested bg service activation
             selectedTab = .dashboard
