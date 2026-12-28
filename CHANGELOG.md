@@ -14,7 +14,7 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 ### Added
 
 - Choose As is, Light, Smooth, or Rewrite for each Mac writing scene. Existing scenes keep their current prompts until you choose a level.
-- **Home** shows daily activity, totals, frequently used words and recent dictations. Counting starts on the date shown, and earlier history stays available for search and word frequency analysis.
+- **Home** shows daily activity with today in the last square, totals, frequently used words and recent dictations. Counting starts on the date shown, and earlier history stays available for search and word frequency analysis.
 - **History** groups dictations by day and lets you search original and polished text or delete several entries at once.
 - **Cancel while processing**: Esc now cancels transcription, polish or translation as well as recording. Vowrite takes over Esc only while it is working and returns it afterwards.
 - If a translation fails, Vowrite pastes nothing by itself and offers two buttons: Retry, and Insert original.
@@ -23,6 +23,7 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 
 ### Changed
 
+- Improved Mac keyboard navigation, microphone status, onboarding, settings and recording overlay clarity.
 - General settings can reopen the first-run guide; the Chinese interface now includes the missing scene names and recording overlay text.
 - **Navigation and setup** now use a redesigned sidebar, menu bar controls and first-run guide. Settings are organized by task, and Dictionary brings vocabulary and replacements together.
 - **Custom services** let you save a key offline, even before you finish entering the URL and model. A rejected key must be corrected before saving.

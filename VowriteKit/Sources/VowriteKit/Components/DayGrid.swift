@@ -46,6 +46,30 @@ struct GridDays {
 
     var monday: Date { adding(-((calendar.component(.weekday, from: start) + 5) % 7), to: start) }
     func week(_ day: Date) -> Int { (calendar.dateComponents([.day], from: monday, to: day).day ?? 0) / 7 }
+
+    // Week zero always contains the start date. Negative weeks are visual padding only.
+    func columns(visible: Int) -> ClosedRange<Int> {
+        let last = week(today)
+        return min(0, last + 1 - visible)...last
+    }
+
+    func rows(in column: Int) -> Int {
+        column == week(today) ? (calendar.component(.weekday, from: today) + 5) % 7 + 1 : 7
+    }
+
+    func trailingWeek(for selection: Date, visible: Int) -> Int {
+        min(week(today), week(selection) + visible - 1)
+    }
+
+    func labelsMonth(at week: Int, in columns: ClosedRange<Int>) -> Bool {
+        guard week < columns.upperBound else { return false }
+        let date = adding(week * 7, to: monday)
+        if week == columns.lowerBound {
+            return calendar.isDate(date, equalTo: adding(14, to: date), toGranularity: .month)
+        }
+        return calendar.component(.day, from: date) <= 7
+    }
+
     var months: [Date] {
         let first = calendar.dateInterval(of: .month, for: start)!.start
         let n = calendar.dateComponents([.month], from: first, to: today).month ?? 0
@@ -68,6 +92,7 @@ enum MacGrid {
 public struct DayGrid: View {
     #if os(macOS)
     @FocusState private var gridFocused: Bool
+    @State private var hoveredMonth: Date?
     #endif
     private let stats: StatsSnapshot
     private let hasHistory: Bool
@@ -222,7 +247,7 @@ public struct DayGrid: View {
 
     private func months(_ days: GridDays, _ day: Date) -> some View {
         NavigationStack {
-            List(days.months, id: \.self) { month in
+            let rows = ForEach(days.months, id: \.self) { month in
                 Button {
                     let target = days.selection(for: month)
                     picked = target == days.today ? nil : target
@@ -240,7 +265,19 @@ public struct DayGrid: View {
                         }
                     }.frame(minHeight: 44).contentShape(Rectangle())
                 }
-            }.navigationTitle(interfaceText("看哪个月", "Choose a month"))
+                #if os(macOS)
+                .background(hoveredMonth == month ? Color.accentColor.opacity(0.12) : .clear).onHover { hoveredMonth = $0 ? month : nil }
+                #endif
+            }
+            #if os(macOS)
+            let list = ScrollViewReader { reader in
+                ScrollView { VStack(spacing: 0) { rows }.padding(.horizontal).buttonStyle(.plain) }.frame(width: 320, height: 270)
+                    .onAppear { reader.scrollTo(days.calendar.dateInterval(of: .month, for: day)?.start ?? day, anchor: .center) }
+            }
+            #else
+            let list = List { rows }
+            #endif
+            list.navigationTitle(interfaceText("看哪个月", "Choose a month"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(interfaceText("关闭", "Close")) { choosing = false }
@@ -276,6 +313,25 @@ public struct DayGrid: View {
         }.font(.caption).accessibilityHidden(true)
     }
 
+    @ViewBuilder private func monthLabel(_ days: GridDays, _ week: Int, _ columns: ClosedRange<Int>,
+                                         _ monday: Date, _ side: CGFloat, _ visible: Int) -> some View {
+        let regular = days.labelsMonth(at: week, in: columns)
+        let leading = days.labelsMonth(at: week, in: week...columns.upperBound)
+        if regular || leading {
+            let span = min(3, columns.upperBound - week + 1)
+            ViewThatFits(in: .horizontal) {
+                Text(monday.formatted(Self.dateStyle.month(.abbreviated))).fixedSize()
+                    .visualEffect { text, geometry in
+                        let rect = geometry.frame(in: .scrollView(axis: .horizontal))
+                        let fits = rect.minX >= -0.5 && rect.maxX <= CGFloat(visible) * side + 0.5
+                        let show = rect.minX < side - 0.5 ? leading : regular
+                        return text.opacity(fits && show ? 1 : 0)
+                    }
+                Color.clear
+            }.frame(width: side * CGFloat(span), alignment: .leading)
+        }
+    }
+
     private func grid(_ days: GridDays, _ day: Date) -> some View {
         let scale = DayScale(stats.days(in: StatsSnapshot.day(days.start)...StatsSnapshot.day(days.today)).values.map(\.words))
         #if !os(macOS)
@@ -289,7 +345,7 @@ public struct DayGrid: View {
             #else
             let side = proxy.size.width / CGFloat(visible + 1)
             #endif
-            let count = max(visible, days.week(days.today) + 1)
+            let columns = days.columns(visible: visible)
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     Color.clear.frame(width: side, height: side)
@@ -299,20 +355,15 @@ public struct DayGrid: View {
                 }
                 ScrollViewReader { reader in
                     ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: 0) {
-                            ForEach(0..<count, id: \.self) { week in
+                        LazyHStack(alignment: .top, spacing: 0) {
+                            ForEach(columns, id: \.self) { week in
                                 let monday = days.adding(week * 7, to: days.monday)
                                 VStack(spacing: 0) {
                                     Color.clear.frame(width: side, height: side)
                                         .overlay(alignment: .leading) {
-                                            let first = max(monday, days.start)
-                                            if week == 0 || (week < count - 1 && days.calendar.component(.day, from: monday) <= 7
-                                                && !days.calendar.isDate(first, equalTo: days.start, toGranularity: .month)) {
-                                                Text(first.formatted(Self.dateStyle.month(.abbreviated))).fixedSize()
-                                                    .padding(.leading, week == 1 ? S.md : 0)
-                                            }
+                                            monthLabel(days, week, columns, monday, side, visible)
                                         }
-                                    ForEach(0..<7, id: \.self) { row in
+                                    ForEach(0..<days.rows(in: week), id: \.self) { row in
                                         tile(days.adding(row, to: monday), days, day, scale)
                                             .frame(width: side, height: side)
                                     }
@@ -323,16 +374,23 @@ public struct DayGrid: View {
                     .defaultScrollAnchor(.trailing)
                     #if os(macOS)
                     .frame(width: CGFloat(visible) * side)
-                    .onChange(of: [visible, count, days.week(day), StatsSnapshot.day(day), StatsSnapshot.day(days.today)], initial: true) { _, _ in
-                        // Keep today in view whenever it fits alongside the selection.
-                        let last = min(count - 1, days.week(day) + visible - 1)
+                    #endif
+                    .onChange(of: day) { _, selection in
+                        if selection == days.today {
+                            reader.scrollTo(columns.upperBound, anchor: .trailing)
+                        } else {
+                            reader.scrollTo(days.week(selection))
+                        }
+                    }
+                    .onChange(of: [visible, StatsSnapshot.day(days.today)], initial: true) { _, _ in
+                        let last = days.trailingWeek(for: day, visible: visible)
                         reader.scrollTo(last, anchor: .trailing)
                     }
-                    #else
-                    .onChange(of: day) { _, target in reader.scrollTo(days.week(target)) }
-                    .onChange(of: count) { _, _ in reader.scrollTo(days.week(day)) }
-                    #endif
                 }
+                #if os(iOS)
+                // A fold or type-size change invalidates the lazy stack’s cached column widths.
+                .id(side)
+                #endif
             }
         }
         #if os(macOS)
@@ -345,9 +403,9 @@ public struct DayGrid: View {
 
     @ViewBuilder private func tile(_ date: Date, _ days: GridDays, _ day: Date, _ scale: DayScale) -> some View {
         let shape = RoundedRectangle(cornerRadius: VW.DayTile.radius)
-        if date < days.start { Color.clear }
-        else if date > days.today {
-            shape.strokeBorder(C.Border.standard, style: StrokeStyle(dash: [S.xxs])).padding(S.xxs)
+        if date < days.start {
+            shape.fill(VW.DayTile.color(0, scheme)).padding(S.xxs)
+                .allowsHitTesting(false).accessibilityHidden(true)
         } else {
             let count = stats.day(StatsSnapshot.day(date)).words
             let level = scale.level(count)

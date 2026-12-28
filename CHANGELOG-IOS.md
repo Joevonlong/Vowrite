@@ -18,7 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com).
 ### Changed
 
 - On an unfolded iPhone Duo in landscape, History and Settings show the list and details side by side, and Dictionary shows words alongside replacements.
-- **Home** shows one square per day, all-time totals, words you say often and recent dictations. Totals count new dictations from the date shown, while older entries stay in History and contribute to word frequency.
+- **Home** shows one square per day with today in the last square, all-time totals, words you say often and recent dictations. Totals count new dictations from the date shown, while older entries stay in History and contribute to word frequency.
 - **History** groups entries by day. Open a day from Home, search original and polished text, or select several entries to delete together.
 - **Settings** now has separate pages for writing scenes, writing preferences, languages, voice service, and keyboard permissions. Check microphone and Full Access status and try the keyboard in place.
 - **Models and keys** opens a sheet to check and save a key, and you can test both speech recognition and polish. Custom service addresses must use HTTPS.
