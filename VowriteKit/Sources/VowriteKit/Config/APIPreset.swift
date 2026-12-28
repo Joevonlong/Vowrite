@@ -1,5 +1,7 @@
 import Foundation
 
+private let prefersChineseLanguage = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+
 public struct UserAPIPreset: Codable, Identifiable, Equatable {
     public let id: UUID
     public var name: String
@@ -32,7 +34,7 @@ public enum BuiltInAPIPreset: String, CaseIterable, Identifiable {
 
     public var name: String {
         switch self {
-        case .groqOnly: return Locale.current.language.languageCode?.identifier == "zh" ? "只用 Groq" : "Groq only"
+        case .groqOnly: return prefersChineseLanguage ? "只用 Groq" : "Groq only"
         case .recommended: return "Recommended"
         case .openAIAllInOne: return "OpenAI all-in-one"
         case .siliconflowKimi: return "SiliconFlow + Kimi"
@@ -44,7 +46,7 @@ public enum BuiltInAPIPreset: String, CaseIterable, Identifiable {
     public var summary: String {
         switch self {
         case .groqOnly:
-            return Locale.current.language.languageCode?.identifier == "zh" ? "Groq 语音识别和润色" : "Groq STT and polish"
+            return prefersChineseLanguage ? "Groq 语音识别和润色" : "Groq STT and polish"
         case .recommended:
             return "Groq STT + DeepSeek polish"
         case .openAIAllInOne:

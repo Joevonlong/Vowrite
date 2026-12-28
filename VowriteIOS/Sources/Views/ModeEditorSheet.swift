@@ -103,6 +103,11 @@ struct ModeEditorSheet: View {
                                 dismiss()
                             }
                             Button(sceneCopy("取消", "Cancel"), role: .cancel) {}
+                        } message: {
+                            if reset {
+                                Text(sceneCopy("名称、要求和改动程度都会还原",
+                                               "Name, instructions and level go back to the default."))
+                            }
                         }
                 }
             }
@@ -137,16 +142,21 @@ struct ModeEditorSheet: View {
     }
 
     @ViewBuilder private func heading(_ title: String, _ count: Int, _ limit: Int) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Text("\(count)/\(limit)").monospacedDigit()
-                .foregroundStyle(count > limit ? VW.Colors.Status.error : VW.Colors.Text.secondary)
-        }.textCase(nil)
-        if count > limit {
-            Text(sceneCopy("请缩短到 \(limit) 字以内才能保存", "Shorten to \(limit) characters to save."))
-                .foregroundStyle(VW.Colors.Status.error).textCase(nil)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text("\(count)/\(limit)").monospacedDigit()
+                    .foregroundStyle(count > limit ? VW.Colors.Status.error : VW.Colors.Text.secondary)
+            }
+            if count > limit {
+                Text(sceneCopy("请缩短到 \(limit) 字以内才能保存", "Shorten to \(limit) characters to save."))
+                    .foregroundStyle(VW.Colors.Status.error)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .textCase(nil)
+        .accessibilityElement(children: .combine)
     }
 
     private func save() {

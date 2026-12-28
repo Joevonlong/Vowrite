@@ -5,7 +5,7 @@ import VowriteKit
 private typealias Step = VoiceSetup.Step
 
 private func copyForSetup(_ zh: String, _ en: String) -> String {
-    Locale.current.language.languageCode?.identifier == "zh" ? zh : en
+    sceneChinese ? zh : en
 }
 
 private enum Ink {
@@ -242,7 +242,7 @@ struct OnboardingView: View {
                     .offset(y: slide && animate ? -28 : icon == "pencil" ? 6 : 20)
                     .animation(reduced ? nil : .easeInOut(duration: 1.3).repeatForever(), value: animate)
             }.frame(width: 76, height: 88).accessibilityHidden(true)
-            Text(label).font(.headline)
+            Text(label).font(.headline).fixedSize(horizontal: false, vertical: true)
             Spacer()
         }.padding(12).background(Ink.panel, in: RoundedRectangle(cornerRadius: 20))
     }
@@ -373,6 +373,8 @@ struct OnboardingView: View {
                         validate(provider, candidate: key)
                     } label: {
                         Label(copyForSetup("粘贴密钥", "Paste key"), systemImage: "doc.on.clipboard")
+                            .fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.center)
                     }.buttonStyle(.bordered)
                 }
                 if saved {
