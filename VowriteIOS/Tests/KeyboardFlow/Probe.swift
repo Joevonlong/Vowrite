@@ -179,6 +179,31 @@ import Network
         XCTAssertEqual(a.textFields.firstMatch.value as? String, "Dictated")
     }
 
+    func testQuickTranslationAndRetryApp() { quickTranslationAndRetry(false) }
+    func testQuickTranslationAndRetryKeyboard() { quickTranslationAndRetry(true) }
+
+    private func quickTranslationAndRetry(_ direct: Bool) {
+        enter(direct, flags: ["rejectOnce"])
+        let route = direct ? "direct" : "app"
+        let start = mic.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -80)),
+                    withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(a.staticTexts[route + "-open"].waitForExistence(timeout: 3))
+        XCTAssertTrue(finish.waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 0.8)
+        finish.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let retry = a.buttons["Retry"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 4))
+        XCTAssertTrue(a.staticTexts[route + "-closed"].exists)
+        XCTAssertEqual(a.textFields.firstMatch.value as? String, "Input")
+        retry.tap()
+        let inserted = expectation(for: NSPredicate(format: "value == %@", "Translated"),
+                                   evaluatedWith: a.textFields.firstMatch)
+        wait(for: [inserted], timeout: 4)
+        XCTAssertTrue(a.staticTexts[route + "-closed"].exists)
+        XCTAssertTrue(mic.exists)
+    }
+
     func testPreparingApp() { preparing(false) }
     func testPreparingKeyboard() { preparing(true) }
 

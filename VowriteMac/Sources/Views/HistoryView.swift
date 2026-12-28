@@ -194,9 +194,10 @@ struct HistoryPageView: View {
         return VStack(alignment: .leading) {
             if day < start && app.stats.startDay != nil {
                 Text(interfaceText("升级前的记录，不计入统计。", "Before the update. Excluded from statistics."))
+                    .font(.footnote.weight(.regular)).padding(.bottom, S.sm)
             }
             HStack {
-                Text(Calendar.current.isDateInToday(row.date) ? interfaceText("今天", "Today") : DayGrid.startLabel(day)).bold()
+                Text(Calendar.current.isDateInToday(row.date) ? interfaceText("今天", "Today") : row.dayTitle).bold()
                 Spacer()
                 Text(summary)
             }

@@ -9,6 +9,13 @@ public struct HistoryEntry: Identifiable, Sendable {
     public let text, raw: String
     public let duration: TimeInterval
     public let translation: Bool
+    public var dayTitle: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: interfaceText("zh_CN", "en_US"))
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.dateFormat = interfaceText("M 月 d 日，EEE", "EEE, MMM d")
+        return formatter.string(from: date)
+    }
     public init(_ record: DictationRecord) {
         id = record.id
         date = record.createdAt

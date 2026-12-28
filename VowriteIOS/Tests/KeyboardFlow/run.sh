@@ -1,6 +1,7 @@
 #!/bin/bash
 # bash VowriteIOS/Tests/KeyboardFlow/run.sh [commit] from the repository root.
 # Requires XcodeGen and iOS 27.2. Set DUO=1 for the dedicated Duo runtime.
+# UPGRADE_DAY=1 runs just setup and the day-of-upgrade history regression.
 # This builds only for a new simulator. Never install this fixture on a device.
 set -euo pipefail
 test -d VowriteKeyboard
@@ -9,13 +10,32 @@ here="$PWD/VowriteIOS/Tests/KeyboardFlow"
 work=$(mktemp -d)
 id=""
 cleanup() {
-    if [[ -n "$id" ]]; then xcrun simctl delete "$id"; fi
+    if [[ -n "$id" ]]; then
+        xcrun simctl shutdown "$id" || true
+        xcrun simctl delete "$id"
+    fi
     rm -rf "$work"
 }
 trap cleanup EXIT
 mkdir "$work/src"
 git archive "${1:-HEAD}" VowriteIOS VowriteKeyboard VowriteKit | tar -xf - -C "$work/src"
 cp "$here"/{project.yml,Probe.swift} "$work/"
+if [[ ${UPGRADE_DAY:-0} == 1 ]]; then
+    mkdir "$work/legacy"
+    git archive 24db359 VowriteIOS VowriteKeyboard VowriteKit | tar -xf - -C "$work/legacy"
+    cat "$here/UpgradeDay.swift" >> "$work/Probe.swift"
+    # Add only fixture input to the legacy app, using its own SwiftData schema and store.
+    sed -i '' '/_appState = StateObject(wrappedValue: AppState())/c\
+        let state = AppState()\
+        _appState = StateObject(wrappedValue: state)\
+        let context = state.modelContainer.mainContext\
+        for text in ["The ferry is blue.", "The pier is quiet.", "The tide is low."] {\
+            context.insert(DictationRecord(rawTranscript: text, polishedText: text, duration: 5, detectedLanguage: "en"))\
+        }\
+        try! context.save()\
+        VowriteStorage.defaults.set(true, forKey: "hasCompletedOnboarding")
+' "$work/legacy/VowriteIOS/Sources/App/VowriteApp.swift"
+fi
 cd "$work"
 # Only replace audio devices and external services in the disposable copy.
 cd src
@@ -32,6 +52,7 @@ sed -i '' '/if hasCompletedOnboarding && setupStep < 0 {/c\
                     VowriteStorage.defaults.set(CommandLine.arguments.contains("silent"), forKey: "silent")\
                     VowriteStorage.defaults.set(CommandLine.arguments.contains("unsure"), forKey: "unsure")\
                     VowriteStorage.defaults.set(CommandLine.arguments.contains("external"), forKey: "external")\
+                    VowriteStorage.defaults.set(CommandLine.arguments.contains("rejectOnce"), forKey: "rejectOnce")\
                     if CommandLine.arguments.contains("direct") { BackgroundRecordingIPC.shared.serviceActive = false }\
                     else { appState.backgroundService.activate() }\
                 }\
@@ -73,6 +94,10 @@ sed -i '' '/func isConfigured(warmUp:/,/^    }/c\
     @MainActor func isConfigured(warmUp: () -> Void = {}) -> Bool { true }
 ' $svc/RecordingDelivery.swift
 sed -i '' '/let config = ModeConfig(from: mode)/,/^    }/c\
+        if VowriteStorage.defaults.bool(forKey: "rejectOnce") {\
+            VowriteStorage.defaults.set(false, forKey: "rejectOnce")\
+            return (.failure(RecordingRetry.providerFailure), "")\
+        }\
         return (mode.isTranslation ? .translated("Translated") : .transcript("Dictated"), "Dictated")\
     }
 ' $svc/DirectRecording.swift
@@ -107,8 +132,25 @@ if [[ ${DUO:-0} == 1 ]]; then device=iPhone-Duo; runtime=iOS-27-2-iPhone19-4; fi
 id=$(xcrun simctl create StopFlow "com.apple.CoreSimulator.SimDeviceType.$device" "com.apple.CoreSimulator.SimRuntime.$runtime")
 if [[ -n ${SIM_LITE:-} ]]; then python3 "$SIM_LITE" on "$id"; fi
 args=(-project Walk.xcodeproj -scheme Walk -derivedDataPath dd -jobs 4 -destination "platform=iOS Simulator,id=$id" -parallel-testing-enabled NO)
+if [[ ${UPGRADE_DAY:-0} == 1 ]]; then
+    xcodebuild -project legacy/VowriteIOS/VowriteIOS.xcodeproj -scheme VowriteIOS -configuration Debug \
+        -destination "platform=iOS Simulator,id=$id" -derivedDataPath baseline -jobs 4 -skipPackageUpdates build
+fi
 xcodebuild "${args[@]}" build-for-testing
 uptime | tee /dev/stderr | awk '{exit !($(NF-2)+0 <= 30)}' || { echo "High load, retry later"; exit 1; }
-xcrun simctl bootstatus "$id" -b
+if [[ -n ${DUO_POSE:-} ]]; then
+    # bootstatus can finish before the Duo is ready to accept hinge events.
+    bash "${DUO_TOOL:?Set DUO_TOOL to duo.sh}" boot "$id"
+    bash "$DUO_TOOL" pose "$id" "$DUO_POSE" || bash "$DUO_TOOL" pose "$id" "$DUO_POSE"
+else
+    xcrun simctl bootstatus "$id" -b
+fi
 xcrun simctl ui "$id" appearance dark
+if [[ ${UPGRADE_DAY:-0} == 1 ]]; then
+    xcrun simctl install "$id" baseline/Build/Products/Debug-iphonesimulator/VowriteIOS.app
+    xcrun simctl launch "$id" com.vowrite.ios
+    sleep 7
+    xcrun simctl terminate "$id" com.vowrite.ios
+    args+=(-only-testing:Probe/Probe/testAdd -only-testing:Probe/Probe/testUpgradeDay)
+fi
 xcodebuild "${args[@]}" test-without-building

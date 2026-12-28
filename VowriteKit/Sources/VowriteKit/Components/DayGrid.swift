@@ -248,6 +248,7 @@ public struct DayGrid: View {
             }
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            .presentationBackground(Color(uiColor: .systemGroupedBackground))
             .presentationDetents(size.isAccessibilitySize ? [.large] : [.medium, .large])
             #endif
         }

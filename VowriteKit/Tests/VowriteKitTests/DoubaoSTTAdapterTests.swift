@@ -207,6 +207,21 @@ final class DoubaoSTTAdapterTests: XCTestCase {
         XCTAssertEqual(options["enable_auto_lang"] as? Bool, true)
     }
 
+    func testRejectedKeyCannotBeSavedAsUnchecked() async {
+        let config = APIEndpointConfiguration(provider: .doubaoSpeech, model: "volc.bigasr.auc_turbo")
+        for status in [401, 403] {
+            DoubaoURLProtocol.statusCode = status
+            do {
+                try await APIConnectionTester.testSTTConnection(
+                    configuration: config, apiKeyOverride: "invalid-test-key", session: session())
+                XCTFail("Expected rejection")
+            } catch {
+                XCTAssertFalse(canKeepUncheckedKey(after: error))
+                XCTAssertEqual(checkMessage(error), interfaceText("密钥无效，请重新复制", "Invalid key. Copy it again."))
+            }
+        }
+    }
+
     func testMissingResultAndSafeProviderFailuresDoNotBecomeEmptyTranscript() async throws {
         DoubaoURLProtocol.responseData = Data(#"{"result":{}}"#.utf8)
         let malformed = try m4aFile()

@@ -141,7 +141,7 @@ struct OverviewPageView: View {
 
     private var lifetime: some View {
         let total = app.stats.total
-        let saved = DayGrid.duration(max(0, (Double(total.words) / 40 - total.seconds / 60).rounded() * 60))
+        let minutesSaved = (Double(total.words) / 40 - total.seconds / 60).rounded()
         let speed = total.seconds > 0 ? (Double(total.words) * 60 / total.seconds).rounded() : 0
         return VStack(alignment: .leading, spacing: S.xxl) {
             VStack(alignment: .leading, spacing: S.xl) {
@@ -152,8 +152,11 @@ struct OverviewPageView: View {
                     metric(interfaceText("平均每分钟字数", "Words per minute"), speed.formatted())
                 }
                 Divider()
-                Text(interfaceText("比打字省下约 \(saved)，按每分钟打 40 字估算",
-                                   "About \(saved) saved, compared with typing 40 words a minute"))
+                if minutesSaved > 0 {
+                    let saved = DayGrid.duration(minutesSaved * 60)
+                    Text(interfaceText("比打字省下约 \(saved)，按每分钟打 40 字估算",
+                                       "About \(saved) saved, compared with typing 40 words a minute"))
+                }
                 if let key = app.stats.startDay {
                     let date = DayGrid.startLabel(key)
                     Text(interfaceText("从 \(date)开始计", "Counted since \(date)"))

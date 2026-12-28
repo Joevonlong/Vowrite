@@ -1,64 +1,6 @@
 import SwiftUI
 import SwiftData
 import VowriteKit
-enum HistoryTarget: Equatable { case day(Int), search(String), entry(UUID), all }
-// Keep SwiftData objects in their own context. Only immutable rows cross to the UI.
-struct HistoryEntry: Identifiable, Sendable {
-    let id: UUID
-    let date: Date
-    let day: Int
-    let text, raw: String
-    let duration: TimeInterval
-    let translation: Bool
-    init(_ record: DictationRecord) {
-        id = record.id
-        date = record.createdAt
-        day = StatsSnapshot.day(date)
-        text = record.polishedText
-        raw = record.rawTranscript
-        duration = record.duration
-        translation = record.wasTranslation == true
-    }
-}
-struct HistoryFilter: Equatable {
-    var day: Int?
-    var query = ""
-    var revision = 0
-    nonisolated func load(_ container: ModelContainer) async throws -> [[HistoryEntry]] {
-        if !query.isEmpty { try await Task.sleep(for: .milliseconds(200)) }
-        let context = ModelContext(container)
-        let request = FetchDescriptor<DictationRecord>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
-        var groups = [[HistoryEntry]]()
-        try context.enumerate(request) { record in
-            try Task.checkCancellation()
-            if !query.isEmpty && !record.rawTranscript.localizedStandardContains(query)
-                && !record.polishedText.localizedStandardContains(query) { return }
-            let entry = HistoryEntry(record)
-            if let day, entry.day != day { return }
-            if groups.last?.first?.day != entry.day { groups.append([]) }
-            groups[groups.count - 1].append(entry)
-        }
-        return groups
-    }
-    static let deletionKey = "historyDeletedCounts"
-    static func remove(_ pending: Set<UUID>, visible: Set<UUID>, container: ModelContainer,
-                       start: Int?, defaults: UserDefaults = .standard) throws -> Bool {
-        guard !pending.isEmpty, pending.isSubset(of: visible) else { return false }
-        let context = ModelContext(container)
-        let ids = Array(pending)
-        let matches = try context.fetch(FetchDescriptor<DictationRecord>(predicate: #Predicate { ids.contains($0.id) }))
-        guard matches.count == ids.count else { return false }
-        var counts = defaults.dictionary(forKey: deletionKey) as? [String: Int] ?? [:]
-        for record in matches {
-            let day = StatsSnapshot.day(record.createdAt)
-            if let start, day > start { counts[String(day), default: 0] += 1 }
-            context.delete(record)
-        }
-        try context.save()
-        defaults.set(counts, forKey: deletionKey)
-        return true
-    }
-}
 struct HistoryView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.modelContext) private var context
@@ -85,7 +27,6 @@ struct HistoryView: View {
                                         "History can’t be saved right now. New dictations won’t be kept. Reopen the app."),
                           systemImage: "exclamationmark.triangle.fill").foregroundStyle(VW.Colors.Status.warning)
                 }
-                failureNotice
                 if !visible.isEmpty || filter.day != nil || !filter.query.isEmpty || selecting || loaded?.query.isEmpty == false {
                     HistorySearch(text: $filter.query, hint: interfaceText("搜原文和整理后的文字", "Search original and polished text"))
                         .listRowBackground(VW.Colors.Surface.panel)
@@ -97,7 +38,7 @@ struct HistoryView: View {
                             .listRowBackground(VW.Colors.Surface.panel)
                     }
                 }
-                if groups.isEmpty && loaded == filter { empty }
+                if groups.isEmpty && loaded == filter { Section { empty } }
                 let firstOld = groups.first { ($0.first?.day ?? Int.max) < (app.stats.startDay ?? Int.max) }?.first?.day
                 ForEach(groups, id: \.first?.day) { rows in
                     if let first = rows.first {
@@ -118,6 +59,7 @@ struct HistoryView: View {
                     }
                 }
             }
+            .safeAreaInset(edge: .top) { failureNotice }
             .scrollContentBackground(.hidden).background(VW.Colors.Surface.canvas)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle(interfaceText("历史", "History"))
@@ -228,9 +170,11 @@ struct HistoryView: View {
         return VStack(alignment: .leading, spacing: VW.Spacing.md) {
             if filter.query.isEmpty, firstOld, app.stats.startDay != nil {
                 Text(interfaceText("下面是升级前的记录，不计入统计。", "From before the update. Not included in your statistics."))
+                    .font(.footnote.weight(.regular)).padding(.bottom, VW.Spacing.sm)
             }
             (size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())) {
-                Text(Calendar.current.isDateInToday(row.date) ? interfaceText("今天", "Today") : Calendar.current.isDateInYesterday(row.date) ? interfaceText("昨天", "Yesterday") : dateLabel(day)).fontWeight(.semibold)
+                Text(Calendar.current.isDateInToday(row.date) ? interfaceText("今天", "Today") : Calendar.current.isDateInYesterday(row.date) ? interfaceText("昨天", "Yesterday") : row.dayTitle).fontWeight(.semibold)
+                    .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                 if !size.isAccessibilitySize { Spacer() }
                 Text(summary)
             }

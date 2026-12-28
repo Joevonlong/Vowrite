@@ -31,13 +31,13 @@ public struct WarningBanner: View {
         layout {
             HStack(alignment: .firstTextBaseline) {
                 Image(systemName: "exclamationmark.triangle")
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .foregroundStyle(VW.Colors.Status.warning).accessibilityHidden(true)
                 Text(displayMessage).accessibilityLabel(message).frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Button(action: action) {
-                Text(title).fontWeight(.medium).fixedSize()
+                Text(title).fontWeight(.medium).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: !size.isAccessibilitySize, vertical: true)
                     .padding(.horizontal, VW.Spacing.md).padding(.vertical, VW.Spacing.xs)
                     .frame(minWidth: 44, minHeight: 44)
                     .background(VW.Colors.Surface.panel, in: Capsule())
