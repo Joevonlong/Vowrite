@@ -64,7 +64,7 @@ extension Mode {
 
     public var usesFactoryPrompt: Bool {
         guard let scene = writingScene else { return false }
-        return systemPrompt == scene.prompt
+        return systemPrompt == scene.prompt || (scene == .x && !isTranslation && systemPrompt.utf8.elementsEqual(WritingScene.originalXPrompt.utf8))
     }
 
     public var editableInstructions: String { usesFactoryPrompt ? userPrompt : systemPrompt }

@@ -66,6 +66,12 @@ final class KeyboardState: ObservableObject {
     private var target: RecordingTarget?
     private var identifierMoved = false
     private var held: HeldResult?
+    private var resultRoute = (isX: false, translating: false)
+    // Survives controller replacement in this process only. Never retain the old field.
+    private static var remainder: XThreadRemainder?
+    private static var lastThreadTap: ContinuousClock.Instant?
+    var acceptsThreadTap: Bool { XThreadRemainder.acceptsTap(after: Self.lastThreadTap) }
+    var thread: XThreadRemainder? { Self.remainder }
     private var micStart = KeyboardMicStart.idle
     private var release = KeyboardMicStart.Release()
     private var releaseStart = ContinuousClock.now
@@ -164,7 +170,7 @@ final class KeyboardState: ObservableObject {
         let sttConfig = APIConfig.stt
         isConfigured = sttConfig.provider.hasSTTSupport && (!sttConfig.requiresAPIKey || sttConfig.hasKey)
 
-        if !isConfigured {
+        if !isConfigured && thread == nil {
             viewState = .noAPIKey
             return
         }
@@ -172,7 +178,7 @@ final class KeyboardState: ObservableObject {
         if appearing { directFailed = false }
         needsActivation = !ipc.isServiceAlive && !directAvailable
         if appearing { _ = RecordingStop.takeRecent(in: VowriteStorage.defaults) }
-        viewState = .idle
+        viewState = thread == nil ? .idle : .awaitingInsert
     }
 
     func dismissStop() {
@@ -280,7 +286,7 @@ final class KeyboardState: ObservableObject {
     func startAgain() { start(lastRoute) }
 
     private func start(_ route: Pencil.Route, allowDirectRetry: Bool = true) {
-        guard stage == .ready else { return }
+        guard stage == .ready, thread == nil, acceptsThreadTap else { return }
         let tappedAt = ContinuousClock.now
         if let owner = Self.owner, owner !== self { owner.interrupt(.replaced) }
         // Never replay a tap later: the keyboard or input target may have changed.
@@ -309,6 +315,7 @@ final class KeyboardState: ObservableObject {
         ) else { viewState = .error("Translate mode not configured"); return }
         Self.owner = self
         request = attempt
+        resultRoute = (attempt.mode.writingScene == .x, attempt.mode.isTranslation || attempt.source.intent != .dictation)
         target = field
         identifierMoved = false
         if !alive { startDirect(attempt, in: controller.view); return }
@@ -427,16 +434,47 @@ final class KeyboardState: ObservableObject {
 
     // MARK: - Held result
 
+    // Called only inside the original claim/receipt path. History still gets the full text.
+    private func insertFirst(_ text: String, into proxy: UITextDocumentProxy) {
+        let posts = XPosts.split(text, isBuiltinX: resultRoute.isX, translating: resultRoute.translating)
+        Self.remainder = XThreadRemainder(afterFirst: posts)
+        proxy.insertText(posts[0])
+    }
+
+    private func afterInsertion(_ warning: String?) -> ViewState {
+        guard thread != nil else { return warning.map(ViewState.warning) ?? .idle }
+        Self.remainder?.usedOriginal = warning != nil
+        return .awaitingInsert
+    }
+
+    func insertNext(after inserted: Int, combine: Bool = false) {
+        guard acceptsThreadTap, var queue = thread, queue.inserted == inserted, viewState == .awaitingInsert,
+              let controller = inputViewController, controller.hasFullAccess else { return }
+        let proxy = controller.textDocumentProxy
+        var output = ""
+        queue.insert(combine: combine) { output = $0 }
+        Self.lastThreadTap = .now
+        Self.remainder = queue.finished ? nil : queue
+        viewState = queue.finished ? (isConfigured ? .idle : .noAPIKey) : .awaitingInsert
+        proxy.insertText(output)
+    }
+
+    func discardThread() {
+        guard acceptsThreadTap, thread != nil else { return }
+        Self.remainder = nil
+        viewState = isConfigured ? .idle : .noAPIKey
+    }
+
     /// The user confirmed the current field. Works once.
     func insertHeld() {
         guard let held, let keyboard = Self.mailbox, let proxy = inputViewController?.textDocumentProxy,
-              held.insert(keyboard: keyboard, into: { proxy.insertText($0) }) else {
+              held.insert(keyboard: keyboard, into: { insertFirst($0, into: proxy) }) else {
             discardHeld(.resultExpired)
             return
         }
         self.held = nil
         ipc.sendCommand(.stop) // Wake the service to book the receipt.
-        viewState = held.warning.map(ViewState.warning) ?? .idle
+        viewState = afterInsertion(held.warning)
     }
 
     /// Nothing is inserted or booked. Without a reason, the user asked for it.
@@ -554,7 +592,7 @@ final class KeyboardState: ObservableObject {
         let result = request.poll(keyboard: keyboard, targetMatches: true, hold: unsure) {
             // The host may report this insert synchronously, which is not a field change.
             target = nil
-            proxy.insertText($0)
+            insertFirst($0, into: proxy)
         }
         guard self.request?.source == request.source else { return }
         if isPreparing {
@@ -594,7 +632,7 @@ final class KeyboardState: ObservableObject {
         switch result {
         case .done(let text, let warning):
             if unsure { held = HeldResult(source: request.source, text: text, warning: warning) }
-            finish(unsure ? .awaitingInsert : warning.map(ViewState.warning) ?? .idle)
+            finish(unsure ? .awaitingInsert : afterInsertion(warning))
         case .error(let message):
             finish(.error(message))
         case .cancelled:
@@ -651,9 +689,9 @@ final class KeyboardState: ObservableObject {
             }
             // The host may report this insert synchronously, which is not a field change.
             target = nil
-            let inserted = ready.insert(keyboard: keyboard) { proxy.insertText($0) }
+            let inserted = ready.insert(keyboard: keyboard) { insertFirst($0, into: proxy) }
             guard self.request?.source == request.source else { return }
-            if inserted { finish(warning.map(ViewState.warning) ?? .idle) } else { interrupt(.superseded) }
+            if inserted { finish(afterInsertion(warning)) } else { interrupt(.superseded) }
         case .error(let message):
             finish(.error(message), cancel: true)
         case .cancelled, .recording:

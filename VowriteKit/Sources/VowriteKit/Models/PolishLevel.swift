@@ -130,12 +130,18 @@ extension Mode {
         if store.object(forKey: StorageKeys.polishLevel) == nil {
             PolishLevel.read(from: store).save(to: store)
         }
-        guard !store.bool(forKey: StorageKeys.scenesMigrated) else { return }
+        let migrated = store.bool(forKey: StorageKeys.scenesMigrated)
         if let data = store.data(forKey: StorageKeys.vowriteModes) {
             guard var modes = try? JSONDecoder().decode([Mode].self, from: data) else { return }
+            var changed = false
             for i in modes.indices {
                 let mode = modes[i]
-                guard mode.isBuiltin, !mode.isTranslation,
+                if mode.writingScene == .x, !mode.isTranslation,
+                   mode.systemPrompt.utf8.elementsEqual(WritingScene.originalXPrompt.utf8) {
+                    modes[i].systemPrompt = WritingScene.x.prompt
+                    changed = true
+                }
+                guard !migrated, mode.isBuiltin, !mode.isTranslation,
                       let old = legacyModes.first(where: { $0.id == mode.id }),
                       let new = mobileModes.first(where: { $0.id == mode.id }),
                       mode.matchesDefault(old), mode.userPrompt == old.userPrompt,
@@ -145,9 +151,10 @@ extension Mode {
                 modes[i].systemPrompt = new.systemPrompt
                 modes[i].polishLevel = new.polishLevel
             }
+            guard !migrated || changed else { return }
             guard let encoded = try? JSONEncoder().encode(modes) else { return }
             store.set(encoded, forKey: StorageKeys.vowriteModes)
         }
-        store.set(true, forKey: StorageKeys.scenesMigrated)
+        if !migrated { store.set(true, forKey: StorageKeys.scenesMigrated) }
     }
 }

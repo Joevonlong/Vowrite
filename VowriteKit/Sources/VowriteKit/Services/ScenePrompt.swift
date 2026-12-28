@@ -82,13 +82,21 @@ extension PolishLevel {
 }
 
 extension WritingScene {
+    static let originalXPrompt = """
+    SCENE: X post.
+    Write one post in the speaker's voice: the point first, short sentences, a blank line between ideas.
+    Never drop a point to make it fit.
+    No hashtags, emoji, @mentions or links unless the speaker said them. No hype and no claims the speaker did not make.
+    If the speaker opens by describing the piece ("我想发个推说…"), that describes this post; leave it out.
+    """
+
     var prompt: String {
         switch self {
         case .x:
             """
             SCENE: X post.
-            Write one post in the speaker's voice: the point first, short sentences, a blank line between ideas.
-            Never drop a point to make it fit.
+            Write in the speaker's voice: the point first, short sentences, a blank line between ideas.
+            Keep every point even if the text is long. Do not split or number posts. The app handles length and threading.
             No hashtags, emoji, @mentions or links unless the speaker said them. No hype and no claims the speaker did not make.
             If the speaker opens by describing the piece ("我想发个推说…"), that describes this post; leave it out.
             """

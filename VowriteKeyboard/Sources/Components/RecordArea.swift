@@ -147,6 +147,7 @@ struct VoicePanel: View {
             switch state.stage {
             case .ready:
                 hint = nil
+                guard state.acceptsThreadTap else { touch = .ignored; return }
                 touch = .mic(MicPress())
                 let timer = DispatchWorkItem {
                     guard case .mic(var press) = touch, press.hold() else { return }
@@ -367,6 +368,16 @@ private extension VoicePanel {
             return KeyboardMessage(icon: "key", primary: (addKey, .open("settings")),
                 text: tr("还没填语音服务的密钥", "The speech service needs a key"))
         case .awaitingInsert: // Never shows the text itself.
+            if let thread = state.thread {
+                let n = thread.total, k = thread.inserted
+                let prompt = k == 1 ? "推文太长，分成 \(n) 条，已插入第 1 条" : "分成 \(n) 条，已插入第 \(k) 条"
+                let warning = thread.usedOriginal ? tr("没能整理，已插入原文。", "Not polished. Inserted as spoken. ") : ""
+                return KeyboardMessage(icon: "xmark",
+                    primary: (tr("插入第 \(k + 1) 条", "Insert \(k + 1)"), .run { state.insertNext(after: k) }),
+                    secondary: thread.canCombine ? (tr("其余放在一起", "Insert all"), { state.insertNext(after: k, combine: true) }) : nil,
+                    discard: { state.discardThread() },
+                    text: warning + tr(prompt, "Split into \(n). Post \(k) inserted."))
+            }
             return KeyboardMessage(icon: "character.cursor.ibeam",
                 primary: (tr("插入到光标处", "Insert at cursor"), .run { state.insertHeld() }),
                 secondary: (tr("丢弃", "Discard"), { state.discardHeld() }),
