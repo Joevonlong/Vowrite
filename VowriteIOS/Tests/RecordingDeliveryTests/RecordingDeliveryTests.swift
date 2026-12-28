@@ -1223,3 +1223,57 @@ final class RecordingDeliveryTests: XCTestCase {
         XCTAssertEqual(RecordingStop.noAnswer.rawValue, 13)
     }
 }
+
+extension RecordingDeliveryTests {
+    @MainActor func testLimitsMatchAcrossBothDeliveryPaths() async throws {
+        for kind in [ProviderLimit.quota, .minute] {
+            for stage in ["speech", "polish", "translation"] {
+                let pair = try Pair()
+                defer { pair.clean() }
+                let request = try pair.start(Mode.builtinModes[1], oneShot: stage == "translation")
+                XCTAssertTrue(pair.service.begin(request.source))
+                let error = VowriteError.limited(kind, "private diagnostic")
+                let (outcome, _) = await request.process(
+                    owns: { true }, configured: { true }, canPolish: { true },
+                    transcribe: {
+                        if stage == "speech" { throw error }
+                        return "original"
+                    }, polish: { _ in throw error }
+                )
+                let direct = outcome.payload(for: request.source.intent)
+                XCTAssertEqual(pair.service.publish(outcome, from: request.source), direct)
+                XCTAssertEqual(pair.poll(request), direct)
+                if stage == "polish" {
+                    XCTAssertEqual(direct, .done("original", warning: PolishFailureMessage.iosMessage(isTranslation: false)))
+                    XCTAssertEqual(pair.inserts, ["original"])
+                } else {
+                    XCTAssertTrue(pair.inserts.isEmpty)
+                    guard case .error(let code) = direct else { return XCTFail() }
+                    let notice = try XCTUnwrap(LimitNotice(code))
+                    XCTAssertEqual(notice.kind, kind)
+                    XCTAssertEqual(notice.provider, stage == "speech" ? APIConfig.sttProvider : APIConfig.polishProvider)
+                    XCTAssertEqual(notice.translation, stage == "translation")
+                    XCTAssertFalse(code.contains("private diagnostic"))
+                }
+            }
+        }
+    }
+
+    @MainActor func testRawExerciseSkipsPolishOnlyForDictation() async throws {
+        let pair = try Pair()
+        defer { pair.clean() }
+        let original = try pair.start(Mode.builtinModes[1])
+        XCTAssertTrue(original.forExercise(raw: false).useAI)
+        let raw = original.forExercise(raw: true)
+        XCTAssertEqual(raw.source, original.source)
+        XCTAssertEqual(raw.mode.id, original.mode.id)
+        XCTAssertFalse(raw.useAI)
+        XCTAssertTrue(raw.ready(stt: true, polish: false))
+        XCTAssertTrue(raw.ready(stt: true, polish: true) { XCTFail("Unexpected warmup") })
+        let (output, _) = await raw.process(owns: { true }, configured: { true }, canPolish: { XCTFail(); return true },
+            transcribe: { "original" }, polish: { _ in XCTFail(); return "" })
+        XCTAssertEqual(output.payload(for: .dictation), .done("original", warning: nil))
+        let translation = try pair.start(Mode.builtinModes[1], oneShot: true)
+        XCTAssertTrue(translation.forExercise(raw: true).useAI)
+    }
+}

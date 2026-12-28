@@ -146,6 +146,29 @@ extension PendingRecord {
     }
 }
 
+/// Both delivery paths carry errors as strings. Only enum values cross this boundary.
+struct LimitNotice {
+    let kind: ProviderLimit
+    let provider: APIProvider
+    let translation: Bool
+
+    init?(_ code: String) {
+        let parts = code.components(separatedBy: "|")
+        guard parts.count == 4, parts[0] == "limit",
+              let kind = ProviderLimit(rawValue: parts[1]), let provider = APIProvider(rawValue: parts[2]),
+              ["speech", "translation"].contains(parts[3]) else { return nil }
+        self.kind = kind
+        self.provider = provider
+        translation = parts[3] != "speech"
+    }
+
+    static func failure(_ error: Error, provider: APIProvider, translation: Bool) -> RecordingMailbox.Outcome {
+        guard case VowriteError.limited(let kind, _) = error else { return .failure("Unknown error") }
+        let stage = translation ? "translation" : "speech"
+        return .failure("limit|\(kind.rawValue)|\(provider.rawValue)|\(stage)")
+    }
+}
+
 /// The keyboard is the sole writer. Darwin notifications are just wakeups:
 /// even a reordered notification can only reconcile the latest complete request.
 struct RecordingRequest: Codable {
@@ -287,6 +310,11 @@ struct RecordingRequest: Codable {
         return payload
     }
 
+    func forExercise(raw: Bool) -> Self {
+        guard raw, source.intent == .dictation, !mode.isTranslation else { return self }
+        return Self(source: source, mode: mode, useAI: false)
+    }
+
     func ready(stt: Bool, polish: Bool, warmUp: () -> Void = {}) -> Bool {
         guard stt, mode.isTranslation == (source.intent != .dictation) else { return false }
         if mode.isTranslation {
@@ -305,8 +333,9 @@ struct RecordingRequest: Codable {
     }
 
     @MainActor var canPolish: Bool {
+        guard useAI else { return false }
         let endpoint = APIConfig.polish
-        return useAI && APIProvider.availablePolishCases.contains(endpoint.provider) &&
+        return APIProvider.availablePolishCases.contains(endpoint.provider) &&
             usable(endpoint, model: mode.polishModel)
     }
 
@@ -326,11 +355,13 @@ struct RecordingRequest: Codable {
         let cancelled = (RecordingMailbox.Outcome.cancelled, "")
         guard owns() else { return cancelled }
         guard configured() else { return (.missingConfiguration, "") }
+        let speechProvider = APIConfig.sttProvider
         let raw: String
         do {
             raw = try await transcribe()
         } catch {
-            return owns() ? (.failure("Unknown error"), "") : cancelled
+            guard owns() else { return cancelled }
+            return (LimitNotice.failure(error, provider: speechProvider, translation: mode.isTranslation), "")
         }
         guard owns() else { return cancelled }
         let text = ReplacementManager.apply(to: raw)
@@ -341,6 +372,7 @@ struct RecordingRequest: Codable {
             .fallback(text, warning: PolishFailureMessage.iosMessage(isTranslation: false))
         guard useAI else { return mode.isTranslation ? (.missingConfiguration, "") : (.transcript(text), raw) }
         guard canPolish() else { return (fallback, raw) }
+        let polishProvider = APIConfig.polishProvider
         do {
             let output = try await polish(text)
             guard owns() else { return cancelled }
@@ -349,7 +381,9 @@ struct RecordingRequest: Codable {
             let corrected = ReplacementManager.apply(to: output)
             return (corrected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? fallback : .transcript(corrected), raw)
         } catch {
-            return owns() ? (fallback, raw) : cancelled
+            guard owns() else { return cancelled }
+            guard mode.isTranslation else { return (fallback, raw) }
+            return (LimitNotice.failure(error, provider: polishProvider, translation: true), raw)
         }
     }
 }

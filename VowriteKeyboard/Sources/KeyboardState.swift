@@ -269,6 +269,9 @@ final class KeyboardState: ObservableObject {
         micClosing = !DirectRecording.canStart(after: direct)
         guard !micClosing else { return }
         if Self.owner === self { cancelRecording() }
+        if case .error(let code) = viewState, LimitNotice(code) != nil {
+            viewState = .idle
+        }
         lastWasTranslation = oneShot
         discardHeld()
         _ = RecordingStop.takeRecent(in: VowriteStorage.defaults)
@@ -317,7 +320,9 @@ final class KeyboardState: ObservableObject {
     }
 
     /// The preparing screen stays until the first real sound arrives.
-    private func startDirect(_ request: RecordingRequest, in view: UIView) {
+    private func startDirect(_ attempt: RecordingRequest, in view: UIView) {
+        let request = attempt.forExercise(raw: VoiceSetup.Exercise.live()?.raw == true)
+        self.request = request
         guard request.isConfigured() else { finish(.error("Missing configuration"), cancel: true); return }
         let polish = SpeculativePolish()
         let limit = DirectAudio.maxDuration(for: APIConfig.stt.provider)

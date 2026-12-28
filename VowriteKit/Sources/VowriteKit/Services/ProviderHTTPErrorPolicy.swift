@@ -1,5 +1,30 @@
 import Foundation
 
+public enum ProviderLimit: String, Sendable {
+    case quota, minute
+
+    /// Only Groq defines remaining requests as RPD. Retry delays don't identify the window.
+    /// https://console.groq.com/docs/rate-limits
+    /// https://developers.openai.com/api/docs/guides/rate-limits
+    static func classify(_ response: HTTPURLResponse, body: Data?) -> Self? {
+        guard response.statusCode == 429 else { return nil }
+        if response.url?.host?.lowercased() == "api.groq.com",
+           response.value(forHTTPHeaderField: "x-ratelimit-remaining-requests") == "0" {
+            return .quota
+        }
+        // Never retain or display provider diagnostics. Inspect only small error envelopes.
+        guard let body, body.count <= 16_384,
+              let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return .minute }
+        let error = object["error"] as? [String: Any] ?? object
+        let fields = ["code", "type", "message", "error"].compactMap { error[$0] as? String }
+        let text = fields.joined(separator: " ").lowercased().replacingOccurrences(of: "_", with: " ")
+        let shortWindow = #"\b(per (minute|hour)|rpm|tpm|ash)\b"#
+        if text.range(of: shortWindow, options: .regularExpression) != nil { return .minute }
+        let longWindow = #"\b(per (day|month)|(daily|monthly) (request |token |usage |spend )?(limit|quota|cap)|rpd|tpd|asd|insufficient quota)\b"#
+        return text.range(of: longWindow, options: .regularExpression) == nil ? .minute : .quota
+    }
+}
+
 /// Builds caller-visible provider failures without exposing provider response bodies.
 ///
 /// Provider bodies can contain echoed prompts, transcripts, credentials, or very large
@@ -31,21 +56,27 @@ public enum ProviderHTTPErrorPolicy {
         context: Context,
         response: HTTPURLResponse
     ) -> VowriteError {
-        makeError(
+        httpError(context: context, response: response, body: nil)
+    }
+
+    /// The only information allowed out of a 429 body is its limit category.
+    public static func publicError(
+        context: Context,
+        response: HTTPURLResponse,
+        discardingResponseBody body: Data
+    ) -> VowriteError {
+        httpError(context: context, response: response, body: body)
+    }
+
+    private static func httpError(context: Context, response: HTTPURLResponse, body: Data?) -> VowriteError {
+        let error = makeError(
             context: context,
             codeDescription: "HTTP \(response.statusCode)",
             requestID: requestID(from: response)
         )
-    }
-
-    /// Explicit non-streaming overload. The body is accepted only to make discarding it
-    /// deliberate at call sites; it is never decoded, interpolated, or retained.
-    public static func publicError(
-        context: Context,
-        response: HTTPURLResponse,
-        discardingResponseBody _: Data
-    ) -> VowriteError {
-        publicError(context: context, response: response)
+        guard let kind = ProviderLimit.classify(response, body: body),
+              case .apiError(let message) = error else { return error }
+        return .limited(kind, message)
     }
 
     /// Produces a sanitized error for provider protocols that expose a numeric code

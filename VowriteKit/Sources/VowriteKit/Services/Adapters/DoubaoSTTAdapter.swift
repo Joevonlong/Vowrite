@@ -109,7 +109,7 @@ struct DoubaoSTTAdapter: STTAdapter {
             return .apiError("Doubao Speech rejected the APP Key or its service permission. Check the Speech console APP Key and access.")
         }
         if httpStatus == 429 {
-            return .apiError("Doubao Speech quota or concurrency limit was reached (HTTP 429). Try again after capacity is available.")
+            return .limited(.minute, "Doubao Speech quota or concurrency limit was reached (HTTP 429). Try again after capacity is available.")
         }
         if providerStatus == "55000031" {
             return .apiError("Doubao Speech is busy (provider code 55000031). Try again shortly.")

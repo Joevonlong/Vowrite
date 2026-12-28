@@ -84,3 +84,36 @@ final class ProviderHTTPErrorPolicyTests: XCTestCase {
         XCTAssertFalse(error.localizedDescription.contains(secret))
     }
 }
+
+extension ProviderHTTPErrorPolicyTests {
+    func testLimitScopeUsesProviderSpecificHeadersAndBoundedErrorFields() throws {
+        func classify(_ host: String = "api.groq.com", _ headers: [String: String]? = nil,
+                      message: String = "", code: String = "", status: Int = 429) throws -> ProviderLimit? {
+            let response = try XCTUnwrap(HTTPURLResponse(url: URL(string: "https://\(host)/")!,
+                statusCode: status, httpVersion: nil, headerFields: headers))
+            let body = try JSONSerialization.data(withJSONObject: ["error": ["message": message, "code": code]])
+            let error = ProviderHTTPErrorPolicy.publicError(context: .sttRequest, response: response,
+                                                           discardingResponseBody: body)
+            XCTAssertEqual(error.localizedDescription, "STT API request failed (HTTP \(status)).")
+            if case .limited(let kind, _) = error { return kind }
+            return nil
+        }
+        let exhausted = ["X-RateLimit-Remaining-Requests": "0"]
+        XCTAssertEqual(try classify("api.groq.com", exhausted), .quota)
+        XCTAssertEqual(try classify("api.openai.com", exhausted), .minute)
+        XCTAssertEqual(try classify("api.groq.com", ["x-ratelimit-remaining-tokens": "0"]), .minute)
+        XCTAssertEqual(try classify(message: "Rate limit reached on audio seconds per day (ASD)"), .quota)
+        XCTAssertEqual(try classify("api.example.com", message: "Monthly quota exceeded"), .quota)
+        XCTAssertEqual(try classify(message: "Rate limit reached on tokens per minute (TPM)"), .minute)
+        XCTAssertEqual(try classify("api.openai.com", code: "insufficient_quota"), .quota)
+        XCTAssertEqual(try classify(message: "Rate limit reached on audio seconds per hour (ASH)"), .minute)
+        XCTAssertEqual(try classify(message: "Too many requests"), .minute)
+        XCTAssertEqual(try classify(message: "Check both RPM and RPD"), .minute)
+        let bare = try XCTUnwrap(HTTPURLResponse(url: URL(string: "https://api.groq.com/")!,
+                                                 statusCode: 429, httpVersion: nil, headerFields: nil))
+        guard case .limited(.minute, _) = ProviderHTTPErrorPolicy.publicError(context: .sttRequest, response: bare)
+        else { return XCTFail("Unknown window should default to a short limit") }
+        XCTAssertEqual(try classify("api.groq.com", ["retry-after": "1200"]), .minute)
+        XCTAssertNil(try classify("api.groq.com", exhausted, status: 503))
+    }
+}

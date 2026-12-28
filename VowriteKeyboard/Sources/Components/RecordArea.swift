@@ -375,6 +375,23 @@ private extension VoicePanel {
                 text: state.lastWasTranslation ? tr("翻译还差“整理和翻译”的密钥", "Translation needs the polish key")
                     : tr("服务还没设置好", "The service isn’t set up yet"))
         case .error(let text):
+            if let notice = LimitNotice(text) {
+                let name = notice.provider.rawValue
+                switch notice.kind {
+                case .quota:
+                    let reason = notice.translation
+                        ? tr("\(name) 的额度用完了，这段没有翻译", "\(name)’s quota is used up. This one was not translated.")
+                        : tr("\(name) 的额度用完了，这段没有转成文字", "\(name)’s quota is used up. This one was not transcribed.")
+                    return KeyboardMessage(icon: "key", primary: (tr("换服务商", "Switch provider"), .run {
+                        state.dismissStop()
+                        state.openContainerApp(path: "settings")
+                    }), secondary: close, text: reason)
+                case .minute:
+                    return KeyboardMessage(icon: "exclamationmark.triangle", primary: again, secondary: close,
+                        text: tr("\(name) 用得太密，到了限额。稍等一会儿，再说一次",
+                                 "\(name)’s limit is reached. Wait a bit, then speak again."))
+                }
+            }
             let reason = text.hasPrefix("Recording interrupted")
                 ? tr("录音被电话或其他声音打断了", "A call or other audio interrupted the recording")
                 : state.lastWasTranslation ? tr("没能翻译，这段录音没有保留", "Couldn’t translate. The recording wasn’t kept")
