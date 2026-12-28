@@ -37,6 +37,8 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 
 ### Fixed
 
+- Deepgram handles invalid URLs and cleans up failed recordings, and iFlytek stops waiting for missing final results.
+- Deepgram now allows up to three minutes for long recordings.
 - Transcription retries now use the original recording even if a failed request removed its upload. Short replies can still be checked against the audio.
 - Mac transcription requests through the OpenAI-compatible audio endpoint now allow up to three minutes for long recordings.
 
