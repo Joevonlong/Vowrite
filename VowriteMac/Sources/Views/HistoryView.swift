@@ -8,7 +8,8 @@ struct HistoryView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \DictationRecord.createdAt, order: .reverse) private var records: [DictationRecord]
     @State private var searchText = ""
-    @State private var selectedRecords = Set<UUID>()
+    @State private var selection = HistorySelection()
+    @State private var pendingDeletion: [UUID] = []
     @State private var showDeleteConfirm = false
     @State private var expandedRecord: UUID?
 
@@ -49,7 +50,7 @@ struct HistoryView: View {
         }
     }
 
-    private var isSelecting: Bool { !selectedRecords.isEmpty }
+    private var isSelecting: Bool { !selection.ids.isEmpty }
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -96,20 +97,23 @@ struct HistoryView: View {
 
                     if isSelecting {
                         HStack(spacing: 12) {
-                            Text("\(selectedRecords.count) selected").fontWeight(.medium)
+                            Text("\(selection.ids.count) selected").fontWeight(.medium)
                             Spacer()
-                            Button("Deselect All") { selectedRecords.removeAll() }
-                            Button(role: .destructive) { showDeleteConfirm = true } label: {
+                            Button("Deselect All") { selection.ids.removeAll() }
+                            Button(role: .destructive) {
+                                pendingDeletion = selection.targets(in: filteredRecords).map(\.id)
+                                showDeleteConfirm = !pendingDeletion.isEmpty
+                            } label: {
                                 Label("Delete Selected", systemImage: "trash")
                             }
                         }
                         .font(.callout)
                         .padding(16)
                         .background(VW.Colors.Action.soft, in: RoundedRectangle(cornerRadius: VW.Radius.control))
-                    } else if !records.isEmpty {
+                    } else if !filteredRecords.isEmpty {
                         HStack {
                             Spacer()
-                            Button("Select All") { selectedRecords = Set(filteredRecords.map(\.id)) }
+                            Button("Select All") { selection.selectAll(filteredRecords) }
                                 .font(.callout).buttonStyle(.borderless)
                         }
                     }
@@ -140,7 +144,7 @@ struct HistoryView: View {
                                         ForEach(sectionRecords) { record in
                                             HistoryRow(
                                                 record: record,
-                                                isSelected: selectedRecords.contains(record.id),
+                                                isSelected: selection.ids.contains(record.id),
                                                 isExpanded: expandedRecord == record.id,
                                                 onToggleSelect: { toggleSelection(record) },
                                                 onToggleExpand: { toggleExpand(record) },
@@ -168,7 +172,13 @@ struct HistoryView: View {
             .onChange(of: navigation.historyRecordID) { _, recordID in revealRecord(recordID, scroll: scroll) }
             .background(VW.Colors.Surface.canvas)
             .frame(minWidth: 500, minHeight: 400)
-            .alert("Delete \(selectedRecords.count) record(s)?", isPresented: $showDeleteConfirm) {
+            .onChange(of: filteredRecords.map(\.id), initial: true) {
+                selection.retainVisible(filteredRecords)
+                if showDeleteConfirm && selection.targets(in: filteredRecords).map(\.id) != pendingDeletion {
+                    showDeleteConfirm = false
+                }
+            }
+            .alert("Delete \(pendingDeletion.count) record(s)?", isPresented: $showDeleteConfirm) {
                 Button("Cancel", role: .cancel) {}
                 Button("Delete", role: .destructive) { batchDelete() }
             } message: {
@@ -201,10 +211,10 @@ struct HistoryView: View {
     }
 
     private func toggleSelection(_ record: DictationRecord) {
-        if selectedRecords.contains(record.id) {
-            selectedRecords.remove(record.id)
+        if selection.ids.contains(record.id) {
+            selection.ids.remove(record.id)
         } else {
-            selectedRecords.insert(record.id)
+            selection.ids.insert(record.id)
         }
     }
 
@@ -232,8 +242,10 @@ struct HistoryView: View {
     }
 
     private func batchDelete() {
+        let targets = selection.confirmedTargets(in: filteredRecords, pending: pendingDeletion)
+        guard !targets.isEmpty else { return }
         withAnimation {
-            for record in records where selectedRecords.contains(record.id) {
+            for record in targets {
                 record.cancelledOnMac = false
                 modelContext.delete(record)
             }
@@ -242,7 +254,7 @@ struct HistoryView: View {
             } catch {
                 Log.history.error("Failed to save after batchDelete: \(error.localizedDescription, privacy: .public)")
             }
-            selectedRecords.removeAll()
+            selection.ids.removeAll()
         }
     }
 }
