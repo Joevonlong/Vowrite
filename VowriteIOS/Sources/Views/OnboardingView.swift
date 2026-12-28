@@ -186,6 +186,11 @@ struct OnboardingView: View {
 
     private var header: some View {
         HStack {
+            if step == .uses, let badge = VowriteBrand.badge {
+                Image(uiImage: badge)
+                    .resizable().frame(width: 28, height: 28)
+                    .accessibilityLabel("Vowrite")
+            }
             if step != .uses && step != .remaining {
                 Button { go(setup.back(from: step)) } label: {
                     Image(systemName: "chevron.left").frame(width: 44, height: 44)

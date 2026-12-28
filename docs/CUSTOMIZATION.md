@@ -12,7 +12,7 @@ Vowrite is designed to be customizable. This guide covers all the ways you can p
 
 ## App Icon
 
-Vowrite supports custom app icons. Place a 1024x1024 PNG at `VowriteMac/Resources/AppIcon-source.png` and rebuild — the build script automatically generates all required sizes.
+Edit the [vector masters and regenerate the platform assets](APP_ICON_GUIDE.md). For a Mac-only custom build, replace `VowriteMac/Resources/AppIcon-source.png` before rebuilding.
 
 See [APP_ICON_GUIDE.md](APP_ICON_GUIDE.md) for full instructions.
 

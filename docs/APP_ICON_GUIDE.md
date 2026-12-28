@@ -1,101 +1,48 @@
-# Vowrite App Icon Guide
+# Vowrite identity
 
-The Vowrite icon ships across three surfaces: **macOS app bundle**, **iOS app bundle**, and the **marketing website**. All are driven from a single 1024×1024 master.
+Joe approved **Vowrite-01** on 2026-12-28. The source is the round-two
+`Vowrite.svg` board, SHA-256
+`6b77ca6b6cee589a9640487f38577e1361a9db40b157b6525e4a4c052183ad14`.
+Only the selected artwork is included. Edit the paths in [brand](../brand/).
 
-## Source of Truth
+| Master | Source and use |
+| --- | --- |
+| [app](../brand/app.svg) | `app-01`, ink #191f37, cream #fffaee, coral #ff7960 |
+| [wordmark](../brand/wordmark.svg) | `wordmark-01`, #1c1c25 and #ed5537 on light surfaces |
+| [reverse](../brand/reverse.svg) | `reverse-01`, white and #ff8066 on dark surfaces |
+| [mono](../brand/mono.svg) | Independent `mono-01`, 14-unit round stroke and larger bubble in #1c1c25 |
 
-| File | Purpose |
-|------|---------|
-| `VowriteMac/Resources/AppIcon-source.png` | 1024×1024 raster master (drives macOS .icns + iOS + web) |
-| `VowriteMac/Resources/AppIcon-source.svg` | Vector companion (used for `docs/favicon.svg`; close visual match to the PNG) |
+Board placement and labels were removed. The wordmarks preserve the outlined
+letters, spacing and speech-bubble dot. Never typeset a substitute or add an
+extra V. Use these [transparent marks](brand/) on contrasting surfaces.
 
-Both are version-controlled. The `.icns` and `build/` artifacts are gitignored / build-time only.
+## Export on macOS
 
-## macOS — Automatic
+From the repository root with Xcode command line tools and Python 3.9:
 
-Replace `VowriteMac/Resources/AppIcon-source.png` with a new 1024×1024 PNG, then:
-
-```bash
-cd VowriteMac
-rm -f Vowrite.app/Contents/Resources/AppIcon.icns   # force regen
-./build.sh                                           # builds + signs + relaunches
+```sh
+python3 -m venv .build/brand-env
+.build/brand-env/bin/pip install resvg-py==0.2.0 Pillow==11.3.0
+.build/brand-env/bin/python scripts/export-brand.py
+scripts/check-brand.sh
+PATH="$PWD/.build/brand-env/bin:$PATH" scripts/check-brand.sh --rebuild
 ```
 
-Or regenerate just the icon without rebuilding:
+- macOS uses the board silhouette centered in an 824 px square on a transparent
+  1024 px canvas. The existing generate-icon.sh packs the PNG into the tracked
+  app bundle with iconutil. Both local app and DMG packaging use that bundle.
+  The 16 pt menu template crops mono-01 to `-7 -9 114 114` after the original
+  group transform. Color variants always derive from app-01. Active states retain the mic,
+  ellipsis and error symbols.
+- iOS uses an opaque full square and lets the system mask the corners. The dark
+  appearance uses a transparent foreground and the tinted version uses gray
+  values. The touch icon uses the standard full square at 180 px.
+- The web favicon and PNGs keep the approved outline without Mac padding.
+  The 1200 × 630 share card uses the reverse wordmark on ink. Shared assets
+  serve all three locales. Original design fingerprints and historical
+  releases remain archival inputs.
 
-```bash
-cd VowriteMac
-./scripts/generate-icon.sh                           # default source path
-./scripts/generate-icon.sh ~/Downloads/my-icon.png   # custom path
-```
-
-`generate-icon.sh` produces all macOS sizes (16–512@2x) and packs them into `Vowrite.app/Contents/Resources/AppIcon.icns`. `Info.plist` already has `CFBundleIconFile = AppIcon`, no further wiring needed.
-
-## iOS — One-time wiring
-
-Drop a 1024×1024 PNG at `VowriteIOS/Assets.xcassets/AppIcon.appiconset/AppIcon.png`. The matching `Contents.json` references the filename, and Xcode 15+ auto-slices it into all required iOS sizes (60pt @2x/@3x, 76pt, 83.5pt, 29pt, 40pt, 20pt). No per-size PNGs required.
-
-To replace, just overwrite `AppIcon.png`:
-
-```bash
-cp VowriteMac/Resources/AppIcon-source.png \
-   VowriteIOS/Assets.xcassets/AppIcon.appiconset/AppIcon.png
-```
-
-## Website — Manual regeneration
-
-The marketing site (`docs/`) needs a small set of derived assets. Run from the `Vowrite/` repo root after replacing the master:
-
-```bash
-# Square icons (header logo, footer, favicon fallback, schema.org)
-sips -z 64  64  VowriteMac/Resources/AppIcon-source.png --out docs/app-icon-64.png
-sips -z 128 128 VowriteMac/Resources/AppIcon-source.png --out docs/app-icon-128.png
-sips -z 256 256 VowriteMac/Resources/AppIcon-source.png --out docs/app-icon-256.png
-
-# iOS home-screen bookmark
-sips -z 180 180 VowriteMac/Resources/AppIcon-source.png --out docs/apple-touch-icon.png
-
-# Vector favicon (modern browsers)
-cp VowriteMac/Resources/AppIcon-source.svg docs/favicon.svg
-
-# 1200×630 Open Graph / Twitter share preview
-sips -z 512 512 VowriteMac/Resources/AppIcon-source.png --out /tmp/vowrite-icon-512.png
-python3 - <<'PY'
-from PIL import Image
-canvas = Image.new('RGB', (1200, 630), '#FFFFFF')  # match the icon's white surface
-icon = Image.open('/tmp/vowrite-icon-512.png').convert('RGBA')
-canvas.paste(icon, ((1200 - icon.width) // 2, (630 - icon.height) // 2),
-             icon if icon.mode == 'RGBA' else None)
-canvas.save('docs/og-image.png', 'PNG', optimize=True)
-PY
-```
-
-The HTML files in `docs/` already reference these filenames — no markup changes required when refreshing.
-
-## File Structure
-
-```
-Vowrite/
-├── VowriteMac/
-│   ├── Resources/
-│   │   ├── AppIcon-source.png    ← 1024×1024 raster master
-│   │   ├── AppIcon-source.svg    ← vector companion
-│   │   └── Info.plist            ← CFBundleIconFile = AppIcon
-│   ├── scripts/generate-icon.sh  ← .png → .icns
-│   ├── Vowrite.app/Contents/Resources/AppIcon.icns   (generated)
-│   └── build.sh                  ← auto-runs generate-icon.sh when needed
-├── VowriteIOS/Assets.xcassets/AppIcon.appiconset/
-│   ├── AppIcon.png               ← copy of 1024 master
-│   └── Contents.json
-└── docs/
-    ├── favicon.svg, app-icon-{64,128,256}.png,
-    │   apple-touch-icon.png, og-image.png
-    └── *.html                    ← references all of the above
-```
-
-## Notes
-
-- Source PNG should be **1024×1024**. Smaller sizes warn but still work.
-- Background can be solid (current icon: white) or transparent — macOS / iOS apply their own corner mask on top.
-- `.icns` and `build/` are gitignored; the source PNG/SVG and all `docs/` derivatives **are** committed.
-- The Brewfile-free OG image step needs `python3` + Pillow (`pip install pillow`). If unavailable, install ImageMagick (`brew install imagemagick`) and use `magick -size 1200x630 xc:'#FFFFFF' \( app-icon-512.png \) -gravity center -composite docs/og-image.png` instead.
+The default check reads the committed files and their SHA-256 manifest.
+`--rebuild` also exports into a temporary directory, compares the complete
+regenerated manifest and leaves the checkout unchanged. A missing menu PNG
+would otherwise silently fall back to the microphone symbol.

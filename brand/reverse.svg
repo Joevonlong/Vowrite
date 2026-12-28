@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="52 4 397 88">
+  <g transform="translate(54 16) scale(1)">
+    <g transform="translate(-10 -16) scale(1.05)">
+      <path fill="#fff" fill-rule="evenodd" d="M13 38C9.6 27.3 24 22 28.5 32.5C34 45 38 56 48 65.5C58.5 53 60 34 78 24C86 19.5 92 31.7 84 36.5C68 46.5 70.5 65 52.5 81.5C49.7 84.1 46.6 84.1 43.5 81.5C28.5 69.5 21 55 13 38Z"/>
+      <path fill="#ff8066" fill-rule="evenodd" d="M38 26A12.6 12.6 0 1 1 55 37.8L40 46L41.4 34.6Q38 31 38 26Z"/>
+    </g>
+    <g transform="translate(13 0) scale(1)">
+      <g transform="translate(0 0)">
+        <g transform="translate(65 0) scale(1)" data-letter="o">
+          <path fill="#fff" fill-rule="evenodd" d="M28 17C45 17 56 28 56 44S45 71 28 71S0 60 0 44S11 17 28 17ZM28 29C20 29 15 35 15 44S20 59 28 59S41 53 41 44S36 29 28 29Z"/>
+        </g>
+        <g transform="translate(125 0) scale(1)" data-letter="w">
+          <path fill="#fff" fill-rule="evenodd" d="M0 18H15L24 52L34 18H47L57 52L66 18H81L64 70H50L40 38L31 70H16Z"/>
+        </g>
+        <g transform="translate(215 0) scale(1)" data-letter="r">
+          <path fill="#fff" fill-rule="evenodd" d="M0 18H14V27Q19 16 33 17V32Q15 30 15 48V70H0Z"/>
+        </g>
+        <g transform="translate(257 0) scale(1)" data-letter="i">
+          <path fill="#fff" fill-rule="evenodd" d="M0 18H15V70H0Z"/>
+          <path fill="#ff8066" fill-rule="evenodd" d="M-1 1A9 9 0 1 1 8 10L-2 12L0 6Q-1 4 -1 1Z"/>
+        </g>
+        <g transform="translate(280 0) scale(1)" data-letter="t">
+          <path fill="#fff" fill-rule="evenodd" d="M8 5L23 1V18H36V30H23V50Q23 61 36 57V69Q8 77 8 53V30H0V18H8Z"/>
+        </g>
+        <g transform="translate(322 0) scale(1)" data-letter="e">
+          <path fill="#fff" fill-rule="evenodd" d="M53 48H15Q17 60 29 60Q38 60 42 54L52 60Q45 71 28 71C10 71 0 60 0 44C0 28 11 17 27 17C44 17 55 29 53 48ZM15 39H39Q38 28 27 28Q17 28 15 39Z"/>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>

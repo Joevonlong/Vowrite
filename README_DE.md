@@ -1,8 +1,9 @@
-<p align="center">
-  <img src="VowriteMac/Resources/AppIcon-source.png" alt="Vowrite" width="128">
-</p>
-
-<h1 align="center">Vowrite</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/reverse.svg">
+    <img src="docs/brand/wordmark.svg" alt="Vowrite" width="260">
+  </picture>
+</h1>
 
 <p align="center">
   <strong>KI-Sprachtastatur für macOS & iOS</strong><br>

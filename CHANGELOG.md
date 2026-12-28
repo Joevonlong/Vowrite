@@ -28,7 +28,7 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 - **Navigation and setup** now use a redesigned sidebar, menu bar controls and first-run guide. Settings are organized by task, and Dictionary brings vocabulary and replacements together.
 - **Custom services** let you save a key offline, even before you finish entering the URL and model. A rejected key must be corrected before saving.
 
-- The idle macOS menu-bar icon now uses Vowrite's adaptive monochrome V-leaves logo at a compact 16-point size. Recording, processing, and error indicators retain their existing status symbols.
+- The app and installer now show a cream V and coral speech bubble on deep navy. The idle menu bar uses an adaptive monochrome version at 16 points. Recording, processing, and error indicators retain their existing status symbols.
 - Reduced the classic recording bar's compact and normal sizes, including its controls and waveform. All five indicator styles remain available in General settings, with bar size alongside the style picker; changing either immediately updates an active overlay without moving its bottom-center anchor.
 - **New default hotkeys**: Dictation now defaults to ⌃⇧Space and Translate to ⌃⌥⇧Space. The previous ⌥Space default collided with the Claude and ChatGPT desktop apps, so Vowrite never received it. Hotkeys you have customized are kept; you can rebind either one in Settings → General → Keyboard Shortcuts.
 

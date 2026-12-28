@@ -48,6 +48,15 @@ struct VoicePanel: View {
             } else if state.stage == .ready {
                 TopBar(state: state, choosesLanguage: $choosesLanguage)
                     .frame(height: 48)
+                    .overlay(alignment: .leading) {
+                        // The language control occupies this space once Full Access is on.
+                        if !state.hasFullAccess, let badge = VowriteBrand.badge {
+                            Image(uiImage: badge)
+                                .resizable().frame(width: 24, height: 24)
+                                .padding(.leading, 14).padding(.top, 8)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
                 if let message {
                     message.frame(height: 108).padding(.top, 48)
                 } else {

@@ -2349,3 +2349,18 @@ pre{max-width:100%;overflow-x:auto}code{overflow-wrap:anywhere}.ap-card,.ap-step
 .vm-clip video{display:block;width:100%;height:auto;aspect-ratio:9/16;border:1px solid var(--vw-line);border-radius:var(--vw-radius);background:var(--vw-soft);object-fit:cover}
 .vm-clip figcaption{margin-top:12px;color:var(--vw-muted);font-size:15px;line-height:1.5;text-align:center}
 @media(max-width:767px){.vm-hero{margin-top:32px}.vm-frame{margin-top:24px;border-radius:8px}.vm-loop-wide{margin-bottom:32px}}
+
+/* Vowrite-01. The usage page still has the compact icon + text markup. */
+.nav .logo picture img, .home-redirect-brand img { display: block; height: auto; }
+.nav .logo:has(> .logo-icon) {
+  width: 116px;
+  min-height: 44px;
+  background: url("brand/wordmark.svg") left center / contain no-repeat;
+  text-indent: -9999px;
+  overflow: hidden;
+}
+.nav .logo > .logo-icon { display: none; }
+.footer .footer-icon { border-radius: 0; }
+@media (prefers-color-scheme: dark) {
+  .nav .logo:has(> .logo-icon) { background-image: url("brand/reverse.svg"); }
+}
