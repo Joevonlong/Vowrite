@@ -102,6 +102,7 @@ struct PersonalizationView: View {
                             if !mode.isBuiltin {
                                 Button(role: .destructive) {
                                     withAnimation {
+                                        modeManager.reload()
                                         modeManager.deleteMode(mode)
                                     }
                                 } label: {
@@ -334,10 +335,18 @@ struct PersonalizationView: View {
                 ModeEditorSheet(
                     existingMode: mode,
                     onSave: { updated in
-                        modeManager.updateMode(updated)
+                        modeManager.reload()
+                        var saved = updated
+                        // A keyboard change may have happened while the sheet held its draft.
+                        if updated.targetLanguage == mode.targetLanguage,
+                           let latest = modeManager.modes.first(where: { $0.id == mode.id }) {
+                            saved.targetLanguage = latest.targetLanguage
+                        }
+                        modeManager.updateMode(saved)
                     },
                     onDelete: { mode in
                         withAnimation {
+                            modeManager.reload()
                             modeManager.deleteMode(mode)
                         }
                     }
@@ -350,6 +359,7 @@ struct PersonalizationView: View {
                     template: selectedTemplate,
                     onSave: { newMode in
                         withAnimation {
+                            modeManager.reload()
                             modeManager.addMode(newMode)
                         }
                     }

@@ -13,13 +13,23 @@ public enum KeyVault {
         return normalized(KeychainHelper.getValue(forAccount: account(for: provider)))
     }
 
+    #if os(iOS)
+    public static func pendingCheckKey(for provider: APIProvider) -> String {
+        "voiceSetup.pending." + provider.providerID
+    }
+    #endif
+
     @discardableResult
     public static func saveKey(_ key: String, for provider: APIProvider) -> Bool {
         guard provider.requiresAPIKey else { return true }
         guard let normalizedKey = normalized(key) else {
             return deleteKey(for: provider)
         }
-        return KeychainHelper.saveValue(normalizedKey, forAccount: account(for: provider))
+        guard KeychainHelper.saveValue(normalizedKey, forAccount: account(for: provider)) else { return false }
+        #if os(iOS)
+        UserDefaults.standard.removeObject(forKey: pendingCheckKey(for: provider))
+        #endif
+        return true
     }
 
     @discardableResult

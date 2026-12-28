@@ -75,6 +75,7 @@ struct VowriteApp: App {
                         handleDeepLink(url)
                     }
                     .onAppear {
+                        ModeManager.shared.reload()
                         appState.importPendingRecords()
                         // Auto-activate background recording service with saved duration
                         autoActivateIfNeeded()
@@ -115,6 +116,9 @@ struct VowriteApp: App {
                 }
                 .environmentObject(appState)
             }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { ModeManager.shared.reload() }
         }
     }
 

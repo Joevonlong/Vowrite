@@ -9,23 +9,16 @@ private func copyForSetup(_ zh: String, _ en: String) -> String {
 }
 
 private enum Ink {
-    static func color(_ light: Int, _ dark: Int) -> Color {
-        Color(uiColor: UIColor { traits in
-            let rgb = traits.userInterfaceStyle == .dark ? dark : light
-            return UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
-                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
-        })
-    }
-    static let text = color(0x17202B, 0xF3F5F7)
-    static let muted = color(0x536171, 0xB6C0CD)
-    static let canvas = color(0xF5F6F8, 0x111318)
-    static let panel = color(0xFFFFFF, 0x1B1F26)
-    static let line = color(0xE0E4EA, 0x343D4A)
-    static let inverse = color(0xFFFFFF, 0x111318)
-    static let translate = color(0x1D4ED8, 0x93B4FF)
-    static let soft = color(0xE3EBFF, 0x23324F)
-    static let good = color(0x166534, 0x86D6A3)
-    static let error = color(0xB42318, 0xFFACA5)
+    static let text = VW.Colors.Text.primary
+    static let muted = VW.Colors.Text.secondary
+    static let canvas = VW.Colors.Surface.canvas
+    static let panel = VW.Colors.Surface.panel
+    static let line = VW.Colors.Border.standard
+    static let inverse = VW.Colors.Ink.onFill
+    static let translate = VW.Colors.Action.primary
+    static let soft = VW.Colors.Action.soft
+    static let good = VW.Colors.Status.success
+    static let error = VW.Colors.Status.error
 }
 
 private extension Step {
@@ -46,7 +39,7 @@ private extension VoiceSetup {
         setup.microphone = AVAudioApplication.shared.recordPermission == .granted
         let config = APIConfig.current
         setup.check(config) { endpoint in
-            endpoint.hasKey && !UserDefaults.standard.bool(forKey: pending(endpoint.provider))
+            endpoint.hasKey && !UserDefaults.standard.bool(forKey: KeyVault.pendingCheckKey(for: endpoint.provider))
         }
         setup.keyboard = UITextInputMode.activeInputModes.contains {
             ($0.value(forKey: "identifier") as? String)?.contains("com.vowrite.ios.keyboard") == true
@@ -54,8 +47,6 @@ private extension VoiceSetup {
         setup.fullAccess = VowriteStorage.defaults.object(forKey: "keyboard_full_access") as? Bool
         return setup
     }
-
-    static func pending(_ provider: APIProvider) -> String { "voiceSetup.pending." + provider.providerID }
 }
 
 struct SetupChecklist: View {
@@ -242,11 +233,11 @@ struct OnboardingView: View {
                     VStack(spacing: 4) {
                         Image(systemName: "translate").foregroundStyle(Ink.translate)
                         Image(systemName: icon).foregroundStyle(Ink.inverse).frame(width: 64, height: 50)
-                            .background(Ink.text, in: RoundedRectangle(cornerRadius: 15))
+                            .background(VW.Colors.Ink.fill, in: RoundedRectangle(cornerRadius: 15))
                     }
                     .frame(width: 76, height: 88).background(Ink.soft, in: RoundedRectangle(cornerRadius: 20))
                 }
-                Circle().fill(Ink.muted.opacity(0.65)).overlay(Circle().stroke(.white, lineWidth: 2))
+                Circle().fill(Ink.muted.opacity(0.65)).overlay(Circle().stroke(Ink.panel, lineWidth: 2))
                     .frame(width: 26, height: 26).scaleEffect(animate ? 0.75 : 1)
                     .offset(y: slide && animate ? -28 : icon == "pencil" ? 6 : 20)
                     .animation(reduced ? nil : .easeInOut(duration: 1.3).repeatForever(), value: animate)
@@ -396,7 +387,7 @@ struct OnboardingView: View {
     private func validate(_ provider: APIProvider, candidate: String?) {
         guard !checking else { return }
         let config = selected
-        let pending = VoiceSetup.pending(provider)
+        let pending = KeyVault.pendingCheckKey(for: provider)
         let saved = (config.stt.provider == provider ? config.stt : config.polish).hasKey
         checking = true
         results[provider] = copyForSetup("正在检查", "Checking")
@@ -544,7 +535,7 @@ private func title(_ text: String) -> some View {
 private func primary(_ text: String, _ action: @escaping () -> Void) -> some View {
     Button(action: action) {
         Text(text).font(.headline).frame(maxWidth: .infinity, minHeight: 52)
-            .foregroundStyle(Ink.inverse).background(Ink.text, in: Capsule())
+            .foregroundStyle(Ink.inverse).background(VW.Colors.Ink.fill, in: Capsule())
     }
 }
 
@@ -603,7 +594,7 @@ private struct FirstSentence: View {
                 } else if work == nil {
                     Button(action: toggle) {
                         Image(systemName: listening ? "checkmark" : "mic.fill").font(.largeTitle)
-                            .frame(width: 172, height: 84).foregroundStyle(Ink.inverse).background(Ink.text, in: Capsule())
+                            .frame(width: 172, height: 84).foregroundStyle(Ink.inverse).background(VW.Colors.Ink.fill, in: Capsule())
                     }.frame(maxWidth: .infinity)
                         .accessibilityLabel(listening ? copyForSetup("完成", "Finish") : copyForSetup("听写", "Dictate"))
                 }
@@ -664,7 +655,7 @@ private struct FirstSentence: View {
                 guard !Task.isCancelled else { return }
                 let provider = transcript == nil ? APIConfig.sttProvider : APIConfig.polishProvider
                 let invalid = error.localizedDescription.contains("HTTP 401") || error.localizedDescription.contains("HTTP 403")
-                if invalid { UserDefaults.standard.set(true, forKey: VoiceSetup.pending(provider)) }
+                if invalid { UserDefaults.standard.set(true, forKey: KeyVault.pendingCheckKey(for: provider)) }
                 failure = provider.rawValue + (invalid
                     ? copyForSetup(" 拒绝了密钥，请返回重新粘贴。", " rejected the key. Go back and paste it again.")
                     : copyForSetup(" 没有回应，密钥没有问题。录音还在，可以重试。", " didn’t respond. Your key is fine and the recording is kept."))

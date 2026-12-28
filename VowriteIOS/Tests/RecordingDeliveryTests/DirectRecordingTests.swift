@@ -31,17 +31,21 @@ final class DirectRecordingTests: XCTestCase {
         var time: TimeInterval = 100
 
         init(_ mode: Mode = Mode.builtinModes[1], oneShot: Bool = false, maxDuration: TimeInterval = 300,
+             exercise: VoiceSetup.Exercise? = nil,
              work: @escaping DirectRecording.Work = { _, _, _ in (.transcript("Hello"), "hello") }) throws {
             directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            keyboard = RecordingMailbox(role: .keyboard, defaults: try XCTUnwrap(UserDefaults(suiteName: suite)), now: Date.init)
+            let store = try XCTUnwrap(UserDefaults(suiteName: suite))
+            exercise?.open(in: store)
+            keyboard = RecordingMailbox(role: .keyboard, defaults: store, now: Date.init)
             let request = try XCTUnwrap(RecordingRequest.start(
                 keyboard: keyboard, selected: mode, oneShot: oneShot, modes: Mode.builtinModes,
                 aiEnabled: true, style: nil, globalLanguage: .auto
             ))
             var clock: () -> TimeInterval = { 0 }
             recording = DirectRecording(
-                request: request, mic: mic, maxDuration: maxDuration, directory: directory, now: { clock() }, work: work
+                request: request, mic: mic, maxDuration: maxDuration, directory: directory,
+                exerciseStore: store, now: { clock() }, work: work
             )
             clock = { [unowned self] in time }
             recording.onEvent = { [unowned self] in events.append($0) }
@@ -205,6 +209,70 @@ final class DirectRecordingTests: XCTestCase {
                 XCTAssertEqual(rig.files, [])
             }
         }
+    }
+
+    @MainActor func testExerciseReceivesMatchingResultOnceAndWaitsForInsertion() async throws {
+        for oneShot in [false, true] {
+            let exercise = VoiceSetup.Exercise(raw: !oneShot)
+            let rig = try Rig(oneShot: oneShot, exercise: exercise) { _, _, _ in
+                (oneShot ? .translated("Hello") : .transcript("Hello"), "hello")
+            }
+            defer { rig.clean() }
+            let store = try XCTUnwrap(UserDefaults(suiteName: rig.suite))
+            rig.speak()
+            rig.recording.stop()
+            rig.pass(0.21)
+            let result = try await rig.result()
+            XCTAssertEqual(result?.payload, .done("Hello", warning: nil))
+            let stage = oneShot ? 1 : 0
+            XCTAssertNil(exercise.consume(field: "", before: "", stage: stage, in: store))
+            XCTAssertEqual(exercise.consume(field: "Hello", before: "", stage: stage, in: store),
+                           oneShot ? "Hello" : "hello")
+            XCTAssertNil(rig.recording.takeResult())
+            XCTAssertNil(exercise.consume(field: "Hello", before: "", stage: stage, in: store))
+        }
+    }
+
+    @MainActor func testExerciseIgnoresMismatchedOutcomeAndReplacedSession() async throws {
+        for replace in [false, true] {
+            let initial = VoiceSetup.Exercise(raw: false)
+            let rig = try Rig(oneShot: !replace, exercise: initial)
+            defer { rig.clean() }
+            let store = try XCTUnwrap(UserDefaults(suiteName: rig.suite))
+            let current = replace ? VoiceSetup.Exercise(raw: false) : initial
+            if replace { current.open(in: store) }
+            rig.speak()
+            rig.recording.stop()
+            rig.pass(0.21)
+            let result = try await rig.result()
+            XCTAssertNotNil(result)
+            XCTAssertNil(store.object(forKey: "voiceSetup.receipt"))
+        }
+    }
+
+    @MainActor func testReloadBeforeEditingAnotherModePreservesKeyboardTarget() throws {
+        let manager = ModeManager.shared
+        let store = VowriteStorage.defaults
+        let key = StorageKeys.vowriteModes
+        let previousData = store.object(forKey: key)
+        let previousModes = manager.modes
+        defer {
+            manager.modes = previousModes
+            store.set(previousData, forKey: key)
+        }
+        manager.modes = Mode.builtinModes
+        var draft = try XCTUnwrap(manager.modes.first { !$0.isTranslation })
+        draft.name = "Edited while away"
+        var keyboardModes = manager.modes
+        let index = try XCTUnwrap(keyboardModes.firstIndex { $0.isTranslation })
+        keyboardModes[index].targetLanguage = "de"
+        store.set(try JSONEncoder().encode(keyboardModes), forKey: key)
+        XCTAssertNotEqual(manager.modes[index].targetLanguage, "de")
+        manager.reload()
+        manager.updateMode(draft)
+        let saved = try JSONDecoder().decode([Mode].self, from: XCTUnwrap(store.data(forKey: key)))
+        XCTAssertEqual(saved.first { $0.id == draft.id }?.name, draft.name)
+        XCTAssertEqual(saved.first { $0.isTranslation }?.targetLanguage, "de")
     }
 
     @MainActor func testStopKeepsTheTailAndReturnsTheResultOnce() async throws {

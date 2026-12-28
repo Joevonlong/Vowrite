@@ -208,6 +208,8 @@ final class DirectAudio {
 
     let request: RecordingRequest
     var onEvent: ((Event) -> Void)?
+    private let exerciseStore: UserDefaults
+    private let exercise: VoiceSetup.Exercise?
     private let mic: DirectMic
     private let directory: URL
     private let now: () -> TimeInterval
@@ -223,8 +225,11 @@ final class DirectAudio {
     init(
         request: RecordingRequest, mic: DirectMic, maxDuration: TimeInterval = DirectAudio.maxDuration,
         directory: URL = FileManager.default.temporaryDirectory,
+        exerciseStore: UserDefaults = VowriteStorage.defaults,
         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, work: @escaping Work
     ) {
+        self.exerciseStore = exerciseStore
+        exercise = VoiceSetup.Exercise.live(in: exerciseStore)
         self.request = request
         self.mic = mic
         self.directory = directory
@@ -372,7 +377,12 @@ final class DirectAudio {
 
     /// Returns the result once, so a second look cannot insert it again.
     func takeResult() -> Result? {
-        defer { result = nil }
+        guard let result else { return nil }
+        self.result = nil
+        // A held result still needs insertion. Exercise.consume verifies the field change.
+        if case .done(let text, _) = result.payload, let record = result.record {
+            exercise?.report(request.source.intent, text: text, original: record.rawTranscript, in: exerciseStore)
+        }
         return result
     }
 
