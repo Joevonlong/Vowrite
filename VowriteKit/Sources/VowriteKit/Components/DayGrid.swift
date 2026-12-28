@@ -1,0 +1,323 @@
+import SwiftUI
+
+extension VW {
+    enum DayTile {
+        static let radius: CGFloat = 5
+        static let light = [0xD6DBE3, 0xBCD0FB, 0x86A9F5, 0x4C7BEA, 0x1B45BE]
+        static let dark = [0x353C48, 0x2F4C88, 0x4467B4, 0x7299EE, 0xBCD2FF]
+
+        static func color(_ level: Int, _ scheme: ColorScheme) -> Color {
+            let rgb = (scheme == .dark ? dark : light)[level]
+            return Color(red: Double(rgb >> 16) / 255, green: Double(rgb >> 8 & 255) / 255,
+                         blue: Double(rgb & 255) / 255)
+        }
+    }
+}
+
+struct DayScale {
+    let cuts: [Int]
+
+    init(_ counts: [Int]) {
+        let active = counts.filter { $0 > 0 }.sorted()
+        cuts = active.count < 14 ? [500, 1000, 1500] : (1...3).map { active[active.count * $0 / 4] }
+    }
+
+    func level(_ count: Int) -> Int {
+        count > 0 ? 1 + cuts.filter { count >= $0 }.count : 0
+    }
+}
+
+// Calendar keys represent wall dates. Never add 86,400 seconds across a DST change.
+struct GridDays {
+    let calendar = Calendar(identifier: .gregorian)
+    let start: Date
+    let today: Date
+
+    init(startDay: Int?, now: Date) {
+        today = calendar.startOfDay(for: now)
+        let key = startDay ?? StatsSnapshot.day(now)
+        let parts = DateComponents(year: key / 10000, month: key / 100 % 100, day: key % 100)
+        start = min(today, calendar.date(from: parts) ?? today)
+    }
+
+    func adding(_ n: Int, to day: Date) -> Date {
+        calendar.date(byAdding: .day, value: n, to: day)!
+    }
+
+    var monday: Date { adding(-((calendar.component(.weekday, from: start) + 5) % 7), to: start) }
+    func week(_ day: Date) -> Int { (calendar.dateComponents([.day], from: monday, to: day).day ?? 0) / 7 }
+    var months: [Date] {
+        let first = calendar.dateInterval(of: .month, for: start)!.start
+        let n = calendar.dateComponents([.month], from: first, to: today).month ?? 0
+        return (0...n).reversed().compactMap { calendar.date(byAdding: .month, value: $0, to: first) }
+    }
+
+    func selection(for month: Date) -> Date {
+        calendar.isDate(month, equalTo: today, toGranularity: .month) ? today : max(start, month)
+    }
+}
+
+public struct DayGrid: View {
+    private let stats: StatsSnapshot
+    private let hasHistory: Bool
+    private let earlierHistory: Bool
+    private let history: (Int) -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var size
+    @State private var picked: Date?
+    @State private var choosing = false
+    private typealias S = VW.Spacing
+    private typealias C = VW.Colors
+
+    public init(stats: StatsSnapshot, hasHistory: Bool, earlierHistory: Bool, history: @escaping (Int) -> Void) {
+        self.stats = stats
+        self.hasHistory = hasHistory
+        self.earlierHistory = earlierHistory
+        self.history = history
+    }
+
+    private static var dateStyle: Date.FormatStyle {
+        .dateTime.locale(Locale(identifier: interfaceText("zh_CN", "en_US")))
+    }
+
+    public static func startLabel(_ key: Int) -> String {
+        GridDays(startDay: key, now: Date()).start.formatted(Self.dateStyle.year().month().day())
+    }
+
+    public static func duration(_ seconds: TimeInterval) -> String {
+        let t = Int(seconds.rounded()), h = t / 3600, m = t % 3600 / 60, s = t % 60
+        if h > 0 { return interfaceText("\(h) 小时 \(m) 分", "\(h) hr \(m) min") }
+        if m == 0 { return interfaceText("\(s) 秒", "\(s) s") }
+        if s > 0 && m < 10 { return interfaceText("\(m) 分 \(s) 秒", "\(m) min \(s) s") }
+        return interfaceText("\(m) 分钟", "\(m) min")
+    }
+
+    private func words(_ n: Int) -> String {
+        interfaceText("\(n.formatted()) 字", "\(n.formatted()) " + (n == 1 ? "word" : "words"))
+    }
+
+    private func times(_ n: Int) -> String {
+        interfaceText("\(n) 次", "\(n) " + (n == 1 ? "dictation" : "dictations"))
+    }
+
+    public var body: some View {
+        TimelineView(.everyMinute) { tick in
+            let days = GridDays(startDay: stats.startDay, now: tick.date)
+            let day = min(days.today, max(days.start, picked ?? days.today))
+            let value = stats.day(StatsSnapshot.day(day))
+            VStack(alignment: .leading, spacing: S.xl) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top) {
+                        summary(days, day, value).fixedSize(horizontal: true, vertical: false)
+                        Spacer()
+                        arrows(days, day).fixedSize().padding(.top, -S.md)
+                    }
+                    VStack(alignment: .leading) {
+                        summary(days, day, value)
+                        arrows(days, day)
+                    }
+                }
+                grid(days, day)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(interfaceText("每天说了多少字", "Words per day"))
+                    .accessibilityValue([day.formatted(Self.dateStyle.year().month().day().weekday()),
+                                         words(value.words), times(value.dictations)].joined(separator: ", "))
+                    .accessibilityAdjustableAction { direction in
+                        move(direction == .increment ? 1 : -1, days, day)
+                    }
+                ViewThatFits(in: .horizontal) {
+                    HStack { link(day, value).fixedSize(); Spacer(); legend.fixedSize() }
+                    VStack(alignment: .leading) { link(day, value); legend }
+                }
+                .padding(.vertical, size.isAccessibilitySize || value.words == 0 ? 0 : -S.md)
+                if days.week(days.today) < 3 && (hasHistory || stats.total.dictations > 0) {
+                    let date = days.start.formatted(Self.dateStyle.year().month().day())
+                    Text(interfaceText("从 \(date)起统计，每天填一格。", "Counting since \(date), one square a day.")
+                         + (earlierHistory ? interfaceText("以前的记录都还在历史里。", " Your earlier dictations are still in History.") : ""))
+                        .font(.footnote)
+                }
+            }
+            .sheet(isPresented: $choosing) { months(days, day) }
+        }
+        .font(.subheadline)
+        .foregroundStyle(C.Text.secondary)
+        .buttonStyle(.plain)
+        .padding(S.xxl)
+        .background(C.Surface.panel, in: RoundedRectangle(cornerRadius: VW.Radius.overlay))
+    }
+
+    private func summary(_ days: GridDays, _ day: Date, _ value: StatsSnapshot.Totals) -> some View {
+        let label = day == days.today ? interfaceText("今天", "Today") :
+            day == days.adding(-1, to: days.today) ? interfaceText("昨天", "Yesterday") :
+            day.formatted(Self.dateStyle.month().day().weekday())
+        return VStack(alignment: .leading, spacing: S.xxs) {
+            if days.months.count > 1 {
+                Button { choosing = true } label: {
+                    HStack(spacing: S.xxs) { Text(label); Image(systemName: "chevron.down") }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }.padding(.vertical, size.isAccessibilitySize ? 0 : -S.lg)
+                .accessibilityLabel(label + interfaceText("，换个月份", ", choose a month"))
+            } else { Text(label) }
+            HStack(alignment: .firstTextBaseline, spacing: S.xs) {
+                Text(value.words.formatted()).font(.largeTitle.bold()).monospacedDigit()
+                Text(interfaceText("字", value.words == 1 ? "word" : "words")).font(.body)
+            }.foregroundStyle(C.Text.primary).accessibilityElement(children: .combine)
+            if value.words > 0 {
+                Text(times(value.dictations) + interfaceText("，", ", ") + Self.duration(value.seconds))
+            } else if !hasHistory && stats.total.dictations == 0 {
+                Text(interfaceText("说第一句后，这里开始记", "Starts with your first dictation"))
+            } else { Text(interfaceText("这天没有听写", "No dictation this day")) }
+        }
+    }
+
+    private func move(_ step: Int, _ days: GridDays, _ day: Date) {
+        let next = max(days.start, days.adding(step, to: day))
+        picked = next >= days.today ? nil : next
+    }
+
+    private func arrows(_ days: GridDays, _ day: Date) -> some View {
+        HStack(spacing: 0) {
+            if day != days.today {
+                Button { picked = nil } label: {
+                    Text(interfaceText("回到今天", "Today")).frame(minWidth: 44, minHeight: 44)
+                }.foregroundStyle(C.Action.primary)
+            }
+            ForEach([-1, 1], id: \.self) { step in
+                Button { move(step, days, day) } label: {
+                    Image(systemName: step < 0 ? "chevron.left" : "chevron.right")
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(step < 0 ? interfaceText("前一天", "Previous day") : interfaceText("后一天", "Next day"))
+                .disabled(step < 0 ? day == days.start : day == days.today)
+            }
+        }
+    }
+
+    private func months(_ days: GridDays, _ day: Date) -> some View {
+        NavigationStack {
+            List(days.months, id: \.self) { month in
+                Button {
+                    let target = days.selection(for: month)
+                    picked = target == days.today ? nil : target
+                    choosing = false
+                } label: {
+                    HStack {
+                        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                        layout {
+                            Text(month.formatted(Self.dateStyle.year().month(.wide)))
+                            if !size.isAccessibilitySize { Spacer() }
+                            Text(words(stats.month(containing: StatsSnapshot.day(month)).words))
+                        }
+                        if days.calendar.isDate(month, equalTo: day, toGranularity: .month) {
+                            Image(systemName: "checkmark").accessibilityLabel(interfaceText("已选", "Selected"))
+                        }
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }
+            }.navigationTitle(interfaceText("看哪个月", "Choose a month"))
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(interfaceText("关闭", "Close")) { choosing = false }
+                }
+            }
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            .presentationDetents(size.isAccessibilitySize ? [.large] : [.medium, .large])
+            #endif
+        }
+    }
+
+    @ViewBuilder private func link(_ day: Date, _ value: StatsSnapshot.Totals) -> some View {
+        if value.words > 0 {
+            Button { history(StatsSnapshot.day(day)) } label: {
+                HStack(spacing: S.xxs) {
+                    Text(interfaceText("看这天的记录", "View this day"))
+                    Image(systemName: "chevron.right")
+                }.frame(minHeight: 44)
+            }.foregroundStyle(C.Action.primary)
+        }
+    }
+
+    private var legend: some View {
+        HStack(spacing: S.xs) {
+            Text(interfaceText("少", "Less"))
+            ForEach(1...4, id: \.self) { level in
+                RoundedRectangle(cornerRadius: VW.DayTile.radius)
+                    .fill(VW.DayTile.color(level, scheme)).frame(width: S.xl, height: S.xl)
+            }
+            Text(interfaceText("多", "More"))
+        }.font(.caption).accessibilityHidden(true)
+    }
+
+    private func grid(_ days: GridDays, _ day: Date) -> some View {
+        let scale = DayScale(stats.days(in: StatsSnapshot.day(days.start)...StatsSnapshot.day(days.today)).values.map(\.words))
+        let visible = size.isAccessibilitySize ? 7 : 12
+        let count = max(visible, days.week(days.today) + 1)
+        let labels = Array(interfaceText("一二三四五六日", "MTWTFSS"))
+        return GeometryReader { proxy in
+            let side = proxy.size.width / CGFloat(visible + 1)
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    Color.clear.frame(width: side, height: side)
+                    ForEach(0..<7, id: \.self) { i in
+                        Text(i.isMultiple(of: 2) ? String(labels[i]) : "").frame(width: side, height: side)
+                    }
+                }
+                ScrollViewReader { reader in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: 0) {
+                            ForEach(0..<count, id: \.self) { week in
+                                let monday = days.adding(week * 7, to: days.monday)
+                                VStack(spacing: 0) {
+                                    Color.clear.frame(width: side, height: side)
+                                        .overlay(alignment: .leading) {
+                                            let first = max(monday, days.start)
+                                            if week == 0 || (week < count - 1 && days.calendar.component(.day, from: monday) <= 7
+                                                && !days.calendar.isDate(first, equalTo: days.start, toGranularity: .month)) {
+                                                Text(first.formatted(Self.dateStyle.month(.abbreviated))).fixedSize()
+                                                    .padding(.leading, week == 1 ? S.md : 0)
+                                            }
+                                        }
+                                    ForEach(0..<7, id: \.self) { row in
+                                        tile(days.adding(row, to: monday), days, day, scale)
+                                            .frame(width: side, height: side)
+                                    }
+                                }.id(week)
+                            }
+                        }
+                    }
+                    .defaultScrollAnchor(.trailing)
+                    .onChange(of: day) { _, target in reader.scrollTo(days.week(target)) }
+                    .onChange(of: count) { _, _ in reader.scrollTo(days.week(day)) }
+                }
+            }
+        }
+        .aspectRatio(CGFloat(visible + 1) / 8, contentMode: .fit)
+        .font(.caption).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    @ViewBuilder private func tile(_ date: Date, _ days: GridDays, _ day: Date, _ scale: DayScale) -> some View {
+        let shape = RoundedRectangle(cornerRadius: VW.DayTile.radius)
+        if date < days.start { Color.clear }
+        else if date > days.today {
+            shape.strokeBorder(C.Border.standard, style: StrokeStyle(dash: [S.xxs])).padding(S.xxs)
+        } else {
+            let count = stats.day(StatsSnapshot.day(date)).words
+            let level = scale.level(count)
+            shape.fill(VW.DayTile.color(level, scheme))
+                .overlay {
+                    if date == days.today {
+                        Circle().fill(level >= 3 ? C.Surface.panel : C.Text.primary).frame(width: S.sm, height: S.sm)
+                    }
+                }
+                .overlay {
+                    if date == day {
+                        shape.strokeBorder(C.Surface.panel, lineWidth: S.xs)
+                        shape.strokeBorder(C.Text.primary, lineWidth: S.xxs)
+                    }
+                }
+                .padding(S.xxs).contentShape(Rectangle())
+                .onTapGesture { picked = date == days.today ? nil : date }
+                .help(date.formatted(date: .abbreviated, time: .omitted) + ", " + words(count))
+        }
+    }
+}

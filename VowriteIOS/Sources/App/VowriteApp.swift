@@ -12,13 +12,12 @@ struct VowriteApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     @AppStorage("voiceSetup.step") private var setupStep = -1
-    @State private var selectedTab: Tab = .dashboard
-    @State private var showsScenes = false
+    @State private var selectedTab: Tab = .home
     @State private var pendingDeepLink: String?
     @State private var showActivationOverlay = false
 
     enum Tab {
-        case dashboard, settings, personalization, history
+        case home, history, dictionary, settings
     }
 
     init() {
@@ -125,28 +124,26 @@ struct VowriteApp: App {
 
     private var contentView: some View {
         TabView(selection: $selectedTab) {
-            DashboardView()
-                .tabItem {
-                    Label("Home", systemImage: "house")
-                }
-                .tag(Tab.dashboard)
+            HomeView(history: { target in
+                appState.historyTarget = target
+                selectedTab = .history
+            }, settings: { target in
+                appState.settingsTarget = target
+                selectedTab = .settings
+            })
+            .tabItem { Label(interfaceText("首页", "Home"), systemImage: "house") }
+            .tag(Tab.home)
 
-            PersonalizationView(showsScenes: $showsScenes)
-                .tabItem {
-                    Label("Personalization", systemImage: "sparkles")
-                }
-                .tag(Tab.personalization)
-
-            HistoryView()
-                .tabItem {
-                    Label("History", systemImage: "clock")
-                }
+            HistoryView(target: $appState.historyTarget)
+                .tabItem { Label(interfaceText("历史", "History"), systemImage: "clock") }
                 .tag(Tab.history)
 
-            SettingsView()
-                .tabItem {
-                    Label("Settings", systemImage: "gearshape")
-                }
+            DictionaryView()
+                .tabItem { Label(interfaceText("词典", "Dictionary"), systemImage: "book") }
+                .tag(Tab.dictionary)
+
+            SettingsView(target: $appState.settingsTarget)
+                .tabItem { Label(interfaceText("设置", "Settings"), systemImage: "gearshape") }
                 .tag(Tab.settings)
         }
         .tint(VW.Colors.Action.primary)
@@ -257,15 +254,15 @@ struct VowriteApp: App {
         #endif
         switch url.host {
         case "scenes":
-            selectedTab = .personalization
-            showsScenes = true
+            appState.settingsTarget = .scenes
+            selectedTab = .settings
         case "settings":
             selectedTab = .settings
         case "setup":
             setupStep = VoiceSetup.Step.uses.rawValue
         case "activate":
             // Keyboard extension requested bg service activation
-            selectedTab = .dashboard
+            selectedTab = .home
             if !appState.backgroundService.isActive {
                 let duration = savedBGServiceDuration
                 appState.backgroundService.activate(duration: duration)

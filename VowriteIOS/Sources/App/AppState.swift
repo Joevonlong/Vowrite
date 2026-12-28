@@ -20,6 +20,8 @@ final class AppState: ObservableObject {
     @Published var bgServiceError: String?
     @Published var bgServiceRemainingTime: TimeInterval? = nil
     @Published var historyUnavailable: Bool = false
+    @Published var historyTarget: HistoryTarget?
+    @Published var settingsTarget: SettingsTarget?
 
     let modelContainer: ModelContainer
     let engine: DictationEngine
