@@ -2,6 +2,11 @@ import SwiftUI
 import UIKit
 import VowriteKit
 
+// The keyboard host can discard touches that fall on a fully transparent pixel.
+extension UIColor {
+    static let keyboardHitArea = UIColor.black.withAlphaComponent(0.02)
+}
+
 // MARK: - Globe Key (UIKit — uses handleInputModeList)
 
 /// UIViewRepresentable that wires into Apple's official keyboard-switching API.
@@ -14,6 +19,7 @@ struct GlobeKeyButton: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UIButton {
         let button = UIButton(type: .system)
+        button.backgroundColor = .keyboardHitArea
         let config = UIImage.SymbolConfiguration(pointSize: 20, weight: .regular)
         button.setImage(UIImage(systemName: "globe", withConfiguration: config), for: .normal)
         button.tintColor = UIColor.label

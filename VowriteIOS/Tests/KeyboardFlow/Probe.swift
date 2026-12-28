@@ -1,0 +1,231 @@
+import XCTest
+import Network
+
+@MainActor final class Probe: XCTestCase {
+    var a = XCUIApplication()
+    var translate: XCUIElement { a.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Translate to '")).element(boundBy: 1) }
+    var mic: XCUIElement { a.buttons.matching(NSPredicate(format:"label == 'Dictate' AND identifier != 'dictation'")).firstMatch }
+    var finish: XCUIElement { a.buttons["Finish"].firstMatch }
+
+    func testAdd() {
+        continueAfterFailure = false
+        a.launchArguments = ["probe"]
+        a.launch()
+        let s = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        s.launch()
+        for (i,label) in ["General","Keyboard","Keyboards","Add New Keyboard","Vowrite","Vowrite"].enumerated() {
+            if (i == 3 || i == 4) && s.cells["com.vowrite.ios.keyboard"].exists { continue }
+            let cell = s.cells.containing(.staticText, identifier: label).firstMatch
+            let item = i == 3 ? s.cells["AddNewKeyboard"] : cell.exists ? cell :
+                s.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
+            for _ in 0..<4 {
+                if item.waitForExistence(timeout: 1.5) && item.isHittable { break }
+                s.swipeUp()
+            }
+            guard item.isHittable else { print(s.debugDescription); XCTFail(label); return }
+            item.tap()
+        }
+        let access = s.switches["Allow Full Access"].firstMatch
+        if access.value as? String == "1" { return }
+        access.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        let allow = s.buttons["Allow"].firstMatch
+        if allow.waitForExistence(timeout: 2) { allow.tap() }
+        else { XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"].firstMatch.tap() }
+        XCTAssertEqual(access.value as? String, "1")
+    }
+
+    func enter(_ direct: Bool, flags: [String] = []) {
+        continueAfterFailure = false
+        a.launchArguments = ["probe"] + (direct ? ["direct"] : []) + flags
+        a.launch()
+        a.textFields.firstMatch.tap()
+        selectKeyboard()
+    }
+
+    private func selectKeyboard() {
+        for _ in 0..<3 {
+            if translate.waitForExistence(timeout: 4) { return }
+            let next = a.buttons["Next keyboard"].firstMatch
+            guard next.exists else { XCTFail("No keyboard switcher"); return }
+            next.tap()
+        }
+        XCTAssertTrue(translate.waitForExistence(timeout: 2))
+    }
+
+    func testBlankNote() {
+        enter(false, flags: ["unsure"])
+        translate.tap()
+        XCTAssertTrue(finish.waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 1)
+        finish.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let confirm = a.buttons["Insert at cursor"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+        XCTAssertTrue(a.staticTexts["app-closed"].exists)
+        XCTAssertEqual(a.textFields.firstMatch.value as? String, "Input")
+        confirm.tap()
+        XCTAssertEqual(a.textFields.firstMatch.value as? String, "Translated")
+    }
+
+    func testAfterAdd() {
+        enter(false, flags: ["delete"])
+        a.buttons["Delete"].firstMatch.tap()
+        XCTAssertEqual(a.textFields.firstMatch.value as? String, "Vowrit")
+    }
+    func testKeyboardLifecycle() {
+        enter(false)
+        for index in 0..<20 {
+            if index != 0 { a.textFields.firstMatch.tap() }
+            XCTAssertTrue(mic.exists || mic.waitForExistence(timeout: 3))
+            a.buttons["Dismiss input"].tap()
+            XCTAssertTrue(!mic.exists || mic.waitForNonExistence(timeout: 3))
+        }
+        XCUIDevice.shared.press(.home)
+        a.activate()
+        a.textFields.firstMatch.tap()
+        XCTAssertTrue(translate.waitForExistence(timeout: 4))
+        mic.tap()
+        XCTAssertTrue(finish.waitForExistence(timeout: 3))
+        finish.tap()
+        XCTAssertTrue(a.staticTexts["app-closed"].waitForExistence(timeout: 3))
+        XCTAssertEqual(a.textFields.firstMatch.value as? String, "Dictated")
+    }
+
+    func testApp() { exercise(false) }
+    func testKeyboard() { exercise(true) }
+    func exercise(_ direct: Bool) {
+        enter(direct)
+        sequence(field: a.textFields.firstMatch, route: direct ? "direct" : "app")
+    }
+
+    private func sequence(field: XCUIElement, route: String?, modes: [Bool] = [false, true]) {
+        var expected = ""
+        for translation in modes {
+            for action in ["finish","up","down","cancel"] {
+                let start = translation ? translate : mic
+                XCTAssertTrue(start.exists || start.waitForExistence(timeout: 3))
+                start.tap()
+                if let route { XCTAssertTrue(a.staticTexts[route + "-open"].waitForExistence(timeout: 3)) }
+                XCTAssertTrue(finish.exists || finish.waitForExistence(timeout: 3))
+                Thread.sleep(forTimeInterval: 0.75)
+                switch action {
+                case "finish": finish.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                case "cancel": a.buttons["Cancel"].firstMatch.tap()
+                default: drag(finish, by: action == "up" ? -80 : 78)
+                }
+                if action == "finish" || action == "up" {
+                    expected += translation ? "Translated" : "Dictated"
+                    if route == nil {
+                        let insert = a.buttons["Insert at cursor"].firstMatch
+                        if insert.exists { insert.tap() }
+                    }
+                }
+                XCTAssertTrue(mic.exists || mic.waitForExistence(timeout: 3), "\(translation) \(action)")
+                if let route {
+                    let closed = a.staticTexts[route + "-closed"]
+                    XCTAssertTrue(closed.exists || closed.waitForExistence(timeout: 3))
+                }
+                // The host can expose the ready keyboard before applying insertText.
+                if (action == "finish" || action == "up"), field.value as? String != expected {
+                    let inserted = expectation(for: NSPredicate(format: "value == %@", expected), evaluatedWith: field)
+                    wait(for: [inserted], timeout: 2)
+                }
+                XCTAssertEqual(field.value as? String, expected)
+            }
+        }
+        guard let route else { return }
+        mic.press(forDuration: 1.2)
+        XCTAssertTrue(finish.waitForExistence(timeout: 3))
+        finish.tap()
+        expected += "Translated"
+        XCTAssertTrue(mic.waitForExistence(timeout: 3))
+        XCTAssertEqual(field.value as? String, expected)
+        for y in [-80, 78] {
+            drag(mic, by: CGFloat(y))
+            if y < 0 { expected += "Translated" }
+            XCTAssertTrue(mic.waitForExistence(timeout: 3))
+            XCTAssertTrue(a.staticTexts[route + "-closed"].waitForExistence(timeout: 3))
+            XCTAssertEqual(field.value as? String, expected)
+        }
+    }
+
+    private func drag(_ key: XCUIElement, by y: CGFloat) {
+        let start = key.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 1.25, thenDragTo: start.withOffset(CGVector(dx: 0, dy: y)),
+                    withVelocity: .slow, thenHoldForDuration: 0.4)
+    }
+    func testDoubleTap() {
+        enter(false)
+        mic.doubleTap()
+        XCTAssertTrue(a.staticTexts["app-open"].waitForExistence(timeout: 2))
+        XCTAssertTrue(finish.exists)
+        finish.tap()
+        XCTAssertTrue(a.staticTexts["app-closed"].waitForExistence(timeout: 2))
+        XCTAssertEqual(a.textFields.firstMatch.value as? String, "Dictated")
+    }
+
+    func testLateSignal() {
+        enter(false, flags: ["lag"])
+        mic.tap()
+        Thread.sleep(forTimeInterval: 0.4)
+        XCTAssertTrue(a.staticTexts["heard"].exists)
+        XCTAssertTrue(a.staticTexts["Getting ready"].exists)
+        finish.tap()
+        XCTAssertTrue(a.staticTexts["app-closed"].waitForExistence(timeout: 2))
+        XCTAssertEqual(a.textFields.firstMatch.value as? String, "Dictated")
+    }
+
+    func testPreparingApp() { preparing(false) }
+    func testPreparingKeyboard() { preparing(true) }
+
+    private func preparing(_ direct: Bool) {
+        enter(direct, flags: ["silent"])
+        let route = direct ? "direct" : "app"
+        mic.tap()
+        Thread.sleep(forTimeInterval: 0.4)
+        XCTAssertTrue(a.staticTexts[route + "-open"].exists)
+        XCTAssertTrue(a.staticTexts["Getting ready"].exists)
+        finish.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let response = direct ? mic : a.staticTexts["No speech was heard"].firstMatch
+        XCTAssertTrue(response.waitForExistence(timeout: 1.5))
+        XCTAssertTrue(a.staticTexts[route + "-closed"].exists)
+        XCTAssertEqual(a.textFields.firstMatch.value as? String, "Input")
+    }
+
+    /// The app must handle the microphone for this separate host. Direct capture is disabled.
+    func testSafari() throws { try safari(translation: false) }
+    func testSafariTranslation() throws { try safari(translation: true) }
+
+    private func safari(translation: Bool) throws {
+        continueAfterFailure = false
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let listener = try NWListener(using: parameters)
+        defer { listener.cancel() }
+        let ready = expectation(description: "Loopback page")
+        listener.stateUpdateHandler = { if case .ready = $0 { ready.fulfill() } }
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { _, _, _, _ in
+                let page = "<meta name=viewport content='width=device-width'><input aria-label='Voice input' style='font-size:20px'>"
+                let response = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n" + page
+                connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+        listener.start(queue: .global())
+        wait(for: [ready], timeout: 5)
+        let port = try XCTUnwrap(listener.port)
+        a.launchArguments = ["probe", "external"]
+        a.launch()
+        Thread.sleep(forTimeInterval: 2)
+        print("Safari standby", a.staticTexts["PiP unsupported"].exists ? "finite background task" : "PiP")
+        let app = a
+        a = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        a.open(URL(string: "http://127.0.0.1:\(port.rawValue)/")!)
+        let field = a.webViews.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        selectKeyboard()
+        XCTAssertEqual(app.state, .runningBackground)
+        sequence(field: field, route: nil, modes: [translation])
+    }
+}

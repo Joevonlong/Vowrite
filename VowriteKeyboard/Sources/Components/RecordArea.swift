@@ -12,14 +12,16 @@ struct VoicePanel: View {
     @Environment(PencilPanel.self) private var pencil
 
     private enum Touch: Equatable {
-        case mic(MicPress), finish(cancels: Bool, appElapsed: Duration?)
+        case mic(MicPress), finish(cancels: Bool, repeated: Bool)
         /// Its recording ended or never began. Nothing happens until the finger lifts.
         case ignored
     }
 
     @State private var touch: Touch?
+    @State private var lastMicTap: ContinuousClock.Instant?
     @State private var holdTimer: DispatchWorkItem?
     @State private var hint: String?
+    @State private var cancelFrame = CGRect.zero
     /// Resets even when the system takes the touch away.
     @GestureState private var touching = false
 
@@ -55,8 +57,20 @@ struct VoicePanel: View {
             } else {
                 busy
             }
-            touchLayer(enabled: !pencil.dragging && message == nil && (state.stage == .ready || canFinish))
+            touchLayer(enabled: canFinish || (!pencil.dragging && message == nil && state.stage == .ready))
         }
+        .background(PanelTrace { point, width, down in
+            let mic = CGRect(x: (width - Self.micSize.width) / 2, y: Self.micTop,
+                             width: Self.micSize.width, height: Self.micSize.height)
+            if mic.contains(point) {
+                if canFinish { state.trace(down ? .downFinish : .upFinish) }
+                else if state.stage == .ready { state.trace(down ? .downMic : .upMic) }
+                else { state.trace(down ? .busy : .upOther) }
+            } else if state.stage != .ready && cancelFrame.contains(point) {
+                state.trace(down ? .downCancel : .upCancel)
+            } else { state.trace(down ? .downOther : .upOther) }
+        })
+        .coordinateSpace(name: "voice-panel")
         .onChange(of: touching) { _, touching in
             // Wait a turn, so a normal end always runs first.
             if !touching { DispatchQueue.main.async { if !self.touching { interrupted() } } }
@@ -69,7 +83,7 @@ struct VoicePanel: View {
             }
         }
         .onChange(of: state.stage) { _, stage in
-            if stage != .ready { hint = nil }
+            if stage != .ready { hint = nil } else { lastMicTap = nil }
             switch touch {
             case .mic(let press) where press.isHolding && stage != .preparing && stage != .listening: touch = .ignored
             case .finish where !canFinish: touch = .ignored
@@ -114,10 +128,11 @@ struct VoicePanel: View {
 
     // MARK: - Touch
 
-    private var canFinish: Bool { state.stage == .listening }
+    private var canFinish: Bool { state.stage == .listening || state.stage == .preparing }
 
     private func touchLayer(enabled: Bool) -> some View {
-        Color.clear
+        RoundedRectangle(cornerRadius: 36)
+            .fill(Color(uiColor: .keyboardHitArea))
             .frame(width: Self.micSize.width, height: Self.micSize.height)
             .contentShape(RoundedRectangle(cornerRadius: 36))
             .gesture(
@@ -133,8 +148,8 @@ struct VoicePanel: View {
             .accessibilityHint(canFinish ? "" : tr("长按翻译", "Hold to translate"))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction {
-                if state.stage == .listening {
-                    finish(cancels: false, appElapsed: state.appElapsed)
+                if canFinish {
+                    finish(cancels: false)
                 } else if state.stage == .ready { state.startRecording() }
             }
             .offset(y: Self.micTop)
@@ -146,7 +161,7 @@ struct VoicePanel: View {
             switch state.stage {
             case .ready:
                 hint = nil
-                guard state.acceptsThreadTap else { touch = .ignored; return }
+                guard state.acceptsThreadTap else { state.trace(.debounced); touch = .ignored; return }
                 touch = .mic(MicPress())
                 let timer = DispatchWorkItem {
                     guard case .mic(var press) = touch, press.hold() else { return }
@@ -155,18 +170,22 @@ struct VoicePanel: View {
                 }
                 holdTimer = timer
                 DispatchQueue.main.asyncAfter(deadline: .now() + MicPress.holdDelay, execute: timer)
-            case .listening: touch = .finish(cancels: false, appElapsed: state.appElapsed)
-            case .preparing, .working: touch = .ignored
+            case .preparing, .listening:
+                let repeated = lastMicTap.map { $0.duration(to: .now) < .milliseconds(300) } ?? false
+                touch = .finish(cancels: false, repeated: repeated)
+            case .working: state.trace(.busy); touch = .ignored
             }
         case .mic(let old):
             var press = old
             let begins = press.move(to: y)
             guard press != old else { return }
             touch = .mic(press)
+            if press.zone != old.zone { state.trace(press.zone == .up ? .upZone : press.zone == .down ? .downZone : .center) }
             if begins { beginHold() } else if press.zone != old.zone { UISelectionFeedbackGenerator().selectionChanged() }
-        case .finish(let cancels, let elapsed):
+        case .finish(let cancels, let repeated):
             guard MicPress.finishCancels(at: y) != cancels else { return }
-            touch = .finish(cancels: !cancels, appElapsed: elapsed)
+            touch = .finish(cancels: !cancels, repeated: repeated)
+            state.trace(cancels ? .center : .downZone)
             UISelectionFeedbackGenerator().selectionChanged()
         case .ignored: break
         }
@@ -175,6 +194,7 @@ struct VoicePanel: View {
     private func beginHold() {
         holdTimer?.cancel()
         state.startTranslateRecording()
+        state.trace(.hold)
         if !state.defersMicHaptic { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
         if state.stage == .ready { touch = .ignored }
     }
@@ -186,25 +206,30 @@ struct VoicePanel: View {
         switch last {
         case .mic(let press):
             switch press.release(heardSpeech: state.heardSpeech) {
-            case .nothing, .keepListening: break
-            case .dictate: state.startRecording()
-            case .translate: state.stopRecording()
+            case .nothing: state.trace(.shortSwipe)
+            case .keepListening: state.trace(press.zone == .up ? .quiet : .keep)
+            case .dictate:
+                lastMicTap = .now
+                state.startRecording()
+                state.trace(.dictate)
+            case .translate: state.trace(.translate); state.stopRecording()
             case .cancel: cancel()
             }
-        case .finish(let cancels, let elapsed): finish(cancels: cancels, appElapsed: elapsed)
-        case .ignored, nil: break
+        case .finish(let cancels, let repeated):
+            if repeated && !cancels { state.trace(.debounced) }
+            else { finish(cancels: cancels) }
+        case .ignored, nil: state.trace(.ignored)
         }
     }
 
-    private func finish(cancels: Bool, appElapsed: Duration?) {
-        switch MicPress.finishAction(cancels: cancels, appElapsed: appElapsed) {
-        case .cancel: cancel()
-        case .finish: state.stopRecording()
-        case .ignore: break
-        }
+    private func finish(cancels: Bool) {
+        if cancels { cancel() }
+        else if state.waitingWithoutCapture { state.trace(.early); cancel() }
+        else { state.trace(.liftFinish); state.stopRecording() }
     }
 
     private func interrupted() {
+        if touch != nil { state.trace(.systemCancel) }
         holdTimer?.cancel()
         let held = hold != nil
         touch = nil
@@ -212,6 +237,7 @@ struct VoicePanel: View {
     }
 
     private func cancel() {
+        state.trace(.liftCancel)
         state.cancelRecording()
         hint = tr("已取消，没有插入文字", "Cancelled. Nothing was inserted")
     }
@@ -223,7 +249,7 @@ struct VoicePanel: View {
             .fill(VW.Colors.Action.soft)
             .frame(width: 172, height: 146)
             .offset(y: 52)
-        Button { state.startTranslateRecording() } label: {
+        Button { state.startTranslateRecording(); state.trace(.tapTranslation) } label: {
             VStack(spacing: 0) {
                 Image(systemName: "chevron.up").font(.caption2.weight(.semibold)).opacity(0.75)
                 Label(tr("翻译", "Translate"), systemImage: "character.bubble").font(.callout.weight(.medium))
@@ -303,11 +329,11 @@ struct VoicePanel: View {
         default:
             let cancels = finishCancels
             let fill = cancels ? VW.Colors.Status.error : translates ? VW.Colors.Action.primary : VW.Colors.Ink.fill
-            slab(canFinish ? fill : VW.Colors.Key.secondary) {
+            slab(state.stage == .listening ? fill : VW.Colors.Key.secondary) {
                 Label(cancels ? tr("松手，取消", "Release to cancel") : tr("完成", "Finish"),
                       systemImage: cancels ? "xmark" : "checkmark")
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(canFinish ? VW.Colors.Action.onPrimary : VW.Colors.Text.secondary)
+                    .foregroundStyle(state.stage == .listening ? VW.Colors.Action.onPrimary : VW.Colors.Text.secondary)
             }
             .accessibilityHidden(true) // The touch layer speaks for it.
         }
@@ -318,6 +344,7 @@ struct VoicePanel: View {
                 Label(tr("取消", "Cancel"), systemImage: "xmark").font(.subheadline.weight(.medium)).keyCap()
             }
             .buttonStyle(KeyStyle())
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("voice-panel")) } action: { cancelFrame = $0 }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
@@ -607,4 +634,46 @@ struct WaveBars: View {
         .animation(reduceMotion ? nil : .easeOut(duration: hears ? 0.12 : 0.32), value: hears)
         .accessibilityHidden(true)
     }
+}
+
+
+/// Observe the panel independently of the button gestures, including a tap that never reached them.
+/// Never recognizes, delays or cancels touches. Only the button category leaves the panel.
+private struct PanelTrace: UIViewRepresentable {
+    let report: (CGPoint, CGFloat, Bool) -> Void
+
+    final class Observer: UIGestureRecognizer {
+        weak var panel: UIView?
+        var report: ((CGPoint, CGFloat, Bool) -> Void)?
+        override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+        override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            guard let panel, let point = touches.first?.location(in: panel), panel.bounds.contains(point)
+            else { state = .failed; return }
+            report?(point, panel.bounds.width, true)
+        }
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+            if let panel, let point = touches.first?.location(in: panel) { report?(point, panel.bounds.width, false) }
+            state = .failed
+        }
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+    }
+
+    final class Panel: UIView {
+        let observer = Observer()
+        override func didMoveToWindow() {
+            observer.view?.removeGestureRecognizer(observer)
+            observer.panel = self
+            observer.cancelsTouchesInView = false
+            observer.delaysTouchesEnded = false
+            window?.addGestureRecognizer(observer)
+        }
+    }
+
+    func makeUIView(context: Context) -> Panel {
+        let panel = Panel()
+        panel.isUserInteractionEnabled = false
+        return panel
+    }
+    func updateUIView(_ panel: Panel, context: Context) { panel.observer.report = report }
 }

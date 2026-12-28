@@ -1,0 +1,54 @@
+name: Walk
+packages:
+  VowriteKit:
+    path: src/VowriteKit
+settings:
+  IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+  SWIFT_VERSION: "5.0"
+  MARKETING_VERSION: "1.0"
+  CURRENT_PROJECT_VERSION: 1
+  TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  Walk:
+    type: application
+    platform: iOS
+    sources:
+      - path: src/VowriteIOS/Sources
+        excludes: [Services/BackgroundRecordingService.swift]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.vowrite.ios
+      INFOPLIST_FILE: src/VowriteIOS/Info.plist
+      CODE_SIGN_ENTITLEMENTS: src/VowriteIOS/Entitlements/VowriteIOS.entitlements
+    dependencies:
+      - package: VowriteKit
+      - target: Keyboard
+  Keyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - src/VowriteKeyboard/Sources
+      - src/VowriteIOS/Sources/Services/RecordingDelivery.swift
+      - src/VowriteIOS/Sources/Services/DirectRecording.swift
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.vowrite.ios.keyboard
+      INFOPLIST_FILE: src/VowriteKeyboard/Info.plist
+      CODE_SIGN_ENTITLEMENTS: src/VowriteKeyboard/Entitlements/VowriteKeyboard.entitlements
+    dependencies:
+      - package: VowriteKit
+  Probe:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Probe.swift]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: local.walk.probe
+      GENERATE_INFOPLIST_FILE: YES
+      TEST_TARGET_NAME: Walk
+    dependencies:
+      - target: Walk
+schemes:
+  Walk:
+    build:
+      targets:
+        Walk: all
+    test:
+      targets: [Probe]

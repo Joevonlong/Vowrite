@@ -23,6 +23,22 @@ import UIKit
     private var possible: NSKeyValueObservation?
     private var observers: [NSObjectProtocol] = []
 
+    private weak var observedWindow: UIWindow?
+    func observeFold() {
+        guard #available(iOS 27.1, *),
+              let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
+              observedWindow !== window else { return }
+        observedWindow = window
+        window.addInteraction(UIHingeInteraction { [weak log] _, update in
+            switch update.hinge?.status {
+            case .closed: log?.fold = "折叠"
+            case .fullyOpen: log?.fold = "展开"
+            case .partiallyOpen: log?.fold = "部分展开"
+            default: break
+            }
+        })
+    }
+
     // MARK: - Lifetime
 
     func start() throws {
@@ -266,7 +282,7 @@ import UIKit
     nonisolated func pictureInPictureController(
         _ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error
     ) {
-        onMain(controller) { $0.rebuildPiP(after: .failed) }
+        onMain(controller) { $0.rebuildPiP(after: .pipFailed) }
     }
 }
 #endif

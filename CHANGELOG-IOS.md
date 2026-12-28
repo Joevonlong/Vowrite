@@ -17,13 +17,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com).
 
 ### Changed
 
-- **Standby no longer holds the microphone**: Vowrite stays ready in the background through a tiny Picture in Picture window, plays no silent audio, and opens the microphone only between start and stop, so music and videos in other apps keep playing. Standby now stays on until you turn it off; on this first upgrade any shorter duration you had chosen is reset to "always on" once, and you can shorten it again in Settings. If standby is unavailable, or no sound arrives within about two seconds, the keyboard records by itself, which starts more slowly and pauses other audio.
+- **Standby no longer holds the microphone**: Vowrite stays ready in the background through a tiny Picture in Picture window, plays no silent audio, and opens the microphone only between start and stop, so music and videos in other apps keep playing. Standby defaults to Always. Choose 5 min, 10 min, 1 h or 24 h in Settings to switch it off automatically, even across restarts. An existing 1 min selection becomes 5 min. If standby is unavailable, or no sound arrives within about two seconds, the keyboard records by itself, which starts more slowly and pauses other audio.
 - **New voice keyboard**: tap the microphone to dictate; hold it to translate, slide up to get the translation, slide down to cancel, or let go to keep listening. "Recording" appears only once the microphone actually hears something.
 - **New first-run setup**: you dictate a first sentence before adding the keyboard. Groq is the suggested provider, and one key covers speech, polish and translation. Setup follows the phone's language.
 - **F-092 Provider model maintenance**: Shared provider metadata now keeps saved legacy model choices recoverable while showing only documented curated model choices. OpenRouter and Sherpa STT are unavailable until their runtime contracts are validated, and DeepSeek's fresh default is `deepseek-flash`.
 
 ### Added
 
+- **Recording diagnostics** now combine the app and keyboard timeline on this device. Copy up to 2,000 events from the past seven days, without speech, typed text or credentials.
 - **Writing scenes on the pencil key**: X post, message, email, instructions for AI and notes, plus your own, each with a polish level (as is, light, smooth, rewrite). Existing scenes are kept. Long X posts are split into a numbered thread that you insert one post at a time.
 - **Retry with the same recording**: when speech recognition or translation fails, Retry uses the recording you already made. It is kept for up to ten minutes in a protected temporary file and deleted when it is used, discarded, or you leave the keyboard.
 - The keyboard tells a used-up quota from a short-term limit, and says when a key is rejected or a recording is too long.
@@ -32,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com).
 
 ### Fixed
 
+- **Finish and cancel** now respond in the recording keyboard, including while the microphone opens. Finish keeps speech captured before the tap, even if the keyboard still says it is getting ready. A quick double tap starts just one recording.
 - Polishing has an overall time limit, so a slow provider no longer leaves the keyboard waiting.
 
 ### Build

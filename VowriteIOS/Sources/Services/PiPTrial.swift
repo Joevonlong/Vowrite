@@ -1,3 +1,7 @@
+import VowriteKit
+#if os(iOS)
+import UIKit
+#endif
 import Combine
 import Foundation
 
@@ -5,16 +9,25 @@ private let second: UInt64 = 1_000_000_000
 
 /// Dashboard preference. Changing the picker clears the start time, relaunching preserves it.
 enum BGServiceDuration: Int, CaseIterable, Identifiable {
-    case oneMinute = 60, fiveMinutes = 300, tenMinutes = 600, always = 0
+    case fiveMinutes = 300, tenMinutes = 600, oneHour = 3_600, oneDay = 86_400, always = 0
 
     var id: Int { rawValue }
     var seconds: TimeInterval? { self == .always ? nil : TimeInterval(rawValue) }
-    var label: String { self == .always ? "Always" : "\(rawValue / 60) min" }
+    var label: String {
+        switch self {
+        case .always: "Always"
+        case .oneHour, .oneDay: "\(rawValue / 3600) h"
+        case .fiveMinutes, .tenMinutes: "\(rawValue / 60) min"
+        }
+    }
 
     @MainActor static func persisted(in defaults: UserDefaults, key: String = "bgServiceDuration") -> Self {
         // Both launch and the dashboard read here. Retire the always-on microphone's timer once.
         let migrated = key + ".pipMigrated"
-        if !defaults.bool(forKey: migrated) {
+        if defaults.integer(forKey: key) == 60 {
+            defaults.set(Self.fiveMinutes.rawValue, forKey: key)
+            defaults.set(true, forKey: migrated)
+        } else if !defaults.bool(forKey: migrated) {
             defaults.set(Self.always.rawValue, forKey: key)
             defaults.removeObject(forKey: "bgServiceActivatedAt")
             defaults.set(true, forKey: migrated)
@@ -68,71 +81,72 @@ struct PiPRecordingGate {
     }
 }
 
-/// Port types only: a port name can contain a person's name.
-struct PiPRecordingState: Codable, Equatable {
-    var battery: Int?
-    var route = ""
-}
-
-struct RecordingDiagnostic: Codable, Equatable {
-    enum Kind: String, Codable {
-        case standbyStart = "待机开始", standbyEnd = "待机结束", killed = "被系统结束或划掉", lost = "掉线"
-        case pipOn = "画中画开始", pipOff = "画中画停止", interrupted = "被打断"
-        case heard = "开麦请求至收到首个非零音频包", closed = "关麦", failed = "失败"
-        case legacyEstimate = "开麦到首声"
-    }
-
-    let time: Date
-    let kind: Kind
-    let state: PiPRecordingState
-    var ms: Int?
-
-    func line(in zone: TimeZone = .current) -> String {
-        let format = DateFormatter()
-        format.locale = Locale(identifier: "en_US_POSIX")
-        format.timeZone = zone
-        format.dateFormat = "MM-dd HH:mm:ss"
-        var parts = [format.string(from: time), kind == .legacyEstimate ? "旧版首声估算" : kind.rawValue]
-        if let ms { parts.append("\(ms) 毫秒") }
-        parts.append("线路 \(state.route.isEmpty ? "无" : state.route)")
-        parts.append("电量 \(state.battery.map { "\($0)%" } ?? "未知")")
-        return parts.joined(separator: " | ")
-    }
-}
-
-/// Stays on this device. Never holds text or sound.
+/// The original defaults array is imported once. The keyboard only appends.
 @MainActor final class PiPRecordingLog: ObservableObject {
-    static let limit = 500
-    // Keep existing on-device diagnostics readable across updates.
     private static let key = "pipTrialLog", beatKey = "pipTrialLastBeat"
-    @Published private(set) var records: [RecordingDiagnostic]
     private let store: UserDefaults
+    private let journal: RecordingJournal?
+    var number: UInt32?
+    var records: [RecordingDiagnostic] { journal?.read() ?? [] }
 
-    init(store: UserDefaults = .standard) {
+    convenience init() { self.init(store: .standard, journal: .shared) }
+
+    init(store: UserDefaults, journal: RecordingJournal? = nil) {
         self.store = store
-        records = store.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([RecordingDiagnostic].self, from: $0) } ?? []
-        // The last process never ended its standby, so it was killed after its last sign of life.
+        self.journal = journal
+        if let journal, let data = store.data(forKey: Self.key),
+           let old = try? JSONDecoder().decode([RecordingDiagnostic].self, from: data) {
+            let key = Self.key
+            journal.add(old) { store.removeObject(forKey: key) }
+        }
         if let last = store.object(forKey: Self.beatKey) as? Date {
-            add(RecordingDiagnostic(time: last, kind: .killed, state: records.last?.state ?? PiPRecordingState()))
+            add(RecordingDiagnostic(time: last, kind: .killed, state: .init()))
             endStandby()
         }
     }
 
-    var text: String { records.map { $0.line() }.joined(separator: "\n") }
+    var text: String {
+        let entries = records
+        guard !entries.isEmpty else { return "" }
+        return ([header] + entries.map { $0.line() }).joined(separator: "\n")
+    }
+
+    private var header: String {
+        #if os(iOS)
+        var system = utsname()
+        uname(&system)
+        let model = withUnsafeBytes(of: system.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        let duration = BGServiceDuration(rawValue: VowriteStorage.defaults.integer(forKey: "bgServiceDuration")) ?? .always
+        let language = "系统 \(Locale.preferredLanguages.first ?? "?") / 语音 \(LanguageConfig.globalLanguage.rawValue)"
+        let providers = "\(APIConfig.sttProvider.rawValue) / \(APIConfig.polishProvider.rawValue)"
+        return "Vowrite \(version) (\(build)) | iOS \(UIDevice.current.systemVersion) | \(model) | \(fold) | 待机 \(duration.label) | 识别/润色 \(providers) | \(language)"
+        #else
+        return "Vowrite"
+        #endif
+    }
+
+    var fold = "展开状态未知"
 
     func add(_ record: RecordingDiagnostic) {
-        records = Array((records + [record]).suffix(Self.limit))
-        store.set(try? JSONEncoder().encode(records), forKey: Self.key)
+        var entry = record
+        entry.number = number
+        journal?.add([entry])
+        objectWillChange.send()
     }
 
     func beat(at time: Date = Date()) { store.set(time, forKey: Self.beatKey) }
     func endStandby() { store.removeObject(forKey: Self.beatKey) }
 
     func clear() {
-        records = []
+        journal?.clear()
         store.removeObject(forKey: Self.key)
+        objectWillChange.send()
     }
 }
+
 
 /// Sound of one recording. The audio thread appends, the main actor reads. Times are uptime in ns.
 final class PiPRecordingCapture: @unchecked Sendable {

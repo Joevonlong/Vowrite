@@ -1403,7 +1403,7 @@ extension RecordingDeliveryTests {
 
 extension RecordingDeliveryTests {
     @MainActor func testStandbyGraceRequiresBothRetainedFailureAndLiveKeyboard() async throws {
-        for duration in [BGServiceDuration.oneMinute, .fiveMinutes, .tenMinutes] {
+        for duration in BGServiceDuration.allCases where duration != .always {
             let pair = try Pair()
             defer { pair.clean() }
             let ledger = RecordingLedger(file: pair.file)
@@ -1479,5 +1479,55 @@ extension RecordingDeliveryTests {
         check(VowriteError.apiError("Converted Doubao Speech audio exceeds the 100 MB limit."), .tooLong)
         check(VowriteError.apiError("录音文件过大（26.0MB），Whisper 限制 25MB。请缩短录音时间。"), .tooLong)
         XCTAssertNil(RecordingRejection.classify(VowriteError.apiError("STT API request failed (HTTP 503).")))
+    }
+}
+
+extension RecordingDeliveryTests {
+    @MainActor func testKeyboardThroughFirstSoundAndPiPStopOrCancel() throws {
+        final class Mic: PiPRecordingMic {
+            let state = PiPRecordingState()
+            var closes = 0
+            func open(into capture: PiPRecordingCapture) throws {}
+            func close() { closes += 1 }
+        }
+        for translates in [false, true] {
+            for cancel in [false, true] {
+                let pair = try Pair()
+                defer { pair.clean() }
+                let mic = Mic()
+                let core = PiPRecordingCore(mic: mic, log: PiPRecordingLog(store: pair.store))
+                let request = try pair.start(Mode.builtinModes[1], oneShot: translates)
+                var start = KeyboardMicStart.waiting(request.source.id, allowDirect: true)
+                XCTAssertTrue(pair.service.begin(request.source))
+                try core.openMic()
+                let now = DispatchTime.now().uptimeNanoseconds
+                [Float](repeating: 0.3, count: 1600).withUnsafeBufferPointer {
+                    core.capture?.append($0, rate: 16000, start: now, now: now)
+                }
+                XCTAssertEqual(core.tick {
+                    start.update(activeID: request.source.id.uuidString, elapsed: .milliseconds(300),
+                                 sameField: true, directAvailable: true)
+                }, .listening)
+                XCTAssertEqual(start, .listening)
+                XCTAssertEqual(pair.poll(request), .recording)
+                if cancel {
+                    request.clear(in: pair.store)
+                    XCTAssertTrue(pair.keyboard.cancel(request.source))
+                } else {
+                    XCTAssertTrue(request.send(to: pair.store, stop: true))
+                }
+                request.reconcile(in: pair.store, recording: true, stop: { at in
+                    XCTAssertNotNil(core.closeMic(since: at)?.take(before: at))
+                    request.confirmClosed(in: pair.store)
+                    _ = pair.service.publish(translates ? .translated("T") : .transcript("D"), from: request.source)
+                }, finish: { outcome in
+                    _ = core.closeMic()
+                    _ = pair.service.publish(outcome, from: request.source)
+                })
+                XCTAssertEqual(mic.closes, 1)
+                _ = pair.poll(request)
+                XCTAssertEqual(pair.inserts, cancel ? [] : [translates ? "T" : "D"])
+            }
+        }
     }
 }

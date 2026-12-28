@@ -44,7 +44,12 @@ import VowriteKit
         publishMicrophoneAccess()
         NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.publishMicrophoneAccess() } }
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.publishMicrophoneAccess()
+                self?.session.observeFold()
+            }
+        }
         session.onEvent = { [weak self] in self?.handle($0) }
     }
 
@@ -72,6 +77,7 @@ import VowriteKit
             return
         }
         do { try session.start() } catch {
+            RecordingDiagnostic.record(.standbyFailed)
             activationError = "Audio session failed: \(error.localizedDescription)"
             return
         }
@@ -93,7 +99,10 @@ import VowriteKit
         countdown?.invalidate()
         deadline = nil
         remainingTime = nil
-        if let active { finish(active, .cancelled) }
+        if let active {
+            RecordingDiagnostic.record(.cancelled, active.request.source.id)
+            finish(active, .cancelled)
+        }
         discardRetry()
         account()
         heartbeat?.invalidate()
@@ -116,6 +125,7 @@ import VowriteKit
         let remaining = max(0, deadline.timeIntervalSinceNow)
         remainingTime = remaining
         guard remaining == 0, active == nil, ledger.graceRequest(in: store, retry: retry) == nil else { return }
+        RecordingDiagnostic.record(.expired)
         store.set(false, forKey: "bgServiceEnabled")
         store.removeObject(forKey: "bgServiceActivatedAt")
         deactivate()
@@ -130,7 +140,11 @@ import VowriteKit
     private func handle(_ event: PiPRecordingSession.Event) {
         switch event {
         case .changed: updateExpiry()
-        case .interrupted: if let active, isRecording { stop(active, at: nil) }
+        case .interrupted:
+            if let active, isRecording {
+                RecordingDiagnostic.record(.interrupted, active.request.source.id)
+                stop(active, at: nil)
+            }
         case .terminating: return deactivate()
         }
         publishReadiness()
@@ -155,9 +169,21 @@ import VowriteKit
     private func isCurrent(_ job: Job) -> Bool { active?.request.source == job.request.source }
 
     private func reconcile(_ command: RecordingCommand?) {
+        if let command {
+            let kind: RecordingDiagnostic.Kind = switch command {
+            case .start: .receivedStart
+            case .stop: .receivedStop
+            case .cancel: .receivedCancel
+            }
+            RecordingDiagnostic.record(kind, command == .start ? latest?.source.id : active?.request.source.id)
+        }
         guard isActive else { return }
         if let active {
-            active.request.reconcile(in: store, recording: isRecording, stop: { stop(active, at: $0) }, finish: { finish(active, $0) })
+            active.request.reconcile(in: store, recording: isRecording, stop: { stop(active, at: $0) }, finish: { outcome in
+                let lost = RecordingRequest.latest(in: store)?.source == active.request.source
+                RecordingDiagnostic.record(lost ? .disconnected : .cancelled, active.request.source.id)
+                finish(active, outcome)
+            })
         }
         if isActive, active == nil {
             let current = latest
@@ -169,8 +195,10 @@ import VowriteKit
 
     private func start(_ request: RecordingRequest) {
         guard mailbox?.begin(request.source) == true else { return }
+        session.log.number = request.source.id.shortNumber
         if request.retryOf != nil {
             guard let retry, retry.resume(request) else {
+                session.log.number = nil
                 discardRetry()
                 _ = mailbox?.publish(.failure(RecordingRetry.gone), from: request.source)
                 return
@@ -198,8 +226,12 @@ import VowriteKit
             // The mailbox acknowledges receipt immediately. Only this ID confirms real input.
             let verdict = service.core.tick { service.ipc.activeSessionId = request.source.id.uuidString }
             switch verdict {
-            case .silent: service.fallback(job)
-            case .ended: service.stop(job, at: nil)
+            case .silent:
+                RecordingDiagnostic.record(.silence, request.source.id)
+                service.fallback(job)
+            case .ended:
+                RecordingDiagnostic.record(capture.isFull ? .limit : .silence, request.source.id)
+                service.stop(job, at: nil)
             case .idle, .preparing, .listening: break
             }
         }
@@ -207,6 +239,7 @@ import VowriteKit
 
     /// Both startup failures block standby. Publish one request-specific error after releasing input.
     private func fallback(_ job: Job) {
+        RecordingDiagnostic.record(.unavailable, job.request.source.id)
         finish(job, .failure("Microphone unavailable"))
     }
 
@@ -221,6 +254,7 @@ import VowriteKit
     /// nil means the microphone was lost. What was said until then is still used.
     private func stop(_ job: Job, at requested: UInt64?) {
         guard processing == nil else { return }
+        if requested != nil { RecordingDiagnostic.record(.user, job.request.source.id) }
         session.cancelRecovery()
         // Without Picture in Picture the app could be suspended once the microphone is off.
         hold = UIApplication.shared.beginBackgroundTask { [weak self] in
@@ -272,6 +306,7 @@ import VowriteKit
         _ = closeMic()
         if let mailbox {
             let result = ledger.publish(owns(job) ? outcome : .cancelled, from: job.request.source, mailbox: mailbox, raw: raw, duration: duration)
+            if let result { RecordingDiagnostic.result(result, job.request.source.id) }
             if case .error(let code) = result, RecordingRetry.eligible(code) {
                 if retry?.keep(for: latest) == false { retry = nil }
             } else { discardRetry() }
@@ -284,6 +319,7 @@ import VowriteKit
         processing?.cancel()
         processing = nil
         active = nil
+        session.log.number = nil
         release()
         if deadline != nil { updateExpiry() }
         publishReadiness()

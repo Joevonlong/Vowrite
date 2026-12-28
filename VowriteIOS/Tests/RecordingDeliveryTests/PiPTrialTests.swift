@@ -22,10 +22,16 @@ import XCTest
     private let mic = FakeMic()
     private let clock = Clock()
     private lazy var store = UserDefaults(suiteName: suite)!
-    private lazy var core = PiPRecordingCore(mic: mic, log: PiPRecordingLog(store: store), now: { [clock] in clock.now })
+    private lazy var directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+    private lazy var journal = RecordingJournal(directory: directory)
+    private lazy var core = PiPRecordingCore(mic: mic, log: PiPRecordingLog(store: store, journal: journal), now: { [clock] in clock.now })
     private var kinds: [RecordingDiagnostic.Kind] { core.log.records.map(\.kind) }
 
-    override func tearDown() async throws { store.removePersistentDomain(forName: suite) }
+    override func tearDown() async throws {
+        store.removePersistentDomain(forName: suite)
+        _ = journal.read()
+        try? FileManager.default.removeItem(at: directory)
+    }
 
     private func pass(_ seconds: Double) { clock.now += UInt64((seconds * Double(Self.second)).rounded()) }
 
@@ -90,10 +96,41 @@ import XCTest
 
     func testStandbyResumesItsDeadlineAndAlwaysClearsIt() {
         let start = Date(timeIntervalSince1970: 1_000)
-        XCTAssertEqual(BGServiceDuration.oneMinute.deadline(in: store, now: start), start + 60)
-        XCTAssertEqual(BGServiceDuration.oneMinute.deadline(in: store, now: start + 80), start + 60)
+        XCTAssertEqual(BGServiceDuration.fiveMinutes.deadline(in: store, now: start), start + 300)
+        XCTAssertEqual(BGServiceDuration.fiveMinutes.deadline(in: store, now: start + 80), start + 300)
         XCTAssertNil(BGServiceDuration.always.deadline(in: store))
         XCTAssertEqual(BGServiceDuration.tenMinutes.deadline(in: store, now: start + 90), start + 690)
+    }
+
+    func testPickerAndRetiredMinutePreserveStartTime() {
+        XCTAssertEqual(BGServiceDuration.allCases.map(\.label), ["5 min", "10 min", "1 h", "24 h", "Always"])
+        for migrated in [false, true] {
+            store.set(migrated, forKey: "bgServiceDuration.pipMigrated")
+            store.set(60, forKey: "bgServiceDuration")
+            store.set(100, forKey: "bgServiceActivatedAt")
+            XCTAssertEqual(BGServiceDuration.persisted(in: store), .fiveMinutes)
+            XCTAssertEqual(store.integer(forKey: "bgServiceDuration"), 300)
+            XCTAssertEqual(store.double(forKey: "bgServiceActivatedAt"), 100)
+        }
+    }
+
+    func testHourAndDayExpireAtOriginalDeadlineAcrossRestarts() throws {
+        _ = BGServiceDuration.persisted(in: store)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        for seconds in [3_600, 86_400] {
+            store.removeObject(forKey: "bgServiceActivatedAt")
+            store.set(seconds, forKey: "bgServiceDuration")
+            let end = start + Double(seconds)
+            XCTAssertEqual(BGServiceDuration.persisted(in: store).deadline(in: store, now: start), end)
+            // Relaunch before expiry, then restart with no process uptime or in-memory timer.
+            for now in [end - 1, end, end + 90] {
+                let fresh = try XCTUnwrap(UserDefaults(suiteName: suite))
+                let saved = BGServiceDuration.persisted(in: fresh)
+                let deadline = try XCTUnwrap(saved.deadline(in: fresh, now: now))
+                XCTAssertEqual(deadline, end)
+                XCTAssertEqual(deadline <= now, now >= end)
+            }
+        }
     }
 
     func testStandbyAloneNeverOpensInput() {
@@ -227,9 +264,9 @@ import XCTest
     func testRecordLine() {
         let time = Date(timeIntervalSince1970: 0)
         let full = RecordingDiagnostic(time: time, kind: .failed, state: mic.state, ms: 12)
-        XCTAssertEqual(full.line(in: .gmt), "01-01 00:00:00 | 失败 | 12 毫秒 | 线路 In>Out | 电量 80%")
+        XCTAssertEqual(full.line(in: .gmt), "01-01 00:00:00.000 | App | 失败 | 12 毫秒 | 线路 In>Out | 电量 80%")
         let empty = RecordingDiagnostic(time: time, kind: .standbyStart, state: PiPRecordingState())
-        XCTAssertEqual(empty.line(in: .gmt), "01-01 00:00:00 | 待机开始 | 线路 无 | 电量 未知")
+        XCTAssertEqual(empty.line(in: .gmt), "01-01 00:00:00.000 | App | 待机开始")
     }
 
     func testOnlyALongGapCountsAsSuspended() {
@@ -241,20 +278,68 @@ import XCTest
         core.standby(false)
         XCTAssertEqual(kinds, [.standbyStart, .lost, .standbyEnd])
         XCTAssertEqual(core.log.records[1].ms, 6_000)
-        XCTAssertEqual(PiPRecordingLog(store: store).records, core.log.records) // Ended properly, and stored.
+        XCTAssertEqual(PiPRecordingLog(store: store, journal: journal).records, core.log.records) // Ended properly, and stored.
     }
 
     func testKilledStandbyIsReportedOnceAtTheNextLaunch() {
         core.standby(true)
-        XCTAssertEqual(PiPRecordingLog(store: store).records.map(\.kind), [.standbyStart, .killed])
-        XCTAssertEqual(PiPRecordingLog(store: store).records.map(\.kind), [.standbyStart, .killed])
+        XCTAssertEqual(PiPRecordingLog(store: store, journal: journal).records.map(\.kind), [.standbyStart, .killed])
+        XCTAssertEqual(PiPRecordingLog(store: store, journal: journal).records.map(\.kind), [.standbyStart, .killed])
     }
 
-    func testLogIsLimitedAndCanBeCleared() {
-        for _ in 0..<(PiPRecordingLog.limit + 5) { core.note(.pipOn) }
-        XCTAssertEqual(core.log.records.count, PiPRecordingLog.limit)
+    func testLogCanBeCleared() {
+        core.note(.pipOn)
+        XCTAssertEqual(core.log.records.count, 1)
         core.log.clear()
-        XCTAssertTrue(PiPRecordingLog(store: store).records.isEmpty)
+        XCTAssertTrue(PiPRecordingLog(store: store, journal: journal).records.isEmpty)
         XCTAssertEqual(core.log.text, "")
+    }
+}
+
+extension PiPRecordingTests {
+    func testOldLogMigratesOnceAndSharesSessionNumbers() throws {
+        let old = RecordingDiagnostic(time: Date() - 3, kind: .legacyEstimate, state: .init(), ms: 210)
+        store.set(try JSONEncoder().encode([old]), forKey: "pipTrialLog")
+        let log = PiPRecordingLog(store: store, journal: journal)
+        log.number = UUID(uuidString: "ABCDEF12-0000-0000-0000-000000000000")?.shortNumber
+        log.add(RecordingDiagnostic(time: Date(), kind: .heard, state: .init()))
+        XCTAssertEqual(log.records.first, old)
+        XCTAssertTrue(log.text.contains("#ABCDEF12"))
+        XCTAssertNil(store.object(forKey: "pipTrialLog"))
+        XCTAssertEqual(PiPRecordingLog(store: store, journal: journal).records.count, 2)
+    }
+
+    func testSharedJournalOrderingRetentionAndRecovery() throws {
+        let app = journal
+        let keyboard = RecordingJournal(directory: directory)
+        let now = Date()
+        func record(_ index: Int, _ fromKeyboard: Bool) -> RecordingDiagnostic {
+            RecordingDiagnostic(time: now.addingTimeInterval(Double(index) / 1000), kind: .ready,
+                                state: .init(), number: UInt32(index), keyboard: fromKeyboard)
+        }
+        let old = RecordingDiagnostic(time: now - 7 * 86400 - 1, kind: .standbyStart, state: .init())
+        app.add([old] + stride(from: 0, to: 2006, by: 2).map { record($0, false) })
+        keyboard.add(stride(from: 1, to: 2006, by: 2).map { record($0, true) })
+        _ = keyboard.read()
+        let rows = app.read()
+        XCTAssertEqual(rows.compactMap(\.number), (6..<2006).map(UInt32.init))
+        XCTAssertEqual(rows.filter { $0.keyboard == true }.count, 1000)
+        app.clear()
+        app.add([old])
+        XCTAssertTrue(app.read().isEmpty)
+        let file = directory.appendingPathComponent("events.sqlite")
+        try Data("broken".utf8).write(to: file)
+        keyboard.add([record(7, true)])
+        XCTAssertEqual(keyboard.read(), [record(7, true)])
+        XCTAssertEqual(app.read(), [record(7, true)])
+    }
+
+    func testOnlyFixedCategoriesSurviveProviderErrors() throws {
+        let privateText = "example PRIVATE response https://example.invalid/"
+        let kind = RecordingDiagnostic.error(privateText)
+        let entry = RecordingDiagnostic(time: Date(), kind: kind, state: .init())
+        XCTAssertEqual(kind, .failedRequest)
+        XCTAssertFalse(entry.line().contains("PRIVATE"))
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(entry), as: UTF8.self).contains("PRIVATE"))
     }
 }

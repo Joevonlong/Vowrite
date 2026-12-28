@@ -46,7 +46,8 @@ struct ModePanel: View {
                     Spacer(minLength: 0)
                     if !wide || panel.presented {
                         Button { panel.close() } label: {
-                            Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
+                            Image(systemName: "xmark").frame(width: 44, height: 44)
+                                .background(Color(uiColor: .keyboardHitArea)).contentShape(Rectangle())
                         }
                         .accessibilityLabel(tr("关闭", "Close"))
                     }
@@ -92,7 +93,7 @@ struct ModePanel: View {
                                 .font(compact ? .footnote : .subheadline)
                                 .fontWeight(selected ? .semibold : .regular)
                                 .frame(maxWidth: .infinity, minHeight: 44)
-                                .background(selected ? VW.Colors.Key.fill : .clear, in: RoundedRectangle(cornerRadius: 12))
+                                .background(selected ? VW.Colors.Key.fill : Color(uiColor: .keyboardHitArea), in: RoundedRectangle(cornerRadius: 12))
                                 .overlay { if selected { outline } }
                                 .contentShape(Rectangle())
                         }
@@ -179,7 +180,7 @@ private struct OptionPanel<Content: View>: View {
                         Image(systemName: "xmark").font(.body.weight(.medium))
                             .foregroundStyle(VW.Colors.Text.primary)
                             .frame(width: 48, height: 48)
-                            .contentShape(Rectangle())
+                            .background(Color(uiColor: .keyboardHitArea)).contentShape(Rectangle())
                     }
                     .buttonStyle(KeyStyle())
                     .accessibilityLabel(tr("关闭", "Close"))

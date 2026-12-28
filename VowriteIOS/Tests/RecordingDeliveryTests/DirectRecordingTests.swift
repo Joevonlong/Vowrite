@@ -564,3 +564,27 @@ extension DirectRecordingTests {
         XCTAssertFalse(rig.recording.resume(rig.recording.request.retry(with: rig.keyboard.request(.dictation))))
     }
 }
+
+extension DirectRecordingTests {
+    @MainActor func testKeyboardThroughDirectStopOrCancel() async throws {
+        for translates in [false, true] {
+            for cancel in [false, true] {
+                let rig = try Rig(oneShot: translates) { input, _ in
+                    (input.request.mode.isTranslation ? .translated("T") : .transcript("D"), "D")
+                }
+                defer { rig.clean() }
+                rig.speak()
+                XCTAssertEqual(rig.events, [.recording])
+                if cancel { rig.recording.cancel() } else { rig.recording.stop() }
+                rig.pass(1)
+                XCTAssertEqual(rig.mic.closed, 1)
+                if cancel {
+                    XCTAssertNil(rig.recording.takeResult())
+                } else {
+                    let result = try await rig.result()
+                    XCTAssertEqual(result?.payload, .done(translates ? "T" : "D", warning: nil))
+                }
+            }
+        }
+    }
+}

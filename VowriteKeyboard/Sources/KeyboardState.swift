@@ -59,6 +59,33 @@ final class KeyboardState: ObservableObject {
     // IPC
     private let ipc = BackgroundRecordingIPC.shared
     private var pollTimer: Timer?
+    private var lastPoll: UInt64?
+    private var pendingTouch: [(RecordingDiagnostic.Kind, Date)] = []
+    private var previousStage = Stage.ready
+
+    // A microphone tap precedes allocation of its mailbox ID. Preserve the actual timestamps.
+    func trace(_ event: RecordingDiagnostic.Kind, code: Int? = nil) {
+        if event == .downMic { flushTouches(); pendingTouch = [(event, Date())]; return }
+        if event == .upMic, !pendingTouch.isEmpty { pendingTouch.append((event, Date())); return }
+        if [.ignored, .systemCancel, .shortSwipe, .hidden].contains(event) { flushTouches() }
+        RecordingDiagnostic.record(event, request?.source.id, code: code)
+    }
+
+    private func flushTouches(_ id: UUID? = nil) {
+        for (kind, time) in pendingTouch { RecordingDiagnostic.record(kind, id, at: time) }
+        pendingTouch.removeAll()
+    }
+
+    private func traceStage() {
+        guard previousStage != stage else { return }
+        previousStage = stage
+        switch stage {
+        case .ready: trace(.ready)
+        case .working: trace(.working)
+        case .preparing: trace(.preparing)
+        case .listening: trace(.listening)
+        }
+    }
     private var serviceCheckTimer: Timer?
     private static let mailbox = RecordingMailbox(role: .keyboard)
     private static weak var owner: KeyboardState?
@@ -135,6 +162,7 @@ final class KeyboardState: ObservableObject {
 
     /// A new keyboard session never presents a previous session's interruption.
     func reloadConfiguration(appearing: Bool = false) {
+        if appearing { trace(.appeared); traceStage() }
         // A reappearing controller cannot prove continuity of the input target.
         // Never reconstruct a claim or insert a result left by a previous keyboard.
         if canRetry { cancelRecording() }
@@ -295,6 +323,8 @@ final class KeyboardState: ObservableObject {
 
     // Keep the original target and route. Only the mailbox source changes.
     func retryRecording() {
+        defer { traceStage() }
+        trace(.retry)
         guard canRetry, RecordingRetry.acceptsTap(after: lastRetry),
               let old = request, let keyboard = Self.mailbox, Self.owner === self else { return }
         guard let controller = inputViewController, controller.hasFullAccess else { return interrupt(.accessLost) }
@@ -319,6 +349,7 @@ final class KeyboardState: ObservableObject {
                 return recordingGone()
             }
             request = next
+            trace(.sent)
             ipc.sendCommand(.start)
         }
     }
@@ -338,13 +369,14 @@ final class KeyboardState: ObservableObject {
     }
 
     private func start(_ route: Pencil.Route, allowDirectRetry: Bool = true) {
+        defer { flushTouches(); traceStage() }
         guard stage == .ready, thread == nil, acceptsThreadTap else { return }
         let tappedAt = ContinuousClock.now
         if let owner = Self.owner, owner !== self { owner.interrupt(.replaced) }
         if canRetry { cancelRecording() }
         // Never replay a tap later: the keyboard or input target may have changed.
         micClosing = !DirectRecording.canStart(after: direct)
-        guard !micClosing else { return }
+        guard !micClosing else { trace(.closing); return }
         if Self.owner === self { cancelRecording() }
         if case .error(let code) = viewState, LimitNotice(code) != nil {
             viewState = .idle
@@ -367,6 +399,7 @@ final class KeyboardState: ObservableObject {
             style: nil, globalLanguage: LanguageConfig.globalLanguage
         ) else { viewState = .error("Translate mode not configured"); return }
         Self.owner = self
+        flushTouches(attempt.source.id)
         request = attempt
         resultRoute = (attempt.mode.writingScene == .x, attempt.mode.isTranslation || attempt.source.intent != .dictation)
         target = field
@@ -378,6 +411,7 @@ final class KeyboardState: ObservableObject {
         appStartedAt = tappedAt
         micStart = .waiting(attempt.source.id, allowDirect: allowDirectRetry)
         prepare(attempt)
+        trace(.sent)
         ipc.sendCommand(.start)
         startPolling()
     }
@@ -409,6 +443,7 @@ final class KeyboardState: ObservableObject {
     private func startDirect(_ attempt: RecordingRequest, in view: UIView) {
         let request = attempt.forExercise(raw: VoiceSetup.Exercise.live()?.raw == true)
         self.request = request
+        trace(.direct)
         guard request.isConfigured() else { finish(.error("Missing configuration"), cancel: true); return }
         let polish = SpeculativePolish()
         let limit = DirectAudio.maxDuration(for: APIConfig.stt.provider)
@@ -418,6 +453,7 @@ final class KeyboardState: ObservableObject {
         }
         recording.onEvent = { [weak self] event in
             guard let self, self.request?.source == request.source else { return }
+            defer { traceStage() }
             switch event {
             case .recording:
                 showRecording(request)
@@ -427,6 +463,7 @@ final class KeyboardState: ObservableObject {
                 stoppedAt = stoppedAt ?? Date()
                 viewState = .processing
             case .unavailable:
+                trace(.unavailable)
                 if micStart == .retrying {
                     directFailed = true
                     finish(.error(KeyboardMicStart.unavailable), cancel: true)
@@ -437,6 +474,7 @@ final class KeyboardState: ObservableObject {
                 if !ipc.isServiceAlive { directFailed = true }
                 start(lastRoute, allowDirectRetry: false)
             case .interrupted:
+                trace(.interrupted)
                 finish(.error("Recording interrupted (phone call or other audio)"), cancel: true)
             }
         }
@@ -447,13 +485,24 @@ final class KeyboardState: ObservableObject {
         recording.start()
     }
 
+    /// Direct input reports the first sample synchronously. An app recording may already
+    /// contain speech when the keyboard is still waiting for its next IPC poll.
+    var waitingWithoutCapture: Bool {
+        isPreparing && (direct?.isOpening ?? (micStart == .retrying))
+    }
+
     func stopRecording() {
+        defer { traceStage() }
         let instant = DispatchTime.now().uptimeNanoseconds
-        guard stage == .listening, stoppedAt == nil, let request else { return }
+        guard let request else { trace(.noRequest); return }
+        guard stoppedAt == nil else { trace(.duplicate); return }
+        guard stage == .listening || stage == .preparing else { trace(.notListening); return }
+        if waitingWithoutCapture { cancelRecording(); return }
         if let direct {
-            guard !direct.isOpening else { return }
+            guard !direct.isOpening else { trace(.opening); cancelRecording(); return }
             stoppedAt = Date()
             isStopping = true
+            trace(.directStop)
             direct.stop()
             return
         }
@@ -463,18 +512,24 @@ final class KeyboardState: ObservableObject {
         }
         stoppedAt = Date()
         isStopping = true
+        // Only the app can trim to the tap and decide whether to return speech.
+        // Never time out into direct capture once the user has asked to stop.
+        isPreparing = false
+        micStart.cancel()
+        trace(.stopSent)
         ipc.sendCommand(.stop)
     }
 
     /// The user cancelled. Everything else must use `interrupt`.
     func cancelRecording() {
-        guard request != nil else { return }
+        guard request != nil else { trace(.noRequest); return }
         micStart.cancel()
         finish(.idle, cancel: true)
     }
 
     private func interrupt(_ reason: RecordingStop) {
         guard request != nil else { return }
+        trace(.interruption, code: reason.rawValue)
         finish(.idle, cancel: true)
         show(reason)
     }
@@ -525,6 +580,7 @@ final class KeyboardState: ObservableObject {
             discardHeld(.resultExpired)
             return
         }
+        RecordingDiagnostic.record(.inserted, held.source.id)
         self.held = nil
         ipc.sendCommand(.stop) // Wake the service to book the receipt.
         viewState = afterInsertion(held.warning)
@@ -542,7 +598,7 @@ final class KeyboardState: ObservableObject {
     private func finish(_ state: ViewState, cancel: Bool = false) {
         guard let request else { return }
         request.clear(in: VowriteStorage.defaults)
-        if cancel { _ = Self.mailbox?.cancel(request.source) }
+        if cancel { trace(.cancelSent); _ = Self.mailbox?.cancel(request.source) }
         if let direct {
             self.direct = nil
             direct.cancel() // Closes the microphone and deletes the audio, whatever the state.
@@ -552,6 +608,9 @@ final class KeyboardState: ObservableObject {
             ipc.sendCommand(cancel ? .cancel : .stop)
         }
         if Self.owner === self { Self.owner = nil }
+        if case .awaitingInsert = state { trace(.held) }
+        trace(.ready)
+        previousStage = .ready
         self.request = nil
         retryDeadline = nil
         lastRetry = nil
@@ -568,6 +627,7 @@ final class KeyboardState: ObservableObject {
 
     /// Also runs when the user switches to another keyboard.
     func viewWillDisappear() {
+        trace(.hidden)
         if canRetry { cancelRecording() }
         interrupt(.keyboardClosed)
         discardHeld(.keyboardClosed)
@@ -608,6 +668,7 @@ final class KeyboardState: ObservableObject {
 
     private func startPolling() {
         stopPolling()
+        lastPoll = DispatchTime.now().uptimeNanoseconds
         let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.pollIPCState() }
         }
@@ -616,11 +677,18 @@ final class KeyboardState: ObservableObject {
     }
 
     private func stopPolling() {
+        lastPoll = nil
         pollTimer?.invalidate()
         pollTimer = nil
     }
 
     private func pollIPCState() {
+        let tick = DispatchTime.now().uptimeNanoseconds
+        if let lastPoll, tick - lastPoll > 500_000_000 {
+            RecordingDiagnostic.record(.stalled, request?.source.id, ms: Int((tick - lastPoll) / 1_000_000))
+        }
+        lastPoll = tick
+        defer { traceStage() }
         guard let request, let keyboard = Self.mailbox, let controller = inputViewController else {
             interrupt(.keyboardClosed)
             return
@@ -655,19 +723,23 @@ final class KeyboardState: ObservableObject {
             // The host may report this insert synchronously, which is not a field change.
             target = nil
             insertFirst($0, into: proxy)
+            trace(.inserted)
         }
         guard self.request?.source == request.source else { return }
+        if let result { RecordingDiagnostic.result(result, request.source.id) }
         if isPreparing {
             switch result {
             case .recording, nil, .error(KeyboardMicStart.unavailable):
                 let failure = result == .error(KeyboardMicStart.unavailable) ? KeyboardMicStart.unavailable : nil
                 micStart.update(activeID: ipc.activeSessionId, elapsed: appElapsed ?? .zero, failure: failure,
                                 sameField: !unsure, directAvailable: directAvailable)
+                if failure == nil, micStart != .listening, (appElapsed ?? .zero) >= .milliseconds(2300) { trace(.timeout) }
                 switch micStart {
                 case .listening:
                     showRecording(request)
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 case .retrying:
+                    trace(.fallback)
                     // Retire the source before waiting. Never poll its result again.
                     release = KeyboardMicStart.Release()
                     request.clear(in: VowriteStorage.defaults)
@@ -748,6 +820,7 @@ final class KeyboardState: ObservableObject {
             }
             return
         }
+        RecordingDiagnostic.result(result.payload, request.source.id)
         switch result.payload {
         case .done(let text, let warning):
             let ready = HeldResult(source: request.source, text: text, warning: warning, record: result.record)
@@ -760,7 +833,7 @@ final class KeyboardState: ObservableObject {
             target = nil
             let inserted = ready.insert(keyboard: keyboard) { insertFirst($0, into: proxy) }
             guard self.request?.source == request.source else { return }
-            if inserted { finish(afterInsertion(warning)) } else { interrupt(.superseded) }
+            if inserted { trace(.inserted); finish(afterInsertion(warning)) } else { interrupt(.superseded) }
         case .error(let message):
             failed(message)
         case .cancelled, .recording:

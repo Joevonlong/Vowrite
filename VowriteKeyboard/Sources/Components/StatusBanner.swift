@@ -42,7 +42,8 @@ struct KeyboardMessage: View {
                     Button(action: secondary.1) { Text(secondary.0).font(.subheadline.weight(.medium)).keyCap() }
                 }
                 if let discard {
-                    Button(action: discard) { Image(systemName: "xmark").frame(width: 44, height: 44) }
+                    Button(action: discard) { Image(systemName: "xmark").frame(width: 44, height: 44)
+                        .background(Color(uiColor: .keyboardHitArea)).contentShape(Rectangle()) }
                         .accessibilityLabel(tr(discardLabel.0, discardLabel.1))
                 }
             }
