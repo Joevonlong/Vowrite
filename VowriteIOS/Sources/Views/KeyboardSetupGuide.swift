@@ -2,44 +2,15 @@ import SwiftUI
 import VowriteKit
 
 struct KeyboardSetupGuide: View {
-    enum Step {
-        case addKeyboard
-        case enableFullAccess
-    }
-
-    let step: Step
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            switch step {
-            case .addKeyboard:
-                guideRow(number: 1, text: "Open Settings")
-                guideRow(number: 2, text: "General > Keyboard")
-                guideRow(number: 3, text: "Keyboards > Add New Keyboard...")
-                guideRow(number: 4, text: "Select Vowrite")
-
-            case .enableFullAccess:
-                guideRow(number: 1, text: "Open Settings > Vowrite")
-                guideRow(number: 2, text: "Tap Keyboards")
-                guideRow(number: 3, text: "Enable \"Allow Full Access\"")
-            }
-        }
-        .vwIOSCard()
-        .padding(.horizontal, 24)
-    }
-
-    private func guideRow(number: Int, text: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Text("\(number)")
-                .font(.caption)
-                .fontWeight(.bold)
-                .foregroundStyle(VW.Colors.Action.primary)
-                .frame(width: 28, height: 28)
-                .background(VW.Colors.Action.soft, in: Circle())
-
-            Text(text)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-        }
+        let steps = [
+            interfaceText("点“打开系统设置”，再点“键盘”", "Tap Open Settings, then Keyboards"),
+            interfaceText("打开 Vowrite", "Turn on Vowrite"),
+            interfaceText("打开“允许完全访问”，点“允许”", "Turn on Allow Full Access and confirm"),
+            interfaceText("在任何输入框切到 Vowrite 键盘一次，再回来，这里会显示“已打开”", "Switch to the Vowrite keyboard once in any text field, then come back. This page will show On.")
+        ]
+        VStack(alignment: .leading, spacing: VW.Spacing.md) {
+            ForEach(steps.indices, id: \.self) { i in Text("\(i + 1). \(steps[i])") }
+        }.font(.subheadline).foregroundStyle(VW.Colors.Text.secondary)
     }
 }

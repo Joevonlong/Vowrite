@@ -2,7 +2,7 @@ import SwiftUI
 import VowriteKit
 
 let sceneChinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
-func sceneCopy(_ zh: String, _ en: String) -> String { sceneChinese ? zh : en }
+func sceneCopy(_ zh: String, _ en: String) -> String { interfaceText(zh, en) }
 
 struct ModeEditorSheet: View {
     let existingMode: Mode?
@@ -46,42 +46,44 @@ struct ModeEditorSheet: View {
         reset ? sceneCopy("恢复默认", "Restore defaults") : sceneCopy("删除场景", "Delete scene")
     }
 
+    private var example: String {
+        switch level {
+        case .raw: interfaceText("呃，明天下午三点，不对，四点开会", "um, meeting tomorrow at three, no, four")
+        case .light: interfaceText("明天下午四点开会。", "Meeting tomorrow at four.")
+        case .smooth: interfaceText("明天下午四点开会，请准时。", "The meeting is tomorrow at 4 pm. Please be on time.")
+        case .rewrite: interfaceText("会议定在明天下午四点，请准时参加。", "Our meeting is set for 4 pm tomorrow. Please arrive on time.")
+        }
+    }
+
+    private var levels: some View {
+        ForEach(PolishLevel.allCases.filter { $0 != .raw || level == .raw }, id: \.self) { value in
+            Button { level = value } label: {
+                Text(value.label(chinese: sceneChinese)).frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+                    .background(value == level ? VW.Colors.Action.soft : VW.Colors.Surface.canvas, in: RoundedRectangle(cornerRadius: VW.Radius.control))
+            }.accessibilityAddTraits(value == level ? .isSelected : [])
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    TextField(sceneCopy("名称", "Name"), text: $name)
-                        .accessibilityLabel(sceneCopy("名称", "Name"))
+                    HStack {
+                        Button { showIcons = true } label: {
+                            Image(systemName: icon).frame(width: 44, height: 44).contentShape(Rectangle())
+                        }.buttonStyle(.borderless).accessibilityLabel(interfaceText("换图标", "Change icon"))
+                        TextField(interfaceText("例如：周报", "For example: Weekly report"), text: $name, axis: .vertical)
+                            .accessibilityLabel(interfaceText("名称", "Name"))
+                    }
                 } header: {
                     heading(sceneCopy("名称", "Name"), name.count, 12)
                 }
-                Section {
-                    TextField(sceneCopy("描述你的要求", "Describe the result"), text: $instructions, axis: .vertical)
-                        .lineLimit(5...12)
-                        .accessibilityLabel(instructionsTitle)
-                } header: {
-                    heading(instructionsTitle, instructions.count, 500)
-                }
                 Section(sceneCopy("改动多少", "How much to change")) {
-                    let levels = PolishLevel.allCases.filter { $0 != .raw }
-                    if level == .raw {
-                        Text(sceneCopy("现在是原样，不润色。选一档就会打开。", "As is. Choose a level to turn on polishing."))
-                            .font(.footnote).foregroundStyle(VW.Colors.Text.secondary)
-                        HStack {
-                            ForEach(levels, id: \.self) { value in
-                                Button { level = value } label: {
-                                    Text(value.label(chinese: sceneChinese)).frame(maxWidth: .infinity, minHeight: 44)
-                                }
-                            }
-                        }.buttonStyle(.borderless)
-                    } else {
-                        Picker(sceneCopy("改动多少", "How much to change"), selection: $level) {
-                            ForEach(levels, id: \.self) { value in
-                                Text(value.label(chinese: sceneChinese)).tag(value)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                    }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: VW.Spacing.xs) { levels }.fixedSize(horizontal: true, vertical: false)
+                        VStack(spacing: VW.Spacing.xs) { levels }
+                    }.buttonStyle(.borderless)
+                    Text(example).font(.footnote).foregroundStyle(VW.Colors.Text.secondary)
                     if existingMode?.losesVariables(level: level, instructions: instructions) == true {
                         Text(sceneCopy("更改档位后，模板变量会当作普通文字，不再替换。",
                                        "Changing the level will treat template variables as plain text."))
@@ -89,9 +91,11 @@ struct ModeEditorSheet: View {
                     }
                 }
                 Section {
-                    Button { showIcons = true } label: {
-                        Label(sceneCopy("图标（选填）", "Icon (optional)"), systemImage: icon)
-                    }
+                    TextField(sceneCopy("描述你的要求", "Describe the result"), text: $instructions, axis: .vertical)
+                        .lineLimit(5...12)
+                        .accessibilityLabel(instructionsTitle)
+                } header: {
+                    heading(instructionsTitle, instructions.count, 500)
                 }
                 if let mode = existingMode {
                     Button(changeTitle, role: .destructive) { confirmChange = true }
@@ -142,7 +146,7 @@ struct ModeEditorSheet: View {
     }
 
     @ViewBuilder private func heading(_ title: String, _ count: Int, _ limit: Int) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: VW.Spacing.xs) {
             HStack {
                 Text(title)
                 Spacer()
@@ -164,8 +168,11 @@ struct ModeEditorSheet: View {
         let manager = ModeManager.shared
         manager.reload()
         if let mode = existingMode {
-            manager.updateMode(mode.editingScene(name: name == Self.editableName(mode) ? mode.name : name,
-                                                 instructions: instructions, level: level, icon: icon))
+            guard let latest = manager.modes.first(where: { $0.id == mode.id }) else { dismiss(); return }
+            manager.updateMode(latest.editingScene(name: name == Self.editableName(mode) ? latest.name : name,
+                                                 instructions: instructions == mode.editableInstructions ? latest.editableInstructions : instructions,
+                                                 level: level == mode.sceneLevel ? latest.sceneLevel : level,
+                                                 icon: icon == mode.icon ? latest.icon : icon))
         } else if var draft = Mode.customScene(name: name, prompt: instructions, level: level) {
             draft.icon = icon
             manager.addMode(draft)
@@ -181,6 +188,10 @@ private struct iOSIconPickerView: View {
     @Binding var selected: String
     @Environment(\.dismiss) private var dismiss
 
+    private static let names = interfaceText(
+        "麦克风|闪光|信封|聊天|笔记|代码|文档|列表|人物|公文包|毕业帽|画笔|工具|心形|星星|闪电|地球|音符|相机|书本|铅笔|扩音器|旗帜|标签|书签|报纸|电话|图表|思考|文字气泡",
+        "Microphone|Sparkles|Envelope|Chat|Note|Code|Document|List|Person|Briefcase|Graduation cap|Brush|Tools|Heart|Star|Lightning|Globe|Music|Camera|Book|Pencil|Megaphone|Flag|Tag|Bookmark|Newspaper|Phone|Chart|Thinking|Text bubble"
+    ).components(separatedBy: "|")
     private static let icons = [
         "mic.fill", "sparkles", "envelope", "bubble.left", "note.text",
         "chevron.left.forwardslash.chevron.right", "doc.text", "list.bullet",
@@ -195,8 +206,9 @@ private struct iOSIconPickerView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 56))], spacing: 12) {
-                    ForEach(Self.icons, id: \.self) { icon in
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 56))], spacing: VW.Spacing.xl) {
+                    ForEach(Self.icons.indices, id: \.self) { index in
+                        let icon = Self.icons[index]
                         let isSelected = selected == icon
                         Button {
                             selected = icon
@@ -216,7 +228,7 @@ private struct iOSIconPickerView: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(isSelected ? VW.Colors.Action.primary : VW.Colors.Text.primary)
-                        .accessibilityLabel(icon.replacingOccurrences(of: ".", with: " "))
+                        .accessibilityLabel(Self.names[index])
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 }
