@@ -11,7 +11,7 @@ struct HomeView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var size
-    @AppStorage("keyboard_full_access", store: VowriteStorage.defaults) private var fullAccess = false
+    @AppStorage("keyboard_full_access", store: VowriteStorage.defaults) private var fullAccess: Bool?
     @Environment(\.modelContext) private var context
     @Query(Self.historyQuery(.reverse, limit: 2)) private var records: [DictationRecord]
     @Query(Self.historyQuery(.forward, limit: 1)) private var first: [DictationRecord]
@@ -24,7 +24,7 @@ struct HomeView: View {
     @State private var frequent: [(word: String, count: Int)] = []
 
     private var fresh: Bool { records.isEmpty && app.stats.total.dictations == 0 }
-    private var ready: Bool { access.allowed && access.added && fullAccess && issue == nil }
+    private var ready: Bool { access.allowed && access.added && fullAccess == true && issue == nil }
     private var earlier: Bool {
         guard let start = app.stats.startDay, let oldest = first.first else { return false }
         return StatsSnapshot.day(oldest.createdAt) < start
@@ -113,11 +113,6 @@ struct HomeView: View {
             interfaceText("还没填 \(names) 的密钥，现在说话不会出字", "Missing API key for \(names). Dictation won’t work."))
     }
 
-    private var keyboardHint: String {
-        interfaceText("在任何输入框切到 Vowrite 键盘一次，再回来",
-                      "Switch to the Vowrite keyboard once in any text field, then come back.")
-    }
-
     @ViewBuilder private var notices: some View {
         if fresh {
             heading(ready ? interfaceText("说第一句", "Your first dictation") :
@@ -130,8 +125,8 @@ struct HomeView: View {
                 } else {
                     setupRow("mic", interfaceText("允许麦克风", "Allow the microphone"), access.allowed, .keyboard)
                     Divider()
-                    setupRow("keyboard", interfaceText("添加键盘", "Add the keyboard"), access.added && fullAccess, .keyboard,
-                             fullAccess ? nil : keyboardHint)
+                    setupRow("keyboard", interfaceText("添加键盘", "Add the keyboard"), access.hint(fullAccess) == nil, .keyboard,
+                             access.hint(fullAccess))
                     Divider()
                     setupRow("key", interfaceText("连接服务商", "Connect a provider"), issue == nil, .provider, issue)
                 }
@@ -140,10 +135,7 @@ struct HomeView: View {
             if !access.allowed {
                 warning(interfaceText("没有麦克风权限，不能录音", "No microphone access, so recording is off")) { settings(.keyboard) }
             }
-            if !access.added || !fullAccess {
-                warning(access.added ? keyboardHint : interfaceText("还没有添加键盘，不能录音",
-                                                                     "Add the keyboard to record.")) { settings(.keyboard) }
-            }
+            if let hint = access.hint(fullAccess) { warning(hint) { settings(.keyboard) } }
             if let issue { warning(issue) { settings(.provider) } }
         }
         if app.historyUnavailable {
@@ -173,14 +165,7 @@ struct HomeView: View {
     }
 
     private func warning(_ text: String, fix: @escaping () -> Void) -> some View {
-        HStack {
-            Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
-            Text(text)
-            Spacer()
-            Button(action: fix) {
-                Text(interfaceText("去处理", "Fix")).frame(minWidth: 44, minHeight: 44)
-            }.accessibilityLabel(interfaceText("去处理，", "Fix, ") + text)
-        }.font(.subheadline).foregroundStyle(C.Status.warning).homePanel()
+        WarningBanner(text, button: interfaceText("去处理", "Fix"), action: fix)
     }
 
     @ViewBuilder private var activity: some View {
@@ -222,7 +207,7 @@ struct HomeView: View {
                 UIPasteboard.general.string = text
                 copied = record.id
             } label: {
-                Image(systemName: copied == record.id ? "checkmark" : "doc.on.doc")
+                Image(systemName: copied == record.id ? "checkmark" : "doc.on.doc").foregroundStyle(C.Action.primary)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }.accessibilityLabel((copied == record.id ? interfaceText("已复制", "Copied") : interfaceText("复制", "Copy")) + separator + time)
         }

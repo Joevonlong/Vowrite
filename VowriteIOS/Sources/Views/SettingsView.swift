@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import VowriteKit
 
 enum SettingsTarget: Equatable { case scenes, voice, keyboard, provider }
@@ -25,7 +26,7 @@ struct SettingsView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.scenePhase) private var phase
     @ObservedObject private var modes = ModeManager.shared
-    @AppStorage("keyboard_full_access", store: VowriteStorage.defaults) private var fullAccess = false
+    @AppStorage("keyboard_full_access", store: VowriteStorage.defaults) private var fullAccess: Bool?
     @State private var path: [Page] = []
     @State private var sound = SoundFeedback.isEnabled
     @State private var access = KeyboardAccess()
@@ -41,24 +42,24 @@ struct SettingsView: View {
                     link(.scenes, "pencil", String(modes.pencilScenes.count))
                     link(.preferences, "note.text", prompt.isEmpty ? interfaceText("未填写", "None") : interfaceText("已填写", "Added"))
                     link(.language, "globe", interfaceText("译成", "To ") + modes.settingsTarget.settingsName)
-                }
+                }.listRowBackground(VW.Colors.Surface.panel)
                 Section(interfaceText("录音", "Recording")) {
                     link(.voice, "waveform", app.bgServiceError != nil ? interfaceText("没有打开", "Not running") :
                          app.bgServiceActive ? BGServiceDuration.persisted(in: VowriteStorage.defaults).settingsLabel : interfaceText("关着", "Off"),
                          app.bgServiceError != nil)
-                    let ok = access.added && fullAccess && access.allowed
+                    let ok = access.added && fullAccess == true && access.allowed
                     link(.keyboard, "keyboard", ok ? interfaceText("正常", "OK") : interfaceText("需要处理", "Needs attention"), !ok)
-                    Toggle(isOn: $sound) { Label(interfaceText("提示音", "Sounds"), systemImage: "bell") }
+                    Toggle(isOn: $sound) { SettingsRow(icon: "bell", title: interfaceText("提示音", "Sounds"), disclosure: false) }
                         .onChange(of: sound) { _, value in SoundFeedback.isEnabled = value }
-                }
+                }.listRowBackground(VW.Colors.Surface.panel)
                 Section(interfaceText("服务商", "Provider")) {
                     let missing = config.settingsIssue?.message ?? (config.missingKeys.isEmpty ? nil : interfaceText("缺密钥", "Key missing"))
                     link(.provider, "key", missing ?? config.summary, missing != nil)
-                }
+                }.listRowBackground(VW.Colors.Surface.panel)
                 Section(interfaceText("帮助", "Help")) {
                     link(.about, "info.circle", AppVersion.current)
                     link(.diagnostics, "clock.arrow.circlepath")
-                }
+                }.listRowBackground(VW.Colors.Surface.panel)
             }
             .onAppear(perform: refresh)
             .textCase(nil).vwIOSForm()
@@ -95,7 +96,9 @@ struct SettingsView: View {
     private func external(_ title: String, _ detail: String, _ url: String) -> some View {
         Link(destination: URL(string: url)!) {
             HStack {
-                LabeledContent(title, value: detail).foregroundStyle(VW.Colors.Text.primary)
+                Text(title).foregroundStyle(VW.Colors.Text.primary)
+                Spacer()
+                if !detail.isEmpty { Text(detail).foregroundStyle(VW.Colors.Text.secondary).padding(.trailing, VW.Spacing.sm) }
                 Image(systemName: "arrow.up.right").font(.footnote).foregroundStyle(VW.Colors.Text.secondary)
             }.frame(minHeight: VW.Spacing.section)
         }
@@ -112,12 +115,14 @@ struct SettingsView: View {
         case .diagnostics: RecordingDiagnosticsView(log: app.backgroundService.session.log)
         case .about:
             Form {
-                LabeledContent(interfaceText("版本", "Version"), value: AppVersion.current)
-                let repo = "https://github.com/Joevonlong/Vowrite"
-                external(interfaceText("更新记录", "What’s new"), "", repo + "/blob/main/CHANGELOG-IOS.md")
-                external(interfaceText("网站", "Website"), "vowrite.com", "https://vowrite.com")
-                external(interfaceText("源代码和问题反馈", "Source code and issues"), "GitHub", repo)
-                external(interfaceText("许可", "License"), "MIT", repo + "/blob/main/LICENSE")
+                Group {
+                    LabeledContent(interfaceText("版本", "Version"), value: AppVersion.current)
+                    let repo = "https://github.com/Joevonlong/Vowrite"
+                    external(interfaceText("更新记录", "What’s new"), "", repo + "/blob/main/CHANGELOG-IOS.md")
+                    external(interfaceText("网站", "Website"), "vowrite.com", "https://vowrite.com")
+                    external(interfaceText("源代码和问题反馈", "Source code and issues"), "GitHub", repo)
+                    external(interfaceText("许可", "License"), "MIT", repo + "/blob/main/LICENSE")
+                }.listRowBackground(VW.Colors.Surface.panel)
             }
         }
     }
@@ -151,5 +156,32 @@ struct SettingsRow: View {
     }
     @ViewBuilder private var detail: some View {
         if !value.isEmpty { Text(value).foregroundStyle(bad ? VW.Colors.Status.error : VW.Colors.Text.secondary) }
+    }
+}
+
+// MARK: - VocabularyCSVDocumentIOS (F-074)
+
+/// FileDocument for vocabulary CSV on iOS (mirrors VocabularyCSVDocument in VowriteMac).
+struct VocabularyCSVDocumentIOS: FileDocument {
+    static var readableContentTypes: [UTType] { [.commaSeparatedText] }
+    static var writableContentTypes: [UTType] { [.commaSeparatedText] }
+
+    var csv: String
+
+    init(csv: String) {
+        self.csv = csv
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents,
+              let text = String(data: data, encoding: .utf8) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        self.csv = text
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        let data = Data(csv.utf8)
+        return FileWrapper(regularFileWithContents: data)
     }
 }

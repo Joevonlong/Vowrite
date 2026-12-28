@@ -36,7 +36,7 @@ sed -i '' '/if hasCompletedOnboarding && setupStep < 0 {/c\
                     else { appState.backgroundService.activate() }\
                 }\
             } else if hasCompletedOnboarding \&\& setupStep < 0 {
-    /@State private var showsScenes/i\
+    /@State private var selectedTab:/i\
     @State private var sample = CommandLine.arguments.contains("delete") ? "Vowrite" : ""
 ' VowriteIOS/Sources/App/VowriteApp.swift
 sed -i '' 's/switch AVAudioApplication.shared.recordPermission {/switch AVAudioApplication.recordPermission.granted {/
@@ -105,6 +105,7 @@ device=iPhone-16
 runtime=iOS-27-2
 if [[ ${DUO:-0} == 1 ]]; then device=iPhone-Duo; runtime=iOS-27-2-iPhone19-4; fi
 id=$(xcrun simctl create StopFlow "com.apple.CoreSimulator.SimDeviceType.$device" "com.apple.CoreSimulator.SimRuntime.$runtime")
+if [[ -n ${SIM_LITE:-} ]]; then python3 "$SIM_LITE" on "$id"; fi
 args=(-project Walk.xcodeproj -scheme Walk -derivedDataPath dd -jobs 4 -destination "platform=iOS Simulator,id=$id" -parallel-testing-enabled NO)
 xcodebuild "${args[@]}" build-for-testing
 uptime | tee /dev/stderr | awk '{exit !($(NF-2)+0 <= 30)}' || { echo "High load, retry later"; exit 1; }

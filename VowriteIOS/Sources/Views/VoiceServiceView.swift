@@ -18,25 +18,33 @@ struct VoiceServiceView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.scenePhase) private var phase
     @State private var duration = BGServiceDuration.persisted(in: VowriteStorage.defaults)
+    @State private var allowed = KeyboardAccess().allowed
     @State private var slow = false
     @State private var revision = 0
 
     var body: some View {
         Form {
-            if app.bgServiceError != nil {
-                if AVAudioApplication.shared.recordPermission != .granted {
-                    Text(interfaceText("没有麦克风权限，不能录音", "No microphone access, so recording is off"))
-                    Button(interfaceText("去处理", "Fix access")) { KeyboardAccess.request { retry() } }
-                } else {
-                    Text(interfaceText("系统现在不让用麦克风，比如正在通话。通话结束后回到 Vowrite，会自动再试。",
-                                       "The system isn’t giving Vowrite the microphone, for example during a call. It will try again when you come back after the call."))
-                    Button(interfaceText("重试", "Retry"), action: retry)
-                }
-                Button(interfaceText("不用了，关掉", "Turn off instead")) { toggle(false) }
+            if !allowed {
+                WarningBanner(interfaceText("没有麦克风权限，不能录音", "No microphone access, so recording is off"),
+                              button: interfaceText("去处理", "Fix access")) {
+                    KeyboardAccess.request {
+                        allowed = KeyboardAccess().allowed
+                        if allowed && app.bgServiceError != nil { retry() }
+                    }
+                }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            } else if app.bgServiceError != nil {
+                WarningBanner(interfaceText("系统现在不让用麦克风，比如正在通话。通话结束后回到 Vowrite，会自动再试。",
+                                            "The system isn’t giving Vowrite the microphone, for example during a call. It will try again when you come back after the call."),
+                              button: interfaceText("重试", "Retry"), action: retry)
+                    .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             } else if slow && app.bgServiceActive {
                 Text(interfaceText("开始录音会慢一点。可能是别的画中画视频占着，关掉它再试试。",
                                    "Recording may start more slowly. Close any other Picture in Picture video and try again."))
                     .foregroundStyle(VW.Colors.Status.warning)
+            }
+            if app.bgServiceError != nil {
+                Button(interfaceText("不用了，关掉", "Turn off instead")) { toggle(false) }
+                    .listRowBackground(VW.Colors.Surface.panel)
             }
             Section {
                 Toggle(interfaceText("语音服务", "Voice service"), isOn: Binding(get: { app.bgServiceActive }, set: toggle))
@@ -44,7 +52,7 @@ struct VoiceServiceView: View {
             } footer: {
                 Text(interfaceText("开着时一点就录，也不打断正在放的声音。没在说话时，麦克风是关的。",
                                    "When on, recording starts at once and other audio keeps playing. The microphone is off unless you are speaking."))
-            }
+            }.listRowBackground(VW.Colors.Surface.panel)
             Section {
                 ForEach(BGServiceDuration.allCases) { choice in
                     Button { start(choice) } label: {
@@ -65,10 +73,12 @@ struct VoiceServiceView: View {
                 }
             } header: { Text(interfaceText("开多久", "Keep it on for")) } footer: {
                 if !app.bgServiceActive { Text(interfaceText("选一个时长会同时打开。", "Choosing a time also turns it on.")) }
-            }
+            }.listRowBackground(VW.Colors.Surface.panel)
         }
         .onChange(of: phase) { _, value in
-            if value == .active, app.bgServiceError != nil, AVAudioApplication.shared.recordPermission == .granted { retry() }
+            guard value == .active else { return }
+            allowed = KeyboardAccess().allowed
+            if allowed && app.bgServiceError != nil { retry() }
         }
         .onReceive(app.backgroundService.session.log.objectWillChange) { revision += 1 }
         .task(id: revision) {

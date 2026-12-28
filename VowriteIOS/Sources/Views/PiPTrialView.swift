@@ -25,19 +25,19 @@ struct RecordingDiagnosticsView: View {
                     Label(copied ? interfaceText("已复制", "Copied") : interfaceText("复制全部日志", "Copy all logs"), systemImage: "doc.on.doc")
                 }.disabled(rows.isEmpty)
                 Button(role: .destructive) { clear = true } label: {
-                    Label(interfaceText("清空日志", "Clear logs"), systemImage: "trash")
+                    Label(interfaceText("清空日志", "Clear logs"), systemImage: "trash").foregroundStyle(VW.Colors.Status.error)
                 }.disabled(rows.isEmpty)
                 .confirmationDialog(interfaceText("清空诊断日志？", "Clear the diagnostic logs?"), isPresented: $clear, titleVisibility: .visible) {
                     Button(interfaceText("清空日志", "Clear logs"), role: .destructive) { log.clear() }
                 } message: { Text(interfaceText("不影响历史和统计。", "History and statistics are not affected.")) }
             } footer: {
                 Text(interfaceText("报告问题时用。只存在这台手机上，不记文字和声音。", "For reporting problems. Kept on this phone only, without any text or audio."))
-            }
+            }.listRowBackground(VW.Colors.Surface.panel)
             Section(interfaceText("最近 100 条", "Last 100")) {
                 if snapshot == nil { ProgressView() }
                 else if rows.isEmpty { Text(interfaceText("还没有日志", "No logs yet")) }
                 ForEach(rows) { row in Text(row.line).font(.caption.monospacedDigit()).fixedSize(horizontal: false, vertical: true) }
-            }
+            }.listRowBackground(VW.Colors.Surface.panel)
         }
         .onReceive(log.objectWillChange) { revision += 1 }
         .task(id: revision) {
