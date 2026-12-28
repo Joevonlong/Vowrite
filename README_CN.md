@@ -71,7 +71,7 @@ Vowrite 设计上支持自定义：
 
 Vowrite 使用自签名证书签名，未经 Apple 公证。在 macOS 14 上，首次打开时请右键点击应用并选择 **打开**。在 macOS 15 及更高版本上，右键 → 打开 已无法绕过 Gatekeeper：请先打开一次应用，然后进入 **系统设置 → 隐私与安全性**，点击 **仍要打开**。之后即可正常启动。
 
-#### Beta 版（v0.3.0.0-beta.1）
+#### Beta 版（v0.3.0.0-beta.3）
 
 Beta 发布在同一个 [Releases](https://github.com/Joevonlong/Vowrite/releases) 页面，标记为 **Pre-release**，不是默认下载，想尝鲜时再到该页面选择。Beta 的新内容：
 

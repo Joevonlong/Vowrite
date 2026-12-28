@@ -71,7 +71,7 @@ Lade die neueste `.dmg` von [**Releases**](https://github.com/Joevonlong/Vowrite
 
 Vowrite ist mit einem selbstsignierten Zertifikat signiert und wird nicht von Apple notarisiert. Unter macOS 14 beim ersten Mal per Rechtsklick **Öffnen** wählen. Ab macOS 15 umgeht Rechtsklick → Öffnen Gatekeeper nicht mehr: Öffne die App einmal, gehe dann zu **Systemeinstellungen → Datenschutz & Sicherheit** und klicke auf **Dennoch öffnen**. Danach startet sie normal.
 
-#### Beta (v0.3.0.0-beta.1)
+#### Beta (v0.3.0.0-beta.3)
 
 Die Beta liegt auf derselben [Releases](https://github.com/Joevonlong/Vowrite/releases)-Seite und ist als **Pre-release** markiert. Sie ist nicht der Standard-Download — wähle sie dort nur, wenn du sie ausprobieren möchtest. Neu in der Beta:
 
