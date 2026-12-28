@@ -216,7 +216,7 @@ struct OnboardingView: View {
             Spacer(minLength: 0)
             VStack(spacing: 12) {
                 example("mic.fill", copyForSetup("点一下，听写", "Tap to dictate"))
-                example("mic.fill", copyForSetup("按住说，上滑输出翻译", "Hold, speak, slide up to translate"), slide: true)
+                example("mic.fill", copyForSetup("按住说，上滑翻译，直接松手取消", "Hold to speak. Slide up to translate or release in place to cancel."), slide: true)
                 example("pencil", copyForSetup("点铅笔，按场景写", "Tap the pencil to write for a scene"))
             }.setupDetail()
             Spacer(minLength: 0)

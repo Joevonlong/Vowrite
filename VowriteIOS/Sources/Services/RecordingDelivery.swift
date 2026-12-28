@@ -804,9 +804,18 @@ final class RecordingJournal: @unchecked Sendable {
             let lifetime = Progress(totalUnitCount: 1)
             #if os(iOS)
             let done = DispatchSemaphore(value: 0)
+            let writing = DispatchGroup()
             ProcessInfo.processInfo.performExpiringActivity(withReason: "Recording diagnostics") { expired in
                 defer { done.signal() }
-                if expired { lifetime.cancel() } else { work(lifetime) }
+                if expired {
+                    lifetime.cancel()
+                    // The initial callback may never run. Wait only for work already in flight.
+                    _ = writing.wait(timeout: .now() + .milliseconds(50))
+                } else {
+                    writing.enter()
+                    defer { writing.leave() }
+                    if !lifetime.isCancelled { work(lifetime) }
+                }
             }
             done.wait()
             #else
@@ -843,7 +852,7 @@ final class RecordingJournal: @unchecked Sendable {
         if result == SQLITE_OK, !lifetime.isCancelled { body(db) }
         let error = result == SQLITE_OK ? sqlite3_errcode(db) : result
         sqlite3_close(db)
-        guard recover, [SQLITE_CORRUPT, SQLITE_NOTADB].contains(error) else { return }
+        guard !lifetime.isCancelled, recover, [SQLITE_CORRUPT, SQLITE_NOTADB].contains(error) else { return }
         try? FileManager.default.removeItem(at: file)
         try? FileManager.default.removeItem(atPath: file.path + "-journal")
         flock(fd, LOCK_UN)
@@ -869,6 +878,7 @@ final class RecordingJournal: @unchecked Sendable {
                     }
                     guard result == SQLITE_DONE else { return }
                 }
+                guard !lifetime.isCancelled else { return }
                 if sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK { onCommit?() }
             }
         }

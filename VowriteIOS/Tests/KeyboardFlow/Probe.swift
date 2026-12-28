@@ -20,7 +20,13 @@ import Network
                 s.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
             for _ in 0..<4 {
                 if item.waitForExistence(timeout: 1.5) && item.isHittable { break }
-                s.swipeUp()
+                let window = s.windows.firstMatch
+                if i > 0 && window.frame.width > window.frame.height {
+                    // On the unfolded Duo, swipe the detail pane instead of the Settings sidebar.
+                    let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.8))
+                    start.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.35)),
+                                withVelocity: .slow, thenHoldForDuration: 0.2)
+                } else { s.swipeUp() }
             }
             guard item.isHittable else { print(s.debugDescription); XCTFail(label); return }
             item.tap()
@@ -134,10 +140,9 @@ import Network
         }
         guard let route else { return }
         mic.press(forDuration: 1.2)
-        XCTAssertTrue(finish.waitForExistence(timeout: 3))
-        finish.tap()
-        expected += "Translated"
         XCTAssertTrue(mic.waitForExistence(timeout: 3))
+        XCTAssertTrue(a.staticTexts[route + "-closed"].waitForExistence(timeout: 3))
+        XCTAssertFalse(finish.exists)
         XCTAssertEqual(field.value as? String, expected)
         for y in [-80, 78] {
             drag(mic, by: CGFloat(y))
@@ -177,12 +182,29 @@ import Network
     func testPreparingApp() { preparing(false) }
     func testPreparingKeyboard() { preparing(true) }
 
-    private func preparing(_ direct: Bool) {
+    func testQuickSwipeApp() { preparing(false, swipe: true) }
+    func testQuickSwipeKeyboard() { preparing(true, swipe: true) }
+
+    private func preparing(_ direct: Bool, swipe: Bool = false) {
         enter(direct, flags: ["silent"])
         let route = direct ? "direct" : "app"
-        mic.tap()
+        if swipe {
+            mic.press(forDuration: 0.9)
+            XCTAssertTrue(a.staticTexts[route + "-closed"].waitForExistence(timeout: 3))
+            XCTAssertTrue(mic.waitForExistence(timeout: 3))
+            XCTAssertFalse(finish.exists)
+            XCTAssertEqual(a.textFields.firstMatch.value as? String, "Input")
+            let start = mic.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -80)),
+                        withVelocity: .fast, thenHoldForDuration: 0)
+        } else {
+            mic.tap()
+        }
+        // Check directly after settling: an extra XCTest polling interval can cross
+        // the app's two-second silent-input deadline before Finish is tapped.
         Thread.sleep(forTimeInterval: 0.4)
         XCTAssertTrue(a.staticTexts[route + "-open"].exists)
+        XCTAssertTrue(finish.exists)
         XCTAssertTrue(a.staticTexts["Getting ready"].exists)
         finish.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let response = direct ? mic : a.staticTexts["No speech was heard"].firstMatch

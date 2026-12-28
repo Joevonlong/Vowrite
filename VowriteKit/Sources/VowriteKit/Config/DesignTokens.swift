@@ -184,7 +184,7 @@ public enum VW {
 /// keyboard target can take a new file.
 ///
 /// A tap dictates. Holding, or moving up early, starts a translation recording. Then only the
-/// release decides: up is translate now, down is cancel, anywhere else keeps listening.
+/// release decides: up translates (or waits for speech), all other positions cancel.
 public struct MicPress: Equatable {
     public enum Zone: Equatable { case center, up, down }
     public enum Release: Equatable { case nothing, dictate, keepListening, translate, cancel }
@@ -237,9 +237,8 @@ public struct MicPress: Equatable {
     public func release(heardSpeech: Bool) -> Release {
         guard isHolding else { return swiped ? .nothing : .dictate }
         switch zone {
-        case .center: return .keepListening
         case .up: return heardSpeech ? .translate : .keepListening
-        case .down: return .cancel
+        case .center, .down: return .cancel
         }
     }
 

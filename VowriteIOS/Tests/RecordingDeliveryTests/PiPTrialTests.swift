@@ -287,24 +287,28 @@ import XCTest
         XCTAssertEqual(PiPRecordingLog(store: store, journal: journal).records.map(\.kind), [.standbyStart, .killed])
     }
 
-    func testLogCanBeCleared() {
+    func testLogCanBeCleared() async {
         core.note(.pipOn)
         XCTAssertEqual(core.log.records.count, 1)
         core.log.clear()
         XCTAssertTrue(PiPRecordingLog(store: store, journal: journal).records.isEmpty)
-        XCTAssertEqual(core.log.text, "")
+        let snapshot = await core.log.snapshot()
+        XCTAssertTrue(snapshot.recent.isEmpty)
+        XCTAssertEqual(snapshot.text, "")
     }
 }
 
 extension PiPRecordingTests {
-    func testOldLogMigratesOnceAndSharesSessionNumbers() throws {
+    func testOldLogMigratesOnceAndSharesSessionNumbers() async throws {
         let old = RecordingDiagnostic(time: Date() - 3, kind: .legacyEstimate, state: .init(), ms: 210)
         store.set(try JSONEncoder().encode([old]), forKey: "pipTrialLog")
         let log = PiPRecordingLog(store: store, journal: journal)
         log.number = UUID(uuidString: "ABCDEF12-0000-0000-0000-000000000000")?.shortNumber
         log.add(RecordingDiagnostic(time: Date(), kind: .heard, state: .init()))
         XCTAssertEqual(log.records.first, old)
-        XCTAssertTrue(log.text.contains("#ABCDEF12"))
+        let snapshot = await log.snapshot()
+        XCTAssertEqual(snapshot.recent, log.records.reversed().map { $0.line() })
+        XCTAssertTrue(snapshot.text.contains("#ABCDEF12"))
         XCTAssertNil(store.object(forKey: "pipTrialLog"))
         XCTAssertEqual(PiPRecordingLog(store: store, journal: journal).records.count, 2)
     }

@@ -105,10 +105,17 @@ struct PiPRecordingGate {
         }
     }
 
-    var text: String {
-        let entries = records
-        guard !entries.isEmpty else { return "" }
-        return ([header] + entries.map { $0.line() }).joined(separator: "\n")
+    struct Snapshot: Sendable {
+        let recent: [String]
+        let text: String
+    }
+
+    func snapshot() async -> Snapshot {
+        await Task.detached(priority: .userInitiated) { [journal, header] in
+            let lines = journal?.read().map { $0.line() } ?? []
+            return Snapshot(recent: Array(lines.suffix(100).reversed()),
+                            text: lines.isEmpty ? "" : ([header] + lines).joined(separator: "\n"))
+        }.value
     }
 
     private var header: String {

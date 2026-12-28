@@ -145,7 +145,7 @@ struct VoicePanel: View {
             .accessibilityElement()
             .accessibilityHidden(!enabled)
             .accessibilityLabel(canFinish ? tr("完成", "Finish") : tr("听写", "Dictate"))
-            .accessibilityHint(canFinish ? "" : tr("长按翻译", "Hold to translate"))
+            .accessibilityHint(canFinish ? "" : tr("按住说，上滑松手翻译，直接松手取消", "Hold to speak. Slide up and release to translate, or release in place to cancel."))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction {
                 if canFinish {
@@ -207,7 +207,7 @@ struct VoicePanel: View {
         case .mic(let press):
             switch press.release(heardSpeech: state.heardSpeech) {
             case .nothing: state.trace(.shortSwipe)
-            case .keepListening: state.trace(press.zone == .up ? .quiet : .keep)
+            case .keepListening: state.trace(.quiet)
             case .dictate:
                 lastMicTap = .now
                 state.startRecording()
@@ -515,8 +515,7 @@ private struct HoldGuide: View {
                 .foregroundStyle(up ? VW.Colors.Action.onPrimary : VW.Colors.Text.primary)
                 .offset(y: 43)
             if !up {
-                Text(down ? tr("松手，取消", "Release to cancel") : preparing ? tr("准备中", "Getting ready")
-                        : tr("松手，继续听", "Release to keep listening"))
+                Text(tr("松手，取消", "Release to cancel"))
                     .foregroundStyle(VW.Colors.Text.primary)
                     .offset(y: 103)
             }
@@ -525,7 +524,6 @@ private struct HoldGuide: View {
                     .foregroundStyle(down ? VW.Colors.Status.error : VW.Colors.Action.primary)
                     .offset(y: 136)
             }
-            if !down { small(tr("下滑，取消", "Slide down to cancel")).offset(y: 234) }
         }
         .font(.callout.weight(.semibold))
         .accessibilityHidden(true)

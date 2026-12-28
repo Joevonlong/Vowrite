@@ -18,7 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com).
 ### Changed
 
 - **Standby no longer holds the microphone**: Vowrite stays ready in the background through a tiny Picture in Picture window, plays no silent audio, and opens the microphone only between start and stop, so music and videos in other apps keep playing. Standby defaults to Always. Choose 5 min, 10 min, 1 h or 24 h in Settings to switch it off automatically, even across restarts. An existing 1 min selection becomes 5 min. If standby is unavailable, or no sound arrives within about two seconds, the keyboard records by itself, which starts more slowly and pauses other audio.
-- **New voice keyboard**: tap the microphone to dictate; hold it to translate, slide up to get the translation, slide down to cancel, or let go to keep listening. "Recording" appears only once the microphone actually hears something.
+- **New voice keyboard**: tap the microphone to dictate. Hold to speak, then slide up and release to translate. Releasing in place or sliding down cancels. Slide up before speaking to start a translation recording, then tap Finish. "Recording" appears only once the microphone actually hears something.
 - **New first-run setup**: you dictate a first sentence before adding the keyboard. Groq is the suggested provider, and one key covers speech, polish and translation. Setup follows the phone's language.
 - **F-092 Provider model maintenance**: Shared provider metadata now keeps saved legacy model choices recoverable while showing only documented curated model choices. OpenRouter and Sherpa STT are unavailable until their runtime contracts are validated, and DeepSeek's fresh default is `deepseek-flash`.
 

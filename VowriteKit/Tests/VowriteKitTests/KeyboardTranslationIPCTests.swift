@@ -38,10 +38,11 @@ final class MicPressTests: XCTestCase {
         XCTAssertTrue(lifted.isHolding)
     }
 
-    func testReleaseWithoutSlidingKeepsListening() {
-        XCTAssertEqual(release(press([], heldAfter: 0)), [.keepListening, .keepListening])
-        XCTAssertEqual(release(press([-55, 63], heldAfter: 0)), [.keepListening, .keepListening])
-        XCTAssertEqual(release(press([30], heldAfter: 1)), [.keepListening, .keepListening])
+    func testCenterCancelsEvenWhilePreparingOrAfterReturningFromUp() {
+        XCTAssertEqual(release(press([], heldAfter: 0)), [.cancel, .cancel])
+        XCTAssertEqual(release(press([-55, 63], heldAfter: 0)), [.cancel, .cancel])
+        XCTAssertEqual(release(press([-80, 0])), [.cancel, .cancel])
+        XCTAssertEqual(release(press([30], heldAfter: 1)), [.cancel, .cancel])
     }
 
     func testUpTranslatesOnlyAfterSpeech() {
