@@ -23,6 +23,7 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 
 ### Changed
 
+- General settings can reopen the first-run guide; the Chinese interface now includes the missing scene names and recording overlay text.
 - **Navigation and setup** now use a redesigned sidebar, menu bar controls and first-run guide. Settings are organized by task, and Dictionary brings vocabulary and replacements together.
 - **Custom services** let you save a key offline, even before you finish entering the URL and model. A rejected key must be corrected before saving.
 
@@ -32,6 +33,8 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 
 ### Fixed
 
+- **Microphone selection now controls recording**: If the selected microphone is unplugged or unavailable, Vowrite uses the system default and reports the fallback in the menu. The microphone list can also switch back to System default.
+- **ChatGPT sign-in and hotkey conflicts are safer**: If a refreshed ChatGPT sign-in can’t be saved, Vowrite keeps the existing one. When a shortcut conflicts with another shortcut, Vowrite explains the conflict and keeps the existing shortcut.
 - A rejected Doubao Speech key now prompts you to correct it and no longer offers Save anyway.
 
 - Vowrite checks that the field you started in still has focus before pasting, as far as macOS reports it. If focus moved, nothing is pasted and you can insert the text at the cursor or copy it.

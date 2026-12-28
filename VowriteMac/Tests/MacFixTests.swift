@@ -5,6 +5,8 @@ import VowriteKit
 
 final class MacFixUITests: XCTestCase {
     @MainActor func testConflictDoesNotSave() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["VOWRITE_DISPOSABLE_VM"] == "1",
+                          "Hotkey registration must run in a disposable user profile")
         let manager = MacHotkeyManager()
         let old = manager.keyCode
         for key in [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
@@ -24,7 +26,9 @@ final class MacFixUITests: XCTestCase {
     }
 }
 extension MacFixUITests {
-    func testDismissal() {
+    func testDismissal() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["VOWRITE_DISPOSABLE_VM"] == "1",
+                          "Onboarding settings tests require a disposable user profile")
         let suite = "test.vowrite.onboarding." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }

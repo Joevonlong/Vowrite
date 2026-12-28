@@ -47,6 +47,11 @@ let package = Package(
             name: "BuiltinVoiceEffectsTests",
             dependencies: ["BuiltinVoiceEffects"],
             path: "BuiltinVoiceEffects/Tests"
+        ),
+        .testTarget(
+            name: "VowriteMacTests",
+            dependencies: ["VowriteMac", "VowriteKit"],
+            path: "Tests"
         )
     ]
 )
