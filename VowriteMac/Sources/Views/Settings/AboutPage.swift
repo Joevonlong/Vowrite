@@ -1,7 +1,6 @@
 import VowriteKit
 import SwiftUI
 
-typealias AboutPageView = GeneralPageView
 
 struct AboutSections: View {
     @ObservedObject private var updater = MacUpdateManager.shared

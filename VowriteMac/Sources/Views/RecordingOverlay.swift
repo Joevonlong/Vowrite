@@ -45,7 +45,7 @@ private struct BuiltinVoiceEffectOverlay: View {
         if appState.engine.isInTranslateSession, let raw = appState.engine.sessionTranslationTarget {
             return ("globe", "→ \(SupportedLanguage(rawValue: raw)?.shortLabel ?? raw.uppercased())")
         }
-        if appState.engine.isInPerAppModeSession, let name = appState.engine.sessionModeOverrideName {
+        if appState.engine.isInPerAppModeSession, let name = appState.sessionModeTitle {
             return ("theatermasks", name)
         }
         return nil
@@ -101,7 +101,7 @@ struct RecordingBarView: View {
         if appState.engine.isInTranslateSession, let raw = appState.engine.sessionTranslationTarget {
             return ("globe", "→ \(SupportedLanguage(rawValue: raw)?.shortLabel ?? raw.uppercased())")
         }
-        if appState.engine.isInPerAppModeSession, let name = appState.engine.sessionModeOverrideName {
+        if appState.engine.isInPerAppModeSession, let name = appState.sessionModeTitle {
             return ("theatermasks", name)
         }
         return nil
@@ -119,19 +119,19 @@ struct RecordingBarView: View {
 
     private var recordingBar: some View {
         HStack(spacing: 8) {
-            capsuleButton("Cancel recording", icon: "xmark", primary: false) { appState.cancelRecording() }
+            capsuleButton(interfaceText("取消录音", "Cancel recording"), icon: "xmark", primary: false) { appState.cancelRecording() }
             VStack(spacing: 2) {
                 WaveformView(level: appState.audioLevel, maximumHeight: isCompact ? 22 : 20)
                     .frame(maxWidth: .infinity)
                     .frame(height: isCompact ? 22 : 20)
-                    .accessibilityLabel("Recording")
+                    .accessibilityLabel(interfaceText("录音中", "Recording"))
                 if !isCompact {
                     Text(durationText).font(.system(size: 11, weight: .medium, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.75))
                 }
             }
-            .help("Recording · \(durationText)")
-            capsuleButton("Finish recording", icon: "checkmark", primary: true) { appState.stopRecording() }
+            .help(interfaceText("录音中", "Recording") + " · " + durationText)
+            capsuleButton(interfaceText("完成录音", "Finish recording"), icon: "checkmark", primary: true) { appState.stopRecording() }
         }
         .padding(.horizontal, 8)
         .frame(width: width, height: height)
@@ -219,7 +219,7 @@ private struct OverlayProcessingRing: View {
             .frame(width: diameter, height: diameter)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Processing")
+        .accessibilityLabel(interfaceText("处理中", "Processing"))
     }
 }
 

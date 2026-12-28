@@ -26,7 +26,7 @@ struct VowriteApp: App {
                 .environmentObject(appState)
                 .onAppear {
                     appState.refreshSetup()
-                    if !OnboardingManager.isComplete {
+                    if OnboardingManager.shouldOffer() {
                         OnboardingPresenter.shared.present(appState)
                     }
                 }
@@ -73,10 +73,8 @@ struct VowriteApp: App {
 final class OnboardingPresenter: NSObject, NSWindowDelegate {
     static let shared = OnboardingPresenter()
     private var window: NSWindow?
-    private var dismissed = false
 
     func present(_ appState: AppState) {
-        guard !dismissed else { return }
         NSApp.activate(ignoringOtherApps: true)
         if let window {
             window.makeKeyAndOrderFront(nil)
@@ -99,7 +97,7 @@ final class OnboardingPresenter: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        dismissed = true
+        OnboardingManager.dismiss()
         window = nil
         DispatchQueue.main.async { WindowHelper.openMainWindow(destination: .overview) }
     }

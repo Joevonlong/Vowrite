@@ -28,8 +28,8 @@ struct OrbPulseIndicator: View {
         .onChange(of: appState.state) { _, _ in animatePulse() }
         .onDisappear { pulse = false }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(appState.isRecording ? "Recording" : "Processing")
-        .help(appState.isRecording ? "Recording — use your shortcut to finish or Escape to cancel" : "Processing your recording")
+        .accessibilityLabel(appState.isRecording ? interfaceText("录音中", "Recording") : interfaceText("处理中", "Processing"))
+        .help(appState.isRecording ? interfaceText("录音中，按快捷键结束，按 Esc 取消", "Recording — use your shortcut to finish or Escape to cancel") : interfaceText("正在处理录音", "Processing your recording"))
     }
 
     private func animatePulse() {

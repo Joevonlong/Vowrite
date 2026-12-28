@@ -97,6 +97,14 @@ struct OpenAICodexOAuthSection: View {
                 changed()
             } catch is CancellationError {
                 // User cancelled
+            } catch let error as OpenAICodexOAuthError {
+                switch error {
+                case .storageFailed: authError = error.localizedDescription
+                case .invalidState: authError = interfaceText("无法验证登录请求，请重新登录。", error.localizedDescription)
+                case .noAuthorizationCode: authError = interfaceText("没有收到授权码，请重新登录。", error.localizedDescription)
+                case .authSessionFailed, .tokenExchangeFailed:
+                    authError = interfaceText("无法完成 ChatGPT 登录，请重试。", "Couldn’t sign in to ChatGPT. Try again.")
+                }
             } catch {
                 authError = error.localizedDescription
             }

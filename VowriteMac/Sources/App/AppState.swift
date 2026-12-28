@@ -196,6 +196,15 @@ final class AppState: ObservableObject {
     private func applyPerAppModeOverrideIfNeeded() {
         guard let modeId = PerAppModeManager.shared.resolveSessionOverride(isTranslateSession: false),
               let mode = ModeManager.shared.modes.first(where: { $0.id == modeId }) else { return }
+        applySessionMode(mode)
+    }
+
+    // Snapshot the display title alongside the engine's unmodified session mode.
+    private(set) var sessionModeTitle: String?
+
+    func applySessionMode(_ mode: Mode) {
+        guard engine.state != .recording, engine.state != .processing else { return }
+        sessionModeTitle = mode.macTitle
         engine.setSessionModeOverride(mode)
     }
 

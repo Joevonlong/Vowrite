@@ -8,6 +8,7 @@ import BuiltinVoiceEffects
 // MARK: - General Page
 
 struct GeneralPageView: View {
+    @EnvironmentObject private var appState: AppState
     @AppStorage("appearanceMode") private var appearanceMode: String = AppearanceMode.system.rawValue
 
     var body: some View {
@@ -19,6 +20,9 @@ struct GeneralPageView: View {
                     Text(interfaceText("深色", "Dark")).tag(AppearanceMode.dark.rawValue)
                 }.pickerStyle(.segmented).labelsHidden()
                 GeneralOptionsContent()
+                Button(interfaceText("重新打开使用引导", "Open the setup guide")) {
+                    OnboardingPresenter.shared.present(appState)
+                }
             }
             SettingsSection(icon: "lock.shield", title: interfaceText("权限", "Permissions")) { PermissionsContent() }
             AboutSections()
@@ -51,12 +55,9 @@ struct RecordingPageView: View {
                             currentKeyCode: appState.hotkeyManager.keyCode,
                             currentModifiers: appState.hotkeyManager.modifiers
                         ) { code, mods in
-                            if appState.hotkeyManager.dictateConflictsWithTranslate(keyCode: code, modifiers: mods) {
-                                showHotkeyConflictAlert(against: interfaceText("翻译", "Translate"))
-                                return
-                            }
-                            appState.hotkeyManager.update(keyCode: code, modifiers: mods)
-                            revision += 1
+                            if let conflict = appState.hotkeyManager.assign(code, mods, translate: false) {
+                                showHotkeyConflictAlert(against: conflict)
+                            } else { revision += 1 }
                         }.accessibilityLabel(interfaceText("听写快捷键", "Dictate shortcut"))
                     }
                     // F-063: Dedicated translate hotkey row
@@ -65,12 +66,9 @@ struct RecordingPageView: View {
                             currentKeyCode: appState.hotkeyManager.translateKeyCode,
                             currentModifiers: appState.hotkeyManager.translateModifiers
                         ) { code, mods in
-                            if appState.hotkeyManager.translateConflictsWithDictate(keyCode: code, modifiers: mods) {
-                                showHotkeyConflictAlert(against: interfaceText("听写", "Dictate"))
-                                return
-                            }
-                            appState.hotkeyManager.updateTranslate(keyCode: code, modifiers: mods)
-                            revision += 1
+                            if let conflict = appState.hotkeyManager.assign(code, mods, translate: true) {
+                                showHotkeyConflictAlert(against: conflict)
+                            } else { revision += 1 }
                         }.accessibilityLabel(interfaceText("翻译快捷键", "Translate shortcut"))
                     }
                     SettingsRow(title: interfaceText("按住说话，松开结束", "Hold to talk, release to stop"), description: "") {
@@ -88,9 +86,11 @@ struct RecordingPageView: View {
                 }.id(revision)
             }
             SettingsSection(icon: "mic", title: interfaceText("麦克风", "Microphone")) {
+                SystemMicrophoneButton(selected: microphone.isEmpty).buttonStyle(.plain)
+                MicrophoneFallback(devices: devices, selectedID: microphone)
                 if devices.isEmpty { Text(interfaceText("没找到麦克风，请检查连接。", "No microphones found. Check the connection.")) }
                 ForEach(devices, id: \.uniqueID) { device in
-                    let selected = device.uniqueID == (microphone.isEmpty ? AVCaptureDevice.default(for: .audio)?.uniqueID : microphone)
+                    let selected = device.uniqueID == microphone
                     Button { microphone = device.uniqueID } label: {
                         HStack {
                             Text(device.localizedName)
@@ -99,9 +99,7 @@ struct RecordingPageView: View {
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
                 }
-            }.onAppear {
-                devices = AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified).devices
-            }
+            }.microphoneDevices($devices)
             SettingsSection(icon: "waveform", title: interfaceText("录音时的样子", "While recording")) { RecordingIndicatorPicker() }
             Toggle(interfaceText("提示音", "Sounds"), isOn: $sound).toggleStyle(.switch)
                 .onChange(of: sound) { _, value in SoundFeedback.isEnabled = value }
@@ -111,7 +109,13 @@ struct RecordingPageView: View {
 
 // F-063: Reject hotkey assignments that collide with another existing shortcut.
 @MainActor
-fileprivate func showHotkeyConflictAlert(against otherName: String) {
+fileprivate func showHotkeyConflictAlert(against conflict: MacHotkeyManager.Conflict) {
+    let otherName = switch conflict {
+    case .scene: interfaceText("切换场景（⌃1–9）", "scene switching (⌃1–9)")
+    case .dictate: interfaceText("听写", "Dictate")
+    case .translate: interfaceText("翻译", "Translate")
+    case .system: interfaceText("macOS 或其他应用", "macOS or another app")
+    }
     let alert = NSAlert()
     alert.messageText = interfaceText("快捷键已被占用", "Shortcut already in use")
     alert.informativeText = interfaceText("这个组合已用于\(otherName)，请换一个。", "Already assigned to \(otherName). Choose another shortcut.")

@@ -1,8 +1,6 @@
 import SwiftUI
 import VowriteKit
 
-typealias ModelsPageView = ProviderPageView
-typealias APIKeysPageView = ProviderPageView
 
 struct ProviderPageView: View {
     var body: some View {

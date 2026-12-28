@@ -1,7 +1,6 @@
 import SwiftUI
 import VowriteKit
 
-typealias PersonalizationPageView = WritingPageView
 
 extension Mode {
     var macDisplayedLevel: PolishLevel? {
@@ -16,7 +15,7 @@ extension Mode {
     }
 
     var macTitle: String {
-        guard isBuiltin else { return name }
+        guard isBuiltin, Mode.builtinModes.contains(where: { $0.id == id && $0.name == name }) else { return name }
         let names = ["Dictation": "听写", "Clean": "通顺", "Email": "邮件", "Chat": "消息",
                      "Note": "笔记", "Code Comment": "代码注释", "Command": "指令", "Translate": "翻译"]
         return interfaceText(names[name] ?? name, name)

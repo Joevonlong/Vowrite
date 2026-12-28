@@ -31,6 +31,9 @@ struct VowriteMenuView: View {
         }
         if case .error(let message) = appState.state { Text(message) }
         if appState.isRecording {
+            if appState.engine.audioEngine.usedDefaultMicrophone {
+                Text(interfaceText("这次用的是系统默认麦克风", "Using the system default microphone for this recording"))
+            }
             Button(interfaceText("完成录音", "Finish recording") + "  " + MacHotkeyManager.dictateHotkeyDisplayString) { appState.stopRecording() }
             Button(interfaceText("取消录音", "Cancel recording")) { appState.cancelRecording() }
         } else if let wait = appState.wait, wait.busy {
@@ -120,23 +123,20 @@ struct RecoveryActions: View {
 
 struct MicrophoneListView: View {
     @State private var devices: [AVCaptureDevice] = []
-    @State private var selectedID: String = ""
+    @AppStorage("selectedMicrophoneID") private var selectedID = ""
 
     var body: some View {
         Group {
+            Toggle(SystemMicrophoneButton.title, isOn: Binding(
+                get: { selectedID.isEmpty },
+                set: { if $0 { SystemMicrophoneButton.select() } }
+            ))
+            MicrophoneFallback(devices: devices, selectedID: selectedID)
             ForEach(devices, id: \.uniqueID) { device in
-                Button {
-                    selectedID = device.uniqueID
-                    UserDefaults.standard.set(device.uniqueID, forKey: "selectedMicrophoneID")
-                } label: {
-                    HStack {
-                        Text(device.localizedName)
-                        if device.uniqueID == selectedID {
-                            Spacer()
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
+                Toggle(device.localizedName, isOn: Binding(
+                    get: { device.uniqueID == selectedID },
+                    set: { if $0 { selectedID = device.uniqueID } }
+                ))
             }
 
             if devices.isEmpty {
@@ -150,15 +150,48 @@ struct MicrophoneListView: View {
         // while this submenu is closed. Discovery now runs only when the submenu
         // actually appears, matching the same "rescan every time it's shown"
         // behavior as before, just without the per-parent-render cost.
-        .onAppear {
-            let discoverySession = AVCaptureDevice.DiscoverySession(
-                deviceTypes: [.microphone, .external],
-                mediaType: .audio,
-                position: .unspecified
-            )
-            devices = discoverySession.devices
-            selectedID = UserDefaults.standard.string(forKey: "selectedMicrophoneID")
-                ?? AVCaptureDevice.default(for: .audio)?.uniqueID ?? ""
+        .microphoneDevices($devices)
+    }
+}
+
+struct SystemMicrophoneButton: View {
+    let selected: Bool
+
+    static var title: String { interfaceText("跟随系统", "System default") }
+
+    static func select() {
+        UserDefaults.standard.removeObject(forKey: "selectedMicrophoneID")
+    }
+
+    var body: some View {
+        Button(action: Self.select) {
+            HStack {
+                Text(Self.title)
+                Spacer()
+                if selected { Image(systemName: "checkmark").foregroundStyle(VW.Colors.Action.primary) }
+            }.contentShape(Rectangle())
+        }.accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct MicrophoneFallback: View {
+    let devices: [AVCaptureDevice]
+    let selectedID: String
+    var body: some View {
+        if !selectedID.isEmpty && !devices.contains(where: { $0.uniqueID == selectedID }) {
+            Text(interfaceText("已拔下，先用系统默认", "Disconnected. Using the system default for now."))
         }
+    }
+}
+
+extension View {
+    func microphoneDevices(_ devices: Binding<[AVCaptureDevice]>) -> some View {
+        func refresh() {
+            devices.wrappedValue = AVCaptureDevice.DiscoverySession(
+                deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified).devices
+        }
+        return onAppear(perform: refresh)
+            .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasConnectedNotification)) { _ in refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)) { _ in refresh() }
     }
 }

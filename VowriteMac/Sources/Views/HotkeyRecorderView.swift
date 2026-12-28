@@ -75,8 +75,8 @@ final class HotkeyCapturePanel: NSPanel {
         self.hidesOnDeactivate = false
 
         captureView.onCapture = { [weak self] code, mods in
-            onComplete(code, mods)
             self?.close()
+            onComplete(code, mods)
         }
         captureView.onCancel = { [weak self] in
             self?.close()
@@ -89,6 +89,16 @@ final class HotkeyCapturePanel: NSPanel {
         NSApp.activate(ignoringOtherApps: true)
         // Make the captureView first responder so it gets keyDown
         makeFirstResponder(captureView)
+    }
+
+    override func becomeKey() {
+        super.becomeKey()
+        MacHotkeyManager.capture = captureView.onCapture
+    }
+
+    override func resignKey() {
+        MacHotkeyManager.capture = nil
+        super.resignKey()
     }
 
     override var canBecomeKey: Bool { true }
@@ -202,18 +212,12 @@ final class HotkeyCaptureView: NSView {
         if flags.contains(.control) { carbonMods |= UInt32(controlKey) }
         if flags.contains(.shift) { carbonMods |= UInt32(shiftKey) }
 
-        // Show what was captured briefly
-        let display = HotkeyDisplay.string(keyCode: code, modifiers: carbonMods)
-        currentLabel.stringValue = interfaceText("快捷键：\(display)", "Shortcut: \(display)")
-        currentLabel.textColor = .systemGreen
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            self?.onCapture?(code, carbonMods)
-        }
+        onCapture?(code, carbonMods)
     }
 
     // Prevent the "bonk" system sound for unhandled keys
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown { keyDown(with: event) }
         return true
     }
 }
@@ -249,6 +253,6 @@ enum HotkeyDisplay {
             kVK_ANSI_Semicolon: ";", kVK_ANSI_Quote: "'", kVK_ANSI_Comma: ",",
             kVK_ANSI_Period: ".", kVK_ANSI_Slash: "/", kVK_ANSI_Backslash: "\\", kVK_ANSI_Grave: "`"
         ]
-        return names[Int(keyCode)] ?? "Key\(keyCode)"
+        return names[Int(keyCode)] ?? interfaceText("键码 \(keyCode)", "Key\(keyCode)")
     }
 }

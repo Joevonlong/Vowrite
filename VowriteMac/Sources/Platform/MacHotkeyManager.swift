@@ -12,6 +12,7 @@ final class MacHotkeyManager: HotkeyProvider {
     private var handlerRef: EventHandlerRef?
     private var modeHotkeyRefs: [EventHotKeyRef] = []
 
+    static var capture: ((UInt32, UInt32) -> Void)?
     private static var shared: MacHotkeyManager?
 
     // Default: Control+Shift+Space. ⌥Space collides with the Claude and ChatGPT
@@ -174,6 +175,16 @@ final class MacHotkeyManager: HotkeyProvider {
 
                     let kind = Int(GetEventKind(event))
 
+                    if kind == kEventHotKeyPressed, hotkeyID.signature == 0x564F5841,
+                       let manager = MacHotkeyManager.shared, let capture = MacHotkeyManager.capture {
+                        switch hotkeyID.id {
+                        case 1: capture(manager.keyCode, manager.modifiers)
+                        case 2: capture(manager.translateKeyCode, manager.translateModifiers)
+                        case 100...108: capture(MacHotkeyManager.sceneKeys[Int(hotkeyID.id - 100)], UInt32(controlKey))
+                        default: break
+                        }
+                        return noErr
+                    }
                     if let manager = MacHotkeyManager.shared, hotkeyID.signature == 0x564F5841,
                        hotkeyID.id == manager.cancelID || hotkeyID.id == manager.cancelID + 1 {
                         if kind == kEventHotKeyPressed, manager.heldCancel == nil {
@@ -190,6 +201,7 @@ final class MacHotkeyManager: HotkeyProvider {
                             manager.dictateHeld = true
                             manager.onToggle?()
                         } else if kind == kEventHotKeyReleased {
+                            guard MacHotkeyManager.shared?.dictateHeld == true else { return noErr }
                             MacHotkeyManager.shared?.dictateHeld = false
                             // Push to Talk: release stops recording
                             if MacHotkeyManager.shared?.pushToTalkEnabled == true {
@@ -221,19 +233,32 @@ final class MacHotkeyManager: HotkeyProvider {
     /// Callback for Push to Talk release
     var onPushToTalkRelease: (() -> Void)?
 
-    func update(keyCode: UInt32, modifiers: UInt32) {
-        self.keyCode = keyCode
-        self.modifiers = modifiers
-        unregisterHotKey()
-        registerHotKey()
-    }
+    enum Conflict { case scene, dictate, translate, system }
 
-    /// F-063: Update the translate hotkey at runtime.
-    func updateTranslate(keyCode: UInt32, modifiers: UInt32) {
-        self.translateKeyCode = keyCode
-        self.translateModifiers = modifiers
-        unregisterTranslateHotKey()
-        registerTranslateHotKey()
+    func assign(_ code: UInt32, _ mods: UInt32, translate: Bool) -> Conflict? {
+        if mods == UInt32(controlKey), Self.sceneKeys.contains(code) { return .scene }
+        if translate && translateConflictsWithDictate(keyCode: code, modifiers: mods) { return .dictate }
+        if !translate && dictateConflictsWithTranslate(keyCode: code, modifiers: mods) { return .translate }
+        if code == (translate ? translateKeyCode : keyCode), mods == (translate ? translateModifiers : modifiers),
+           (translate ? translateHotkeyRef : hotkeyRef) != nil { return nil }
+
+        // Keep the previous binding live until Carbon accepts its replacement.
+        let id = EventHotKeyID(signature: 0x564F5841, id: translate ? 2 : 1)
+        var ref: EventHotKeyRef?
+        guard RegisterEventHotKey(code, mods, id, GetApplicationEventTarget(), 0, &ref) == noErr,
+              let ref else { return .system }
+        if translate {
+            unregisterTranslateHotKey()
+            translateHotkeyRef = ref
+            translateKeyCode = code
+            translateModifiers = mods
+        } else {
+            unregisterHotKey()
+            hotkeyRef = ref
+            keyCode = code
+            modifiers = mods
+        }
+        return nil
     }
 
     private func registerHotKey() {
@@ -269,18 +294,15 @@ final class MacHotkeyManager: HotkeyProvider {
         }
     }
 
-    /// Register ⌃1 through ⌃9 for mode switching
-    func registerModeHotkeys() {
-        unregisterModeHotkeys()
-
-        // Key codes for number keys 1-9
-        let keyCodes: [UInt32] = [
+    private static let sceneKeys: [UInt32] = [
             UInt32(kVK_ANSI_1), UInt32(kVK_ANSI_2), UInt32(kVK_ANSI_3),
             UInt32(kVK_ANSI_4), UInt32(kVK_ANSI_5), UInt32(kVK_ANSI_6),
             UInt32(kVK_ANSI_7), UInt32(kVK_ANSI_8), UInt32(kVK_ANSI_9)
         ]
 
-        for (i, kc) in keyCodes.enumerated() {
+    func registerModeHotkeys() {
+        unregisterModeHotkeys()
+        for (i, kc) in Self.sceneKeys.enumerated() {
             var ref: EventHotKeyRef?
             let hotkeyID = EventHotKeyID(signature: OSType(0x564F5841), id: UInt32(100 + i))
             let status = RegisterEventHotKey(kc, UInt32(controlKey), hotkeyID, GetApplicationEventTarget(), 0, &ref)

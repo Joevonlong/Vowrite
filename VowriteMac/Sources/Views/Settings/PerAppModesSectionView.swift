@@ -5,8 +5,8 @@ import AppKit
 // MARK: - Per-App Modes Section (F-081)
 //
 // Extracted into its own View (rather than a computed property on
-// PersonalizationPageView, like the Scenes/Learning sections there) to keep
-// PersonalizationPageView's struct body under SwiftLint's type_body_length
+// WritingPageView, like the Scenes/Learning sections there) to keep
+// WritingPageView's struct body under SwiftLint's type_body_length
 // limit — same reasoning GeneralPage.swift already applies to
 // TranslationLanguagesContent/PermissionsContent/etc.
 

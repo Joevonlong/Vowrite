@@ -108,6 +108,16 @@ struct OnboardingView: View {
 // MARK: - Onboarding State Manager
 
 enum OnboardingManager {
+    private static let dismissedKey = "onboardingDismissed"
+
+    static func shouldOffer(in defaults: UserDefaults = .standard) -> Bool {
+        !defaults.bool(forKey: completedKey) && !defaults.bool(forKey: dismissedKey)
+    }
+
+    static func dismiss(in defaults: UserDefaults = .standard) {
+        defaults.set(true, forKey: dismissedKey)
+    }
+
     private static let completedKey = "onboardingCompleted"
 
     static var isComplete: Bool {
@@ -119,6 +129,7 @@ enum OnboardingManager {
     }
 
     static func reset() {
+        UserDefaults.standard.removeObject(forKey: dismissedKey)
         UserDefaults.standard.set(false, forKey: completedKey)
     }
 }

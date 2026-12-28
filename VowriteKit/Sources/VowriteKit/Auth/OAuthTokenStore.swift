@@ -53,6 +53,11 @@ public enum OAuthTokenStore {
     /// Saves an OAuth token for a provider. Overwrites any existing token.
     @discardableResult
     public static func save(_ token: OAuthToken, for providerID: String) -> Bool {
+        save(token, for: providerID, service: service, update: SecItemUpdate)
+    }
+
+    static func save(_ token: OAuthToken, for providerID: String, service: String,
+                     update: (CFDictionary, CFDictionary) -> OSStatus) -> Bool {
         guard let data = try? JSONEncoder().encode(token) else { return false }
         let value = data.base64EncodedString()
 
@@ -65,15 +70,9 @@ public enum OAuthTokenStore {
         query[kSecAttrAccessGroup as String] = "C2H6PL267S.com.vowrite.shared"
         #endif
 
-        SecItemDelete(query as CFDictionary)
-
-        var addQuery = query
-        guard let valueData = value.data(using: .utf8) else { return false }
-        addQuery[kSecValueData as String] = valueData
-        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
-        addQuery[kSecAttrSynchronizable as String] = false
-
-        return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
+        query[kSecAttrSynchronizable as String] = false
+        return KeychainHelper.upsert(query: query, data: Data(value.utf8), update: update,
+                                     add: { SecItemAdd($0, nil) })
     }
 
     /// Loads the stored OAuth token for a provider. Returns nil if none exists.

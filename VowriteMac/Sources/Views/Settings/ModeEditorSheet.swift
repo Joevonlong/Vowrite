@@ -120,7 +120,10 @@ struct ModeEditorSheet: View {
                             VStack(alignment: .leading, spacing: VW.Spacing.xs) {
                                 Text(interfaceText("名称", "Scene Name"))
                                     .font(.system(size: 13, weight: .medium))
-                                TextField(interfaceText("名称", "Scene Name"), text: $draft.name)
+                                TextField(interfaceText("名称", "Scene Name"), text: Binding(
+                                    get: { draft.macTitle },
+                                    set: { if $0 != draft.macTitle { draft.name = $0 } }
+                                ))
                                     .textFieldStyle(.roundedBorder)
                                     .labelsHidden()
                             }
@@ -206,7 +209,7 @@ struct ModeEditorSheet: View {
             // Cancel is the only path out, and Cancel will prompt if dirty.
             .interactiveDismissDisabled(isDirty)
             .confirmationDialog(
-                interfaceText("删除“\(draft.name)”？", "Delete \"\(draft.name)\"?"),
+                interfaceText("删除“\(draft.macTitle)”？", "Delete \"\(draft.macTitle)\"?"),
                 isPresented: $showDeleteConfirm,
                 titleVisibility: .visible
             ) {
@@ -292,7 +295,7 @@ struct ModeEditorSheet: View {
                     Picker(interfaceText("输出格式", "Output format"), selection: $draft.outputStyleId) {
                         Text(interfaceText("不指定", "None")).tag(UUID?.none)
                         ForEach(styleManager.styles.filter { $0.id != OutputStyle.noneId }) { style in
-                            Label(style.name, systemImage: style.icon).tag(Optional(style.id))
+                            Label(style.macTitle, systemImage: style.icon).tag(Optional(style.id))
                         }
                     }
                 }
@@ -309,6 +312,15 @@ struct ModeEditorSheet: View {
         guard draft.isBuiltin,
               let original = Mode.builtinModes.first(where: { $0.id == draft.id }) else { return }
         draft = original
+    }
+}
+
+private extension OutputStyle {
+    var macTitle: String {
+        guard isBuiltin, OutputStyle.builtinStyles.contains(where: { $0.id == id && $0.name == name }) else { return name }
+        let labels = ["Bullet List": "项目符号列表", "Numbered List": "编号列表", "Email": "邮件",
+                      "Meeting Notes": "会议纪要", "Social Post": "社交媒体帖子", "Technical Doc": "技术文档"]
+        return interfaceText(labels[name] ?? name, name)
     }
 }
 

@@ -8,6 +8,7 @@ public enum OpenAICodexOAuthError: LocalizedError {
     case authSessionFailed(String)
     case noAuthorizationCode
     case tokenExchangeFailed(String)
+    case storageFailed
     case invalidState
 
     public var errorDescription: String? {
@@ -15,6 +16,7 @@ public enum OpenAICodexOAuthError: LocalizedError {
         case .authSessionFailed(let msg):   return "OpenAI authentication failed: \(msg)"
         case .noAuthorizationCode:          return "No authorization code received from OpenAI."
         case .tokenExchangeFailed(let msg): return "OpenAI token exchange failed: \(msg)"
+        case .storageFailed: return interfaceText("无法将 ChatGPT 登录信息存入钥匙串。", "Couldn’t save your ChatGPT sign-in to Keychain.")
         case .invalidState:                 return "Authentication failed: invalid state parameter (CSRF check failed)."
         }
     }
@@ -139,14 +141,15 @@ public enum OpenAICodexOAuthService {
             email: tokenResponse.email,
             baseURL: nil
         )
-        OAuthTokenStore.save(token, for: "openai")
+        guard OAuthTokenStore.save(token, for: "openai") else { throw OpenAICodexOAuthError.storageFailed }
         return token
     }
 
     // MARK: - Refresh
 
-    public static func refresh(refreshToken: String) async {
-        guard let url = URL(string: tokenEndpoint) else { return }
+    @discardableResult
+    public static func refresh(refreshToken: String) async -> Bool {
+        guard let url = URL(string: tokenEndpoint) else { return false }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -159,7 +162,7 @@ public enum OpenAICodexOAuthService {
         ].joined(separator: "&")
         request.httpBody = body.data(using: .utf8)
 
-        guard let (data, response) = try? await URLSession.shared.data(for: request) else { return }
+        guard let (data, response) = try? await URLSession.shared.data(for: request) else { return false }
 
         struct TokenResponse: Codable {
             let access_token: String
@@ -176,8 +179,7 @@ public enum OpenAICodexOAuthService {
                 email: stored?.email,
                 baseURL: nil
             )
-            OAuthTokenStore.save(newToken, for: "openai")
-            return
+            return OAuthTokenStore.save(newToken, for: "openai")
         }
 
         // Decode failed — only delete the token when the server explicitly says
@@ -188,6 +190,7 @@ public enum OpenAICodexOAuthService {
         if OAuthErrorClassifier.shouldInvalidateToken(status: status, body: data) {
             OAuthTokenStore.delete(for: "openai")
         }
+        return false
     }
 
     // MARK: - Sign Out

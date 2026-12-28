@@ -1,6 +1,9 @@
 import AVFoundation
 import Foundation
 import os
+#if os(macOS)
+import CoreAudio
+#endif
 
 public final class AudioEngine {
     private let logger = Logger(subsystem: "com.vowrite.kit", category: "audio")
@@ -42,6 +45,77 @@ public final class AudioEngine {
     /// Set to false when an external caller (e.g. BackgroundRecordingService) manages the session.
     public var manageAudioSession: Bool = true
 
+    #if os(macOS)
+    public private(set) var usedDefaultMicrophone = false
+    private var preferredUID = ""
+
+    static func needsDefault<Device>(_ uid: String, resolve: (String) -> Device?,
+                                     bind: (Device) -> Bool) -> Bool {
+        guard !uid.isEmpty else { return false }
+        guard let device = resolve(uid) else { return true }
+        return !bind(device)
+    }
+
+    static func validHardwareFormat(rate: Double, channels: AVAudioChannelCount) -> Bool {
+        rate.isFinite && rate > 0 && channels > 0
+    }
+
+    private enum InputError: Error { case incompatibleFormat }
+
+    // Some multichannel AAC encoders accept the file settings but fail on the first write.
+    static func checkAACWriting(_ settings: [String: Any]) throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).m4a")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try autoreleasepool {
+            let file = try AVAudioFile(forWriting: url, settings: settings)
+            guard let silence = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096)
+            else { throw InputError.incompatibleFormat }
+            silence.frameLength = silence.frameCapacity
+            for buffer in UnsafeMutableAudioBufferListPointer(silence.mutableAudioBufferList) {
+                if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
+            }
+            try file.write(from: silence)
+        }
+        guard try AVAudioFile(forReading: url).length > 0 else { throw InputError.incompatibleFormat }
+    }
+
+    static func checkedInput<Input>(_ make: () -> Input?) throws -> Input {
+        for _ in 0..<2 {
+            if let input = make() { return input }
+        }
+        throw InputError.incompatibleFormat
+    }
+
+    private func selectedInput() -> (AVAudioEngine, AVAudioInputNode, AVAudioFormat)? {
+        let engine = AVAudioEngine()
+        let node = engine.inputNode
+        usedDefaultMicrophone = Self.needsDefault(preferredUID, resolve: Self.inputDevice) { device in
+            do {
+                try node.auAudioUnit.setDeviceID(device)
+                return true
+            } catch { return false }
+        }
+        // After setDeviceID the output bus can still describe the previous device.
+        // installTap applies the hardware format to this unconnected output bus.
+        let hardware = node.inputFormat(forBus: 0)
+        guard Self.validHardwareFormat(rate: hardware.sampleRate, channels: hardware.channelCount) else { return nil }
+        return (engine, node, hardware)
+    }
+
+    private static func inputDevice(_ uid: String) -> AudioDeviceID? {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslateUIDToDevice,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var key = uid as CFString
+        var device = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout.size(ofValue: device))
+        let status = withUnsafePointer(to: &key) {
+            AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address,
+                UInt32(MemoryLayout<CFString>.size), $0, &size, &device)
+        }
+        return status == noErr && device != kAudioObjectUnknown ? device : nil
+    }
+    #endif
+
     public init() {}
 
     public func startRecording() throws {
@@ -61,6 +135,9 @@ public final class AudioEngine {
         }
         #endif
 
+        #if os(macOS)
+        preferredUID = UserDefaults.standard.string(forKey: "selectedMicrophoneID") ?? ""
+        #endif
         peakRMS = 0
         writeFailureLock.lock()
         writeFailureCount = 0
@@ -75,6 +152,9 @@ public final class AudioEngine {
         } catch {
             logger.error("AVAudioEngine failed (\(error.localizedDescription, privacy: .public)), falling back to AVAudioRecorder")
             try startWithAudioRecorder()
+            #if os(macOS)
+            usedDefaultMicrophone = !preferredUID.isEmpty
+            #endif
             usingRecorderFallback = true
             logger.notice("AVAudioRecorder started successfully (fallback)")
         }
@@ -83,9 +163,23 @@ public final class AudioEngine {
     // MARK: - AVAudioEngine path (macOS + iOS main app)
 
     private func startWithAudioEngine() throws {
+        #if os(macOS)
+        let engine: AVAudioEngine
+        let inputNode: AVAudioInputNode
+        let format: AVAudioFormat
+        if preferredUID.isEmpty {
+            usedDefaultMicrophone = false
+            engine = AVAudioEngine()
+            inputNode = engine.inputNode
+            format = inputNode.outputFormat(forBus: 0)
+        } else {
+            (engine, inputNode, format) = try Self.checkedInput(selectedInput)
+        }
+        #else
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
+        #endif
 
         let tempDir = FileManager.default.temporaryDirectory
         let url = tempDir.appendingPathComponent("vowrite_\(UUID().uuidString).m4a")
@@ -97,9 +191,14 @@ public final class AudioEngine {
             AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
         ]
 
+        #if os(macOS)
+        if !preferredUID.isEmpty && format.channelCount > 2 {
+            try Self.checkAACWriting(settings)
+        }
+        #endif
         let file = try AVAudioFile(forWriting: url, settings: settings)
 
-        // Use native hardware format for the tap — AVAudioFile converts to 16kHz mono on write.
+        // Open the file before installing the tap so unsupported AAC layouts can fall back cleanly.
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             do {
                 try file.write(from: buffer)
@@ -109,7 +208,16 @@ public final class AudioEngine {
             self?.updateLevel(buffer: buffer)
         }
 
+        #if os(macOS)
+        do {
+            try engine.start()
+        } catch {
+            if !preferredUID.isEmpty { inputNode.removeTap(onBus: 0) }
+            throw error
+        }
+        #else
         try engine.start()
+        #endif
         self.audioEngine = engine
         self.audioFile = file
         self.outputURL = url

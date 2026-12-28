@@ -27,11 +27,11 @@ struct ModeCardView: View {
                                 .accessibilityHidden(true)
                         }
                     }
-                    Text(mode.name)
+                    Text(mode.macTitle)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(isActive ? VW.Colors.Action.primary : VW.Colors.Text.primary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(mode.polishEnabled ? "STT + Polish" : "STT Only")
+                    Text(mode.polishEnabled ? interfaceText("识别并整理", "STT + Polish") : interfaceText("仅识别", "STT Only"))
                         .font(.system(size: 12))
                         .foregroundStyle(VW.Colors.Text.secondary)
                 }
@@ -50,21 +50,21 @@ struct ModeCardView: View {
                 onSelect()
                 return .handled
             }
-            .accessibilityLabel(mode.name)
-            .accessibilityValue(isActive ? "Active scene" : "")
+            .accessibilityLabel(mode.macTitle)
+            .accessibilityValue(isActive ? interfaceText("当前场景", "Active scene") : "")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { onSelect() }
             .accessibilityAddTraits(isActive ? [.isSelected] : [])
 
             HStack {
                 Button(action: onEdit) {
-                    Label("Edit", systemImage: "pencil")
+                    Label(interfaceText("编辑", "Edit"), systemImage: "pencil")
                         .font(.system(size: 12, weight: .medium))
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel("Edit \(mode.name)")
+                .accessibilityLabel(interfaceText("编辑", "Edit ") + mode.macTitle)
                 Spacer()
-                Text(isActive ? "Active" : (mode.isBuiltin ? "Built-in" : "Custom"))
+                Text(isActive ? interfaceText("使用中", "Active") : (mode.isBuiltin ? interfaceText("内置", "Built-in") : interfaceText("自定义", "Custom")))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(isActive ? VW.Colors.Action.primary : VW.Colors.Text.secondary)
             }
@@ -81,13 +81,13 @@ struct ModeCardView: View {
             Button {
                 onEdit()
             } label: {
-                Label("Edit…", systemImage: "pencil")
+                Label(interfaceText("编辑…", "Edit…"), systemImage: "pencil")
             }
 
             Button {
                 onDuplicate()
             } label: {
-                Label("Duplicate", systemImage: "doc.on.doc")
+                Label(interfaceText("复制一份", "Duplicate"), systemImage: "doc.on.doc")
             }
 
             Divider()
@@ -96,7 +96,7 @@ struct ModeCardView: View {
                 Button {
                     onReset()
                 } label: {
-                    Label("Reset to Default", systemImage: "arrow.counterclockwise")
+                    Label(interfaceText("恢复默认", "Reset to Default"), systemImage: "arrow.counterclockwise")
                 }
             }
 
@@ -104,7 +104,7 @@ struct ModeCardView: View {
                 Button(role: .destructive) {
                     onDelete()
                 } label: {
-                    Label("Delete", systemImage: "trash")
+                    Label(interfaceText("删除", "Delete"), systemImage: "trash")
                 }
             }
         }
@@ -121,9 +121,9 @@ struct NewSceneCardView: View {
             VStack(alignment: .leading, spacing: VW.Spacing.xl) {
                 Image(systemName: "plus")
                     .font(.system(size: 20, weight: .medium))
-                Text("New Scene")
+                Text(interfaceText("新建场景", "New Scene"))
                     .font(.system(size: 14, weight: .semibold))
-                Text("Create your own way to write.")
+                Text(interfaceText("自定义写作方式。", "Create your own way to write."))
                     .font(.system(size: 12))
             }
             .foregroundStyle(VW.Colors.Text.secondary)
