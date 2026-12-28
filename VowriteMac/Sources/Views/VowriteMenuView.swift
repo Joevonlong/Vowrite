@@ -20,85 +20,101 @@ struct VowriteMenuView: View {
         )
     }
 
+    @AppStorage("selectedMicrophoneID") private var mic = ""
+    @State private var microphone = ""
+
     var body: some View {
-        Text("Vowrite").font(.headline)
-        if !appState.hasAPIKey {
-            Text("Provider setup required")
-        }
-        if case .error(let message) = appState.state {
-            Text(message)
-        }
-
-        Button { appState.toggleRecording() } label: {
-            if appState.isRecording {
-                Label("Finish Recording", systemImage: "checkmark")
-            } else if case .processing = appState.state {
-                Label("Processing…", systemImage: "ellipsis")
-            } else {
-                let shortcut = HotkeyDisplay.string(keyCode: appState.hotkeyManager.keyCode, modifiers: appState.hotkeyManager.modifiers)
-                Label("Start Speaking  \(shortcut)", systemImage: "mic")
-            }
-        }
-        .disabled(!appState.hasAPIKey || appState.state == .processing)
-
-        if let wait = appState.wait {
-            if wait.busy {
-                Button(waitLabel("取消", "Cancel") + "  ⌃⇧esc") { appState.engine.act(.cancel, id: wait.id) }
-                Button(waitLabel("用原文", "Use original")) { appState.engine.act(.original, id: wait.id) }
-                    .disabled(wait.phase != .polishing)
-            } else if wait.canRetryAudio {
-                Button(waitLabel("重试识别", "Retry transcription")) { appState.engine.act(.retry, id: wait.id) }
-            }
-        }
-        if appState.isRecording {
-            Button { appState.cancelRecording() } label: { Label("Cancel Recording", systemImage: "xmark") }
-        }
-
-        Divider()
-
-        Menu {
-            ForEach(modeManager.modes) { mode in
-                Button {
-                    modeManager.select(mode)
-                    PerAppModeManager.shared.noteManualModeSwitch()
-                } label: {
-                    if mode.id == modeManager.currentModeId {
-                        Label(mode.name, systemImage: "checkmark")
-                    } else {
-                        Label(mode.name, systemImage: mode.icon)
-                    }
-                }
-                .disabled(sessionActive)
-            }
+        let hotkey = appState.hotkeyManager
+        if let issue = appState.setup.issue ?? appState.setup.translationIssue {
+            Button(issue + interfaceText("，去处理", " — Fix")) { WindowHelper.openMainWindow(destination: .models) }
             Divider()
-            Button("Manage Scenes…") { WindowHelper.openMainWindow(destination: .personalization) }
-        } label: {
-            Label(modeManager.currentMode.name, systemImage: modeManager.currentMode.icon)
         }
-
-        Toggle("Auto-paste for This Scene", isOn: autoPaste)
-            .disabled(sessionActive)
-
-        Menu { MicrophoneListView() } label: { Label("Microphone", systemImage: "mic") }
-
-        Divider()
-
-        Button {
+        if case .error(let message) = appState.state { Text(message) }
+        if appState.isRecording {
+            Button(interfaceText("完成录音", "Finish recording") + "  " + MacHotkeyManager.dictateHotkeyDisplayString) { appState.stopRecording() }
+            Button(interfaceText("取消录音", "Cancel recording")) { appState.cancelRecording() }
+        } else if let wait = appState.wait, wait.busy {
+            ProcessingActions(wait: wait)
+        } else if appState.state != .processing {
+            RecoveryActions()
+            Button(interfaceText("开始说话", "Start speaking") + "  " + MacHotkeyManager.dictateHotkeyDisplayString) {
+                appState.toggleRecording()
+            }.disabled(!appState.setup.ready)
+            let shortcut = HotkeyDisplay.string(keyCode: hotkey.translateKeyCode, modifiers: hotkey.translateModifiers)
+            Button(interfaceText("说话并翻译", "Speak and translate") + "  " + shortcut) { appState.translate() }
+                .disabled(!appState.setup.translationReady)
+        }
+        Button(interfaceText("复制上一次的结果", "Copy last result")) {
             guard let result = appState.lastResult else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(result, forType: .string)
-        } label: { Label("Copy Last Result", systemImage: "doc.on.doc") }
-        .disabled(appState.lastResult == nil)
-
-        Button { WindowHelper.openMainWindow(destination: .models) } label: { Label("Models…", systemImage: "cpu") }
-        Button { WindowHelper.openMainWindow(destination: .general) } label: { Label("Settings…", systemImage: "slider.horizontal.3") }
-            .keyboardShortcut(",", modifiers: .command)
-        Button { WindowHelper.openMainWindow(destination: .history) } label: { Label("History", systemImage: "clock.arrow.circlepath") }
-
+        }.disabled(appState.lastResult == nil)
         Divider()
-        Text("Version \(AppVersion.current)")
-        Button("Quit Vowrite") { NSApplication.shared.terminate(nil) }
+        Menu(interfaceText("场景：", "Scene: ") + modeManager.currentMode.macTitle) {
+            SceneChoices().disabled(sessionActive)
+        }
+        Menu(interfaceText("麦克风：", "Microphone: ") + microphone) { MicrophoneListView() }
+        Toggle(interfaceText("自动输入到光标处", "Insert at the cursor"), isOn: autoPaste).disabled(sessionActive)
+        Divider()
+        Button(interfaceText("历史", "History")) { WindowHelper.openMainWindow(destination: .history) }
+        Button(interfaceText("模型和密钥", "Models and keys")) { WindowHelper.openMainWindow(destination: .models) }
+        Button(interfaceText("设置", "Settings")) { WindowHelper.openMainWindow(destination: .general) }
+            .keyboardShortcut(",", modifiers: .command)
+        Divider()
+        Text(interfaceText("版本 ", "Version ") + AppVersion.current)
+        Button(interfaceText("退出 Vowrite", "Quit Vowrite")) { NSApplication.shared.terminate(nil) }
             .keyboardShortcut("q", modifiers: .command)
+            .onAppear {
+                microphone = (AVCaptureDevice(uniqueID: mic) ?? AVCaptureDevice.default(for: .audio))?.localizedName
+                    ?? interfaceText("未连接", "Disconnected")
+            }
+    }
+}
+
+struct SceneChoices: View {
+    @ObservedObject private var modes = ModeManager.shared
+    var body: some View {
+        ForEach(Array(modes.modes.enumerated()), id: \.element.id) { index, mode in
+            Button {
+                modes.select(mode)
+                PerAppModeManager.shared.noteManualModeSwitch()
+            } label: {
+                Label(mode.macTitle + (index < 9 ? "  ⌃\(index + 1)" : ""),
+                      systemImage: mode.id == modes.currentModeId ? "checkmark" : mode.icon)
+            }
+        }
+        Divider()
+        Button(interfaceText("管理场景", "Manage scenes")) { WindowHelper.openMainWindow(destination: .personalization) }
+    }
+}
+
+struct ProcessingActions: View {
+    @EnvironmentObject var app: AppState
+    let wait: DictationWait
+    var body: some View {
+        Text(wait.title + "…")
+        Button(interfaceText("取消", "Cancel") + "  ⌃⇧esc") { app.engine.act(.cancel, id: wait.id) }
+        if wait.phase == .polishing {
+            Button(interfaceText("用原文", "Use original")) { app.engine.act(.original, id: wait.id) }
+        }
+    }
+}
+
+struct RecoveryActions: View {
+    @EnvironmentObject var app: AppState
+    var body: some View {
+        if let wait = app.wait, !wait.busy,
+           wait.canRetryAudio || wait.phase == .translationFailed || wait.phase == .cancelled {
+            if !wait.title.isEmpty { Text(wait.title).foregroundStyle(VW.Colors.Status.warning) }
+            if wait.canRetryAudio || wait.phase == .translationFailed {
+                Button(wait.canRetryAudio ? interfaceText("重试识别", "Retry transcription") : interfaceText("重试", "Retry")) {
+                    app.engine.act(.retry, id: wait.id)
+                }
+            }
+            if wait.phase == .translationFailed || (wait.phase == .cancelled && !wait.text.isEmpty) {
+                Button(interfaceText("输入原文", "Insert original")) { app.engine.act(.original, id: wait.id) }
+            }
+        }
     }
 }
 
@@ -124,7 +140,7 @@ struct MicrophoneListView: View {
             }
 
             if devices.isEmpty {
-                Text("No microphones found — check your device connection")
+                Text(interfaceText("没有找到麦克风，请检查设备连接", "No microphones found. Check your device connection."))
                     .foregroundColor(.secondary)
             }
         }

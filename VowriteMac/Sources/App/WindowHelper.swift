@@ -1,3 +1,4 @@
+import VowriteKit
 import AppKit
 import SwiftUI
 
@@ -7,9 +8,14 @@ enum WindowHelper {
     /// When true, `updateActivationPolicy` should not switch back to .accessory.
     static var isOpeningWindow = false
 
-    static func openMainWindow(destination: SidebarItem? = nil, recordID: UUID? = nil) {
-        if let destination { MainWindowNavigation.shared.selectedItem = destination }
-        if destination == .history { MainWindowNavigation.shared.historyRecordID = recordID }
+    static func updateTitle(_ item: SidebarItem) {
+        mainWindow?.title = item.label.0 + " — Vowrite"
+    }
+
+    static func openMainWindow(destination: SidebarItem? = nil, recordID: UUID? = nil, about: Bool = false) {
+        MainWindowNavigation.shared.showAbout = about
+        if destination == .history { MainWindowNavigation.shared.history(recordID.map(HistoryTarget.entry) ?? .all) }
+        else if let destination { MainWindowNavigation.shared.selectedItem = destination }
         // If window already exists and is visible, just bring it to front
         if let window = mainWindow, window.isVisible {
             NSApp.setActivationPolicy(.regular)
@@ -34,9 +40,9 @@ enum WindowHelper {
         let hosting = NSHostingController(rootView: contentView)
         let window = NSWindow(contentViewController: hosting)
         window.isReleasedWhenClosed = false
-        window.title = "Vowrite"
+        window.title = MainWindowNavigation.shared.selectedItem.label.0 + " — Vowrite"
         window.setContentSize(NSSize(width: 1120, height: 760))
-        window.minSize = NSSize(width: 860, height: 560)
+        window.contentMinSize = NSSize(width: 860, height: 560)
         window.styleMask = [.titled, .closable, .resizable, .miniaturizable]
         window.center()
         window.makeKeyAndOrderFront(nil)

@@ -25,12 +25,9 @@ struct VowriteApp: App {
             VowriteMenuView()
                 .environmentObject(appState)
                 .onAppear {
-                    // AppStateHolder.shared is already set by AppState.init() — see
-                    // App/AppState.swift. Assigning it again here was redundant (and
-                    // re-ran on every menu-bar popover open).
-                    // F-017: Show onboarding on first launch
+                    appState.refreshSetup()
                     if !OnboardingManager.isComplete {
-                        showOnboarding()
+                        OnboardingPresenter.shared.present(appState)
                     }
                 }
         } label: {
@@ -49,19 +46,20 @@ struct VowriteApp: App {
         .commands {
             // Vowrite menu: About
             CommandGroup(replacing: .appInfo) {
-                Button("About Vowrite") {
-                    WindowHelper.openMainWindow(destination: .about)
+                Button(interfaceText("关于 Vowrite", "About Vowrite")) {
+                    WindowHelper.openMainWindow(destination: .general, about: true)
                 }
             }
             // Vowrite menu: Check for Updates
             CommandGroup(after: .appInfo) {
-                Button("Check for Updates...") {
+                Button(interfaceText("检查更新…", "Check for Updates…")) {
+                    WindowHelper.openMainWindow(destination: .general, about: true)
                     appDelegate.checkForUpdates()
                 }
             }
             // ⌘, opens our custom settings window
             CommandGroup(replacing: .appSettings) {
-                Button("Settings...") {
+                Button(interfaceText("设置…", "Settings…")) {
                     WindowHelper.openMainWindow(destination: .general)
                 }
                 .keyboardShortcut(",", modifiers: .command)
@@ -69,22 +67,41 @@ struct VowriteApp: App {
         }
     }
 
-    private func showOnboarding() {
+}
+
+@MainActor
+final class OnboardingPresenter: NSObject, NSWindowDelegate {
+    static let shared = OnboardingPresenter()
+    private var window: NSWindow?
+    private var dismissed = false
+
+    func present(_ appState: AppState) {
+        guard !dismissed else { return }
         NSApp.activate(ignoringOtherApps: true)
-        let onboardingView = OnboardingView {
-            // Close onboarding window
-            NSApp.keyWindow?.close()
+        if let window {
+            window.makeKeyAndOrderFront(nil)
+            return
         }
-        .environmentObject(appState)
+        let onboardingView = OnboardingView { [weak self] in
+            self?.window?.close()
+        }.environmentObject(appState)
 
         let hosting = NSHostingController(rootView: onboardingView)
         let window = NSWindow(contentViewController: hosting)
+        self.window = window
+        window.delegate = self
         window.isReleasedWhenClosed = false
-        window.title = "Welcome to Vowrite"
+        window.title = interfaceText("欢迎使用 Vowrite", "Welcome to Vowrite")
         window.setContentSize(NSSize(width: 640, height: 600))
         window.styleMask = [.titled, .closable]
         window.center()
         window.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        dismissed = true
+        window = nil
+        DispatchQueue.main.async { WindowHelper.openMainWindow(destination: .overview) }
     }
 }
 

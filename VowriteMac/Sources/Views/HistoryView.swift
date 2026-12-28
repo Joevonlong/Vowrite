@@ -1,265 +1,282 @@
-import VowriteKit
 import SwiftUI
 import SwiftData
+import VowriteKit
 
-struct HistoryView: View {
-    @EnvironmentObject var appState: AppState
+private typealias S = VW.Spacing
+private typealias C = VW.Colors
+
+struct HistoryPageView: View {
+    @EnvironmentObject private var app: AppState
     @ObservedObject private var navigation = MainWindowNavigation.shared
-    @Environment(\.modelContext) private var modelContext
-    @Query(sort: \DictationRecord.createdAt, order: .reverse) private var records: [DictationRecord]
-    @State private var searchText = ""
-    @State private var selection = HistorySelection()
-    @State private var pendingDeletion: [UUID] = []
-    @State private var showDeleteConfirm = false
-    @State private var expandedRecord: UUID?
+    @State private var filter = HistoryFilter()
+    @State private var loaded: HistoryFilter?
+    @State private var groups = [[HistoryEntry]]()
+    @State private var expanded = Set<Int>()
+    @State private var selected = Set<UUID>()
+    @State private var selecting = false
+    @State private var focus: UUID?
+    @State private var scrollID: UUID?
+    private var sameSearch: Bool { loaded?.day == filter.day && loaded?.query == filter.query }
+    @State private var pending = Set<UUID>()
+    @State private var failure: String?
+    @State private var deleted = [String: Int]()
 
-    var filteredRecords: [DictationRecord] {
-        if searchText.isEmpty { return records }
-        return records.filter {
-            $0.polishedText.localizedCaseInsensitiveContains(searchText) ||
-            $0.rawTranscript.localizedCaseInsensitiveContains(searchText)
-        }
+    private func shown(_ rows: [HistoryEntry]) -> ArraySlice<HistoryEntry> {
+        rows.prefix(filter.query.isEmpty && !expanded.contains(rows.first?.day ?? 0) ? 3 : rows.count)
     }
 
-    // V-3 perf fix: DateFormatter is expensive to allocate/configure; hoist it out
-    // of the per-record closure (was reconstructed for every non-today record on
-    // every body evaluation) into a single shared instance. Output is unchanged.
-    private static let dayFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
-    }()
-
-    var groupedRecords: [(String, [DictationRecord])] {
-        let calendar = Calendar.current
-        let grouped = Dictionary(grouping: filteredRecords) { record -> String in
-            if calendar.isDateInToday(record.createdAt) {
-                return "Today"
-            } else if calendar.isDateInYesterday(record.createdAt) {
-                return "Yesterday"
-            } else {
-                return Self.dayFormatter.string(from: record.createdAt)
-            }
-        }
-        return grouped.sorted { a, b in
-            if a.key == "Today" { return true }
-            if b.key == "Today" { return false }
-            if a.key == "Yesterday" { return true }
-            if b.key == "Yesterday" { return false }
-            return a.key > b.key
-        }
+    private var visible: Set<UUID> { Set(groups.flatMap { shown($0).map(\.id) }) }
+    private var detail: HistoryEntry? {
+        groups.lazy.flatMap { shown($0) }.first { $0.id == focus } ?? groups.first?.first
     }
-
-    private var isSelecting: Bool { !selection.ids.isEmpty }
 
     var body: some View {
-        ScrollViewReader { scroll in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    HStack(alignment: .top) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("History").font(.system(size: 32, weight: .semibold))
-                            Text("Find the words you want to keep.")
-                                .foregroundStyle(VW.Colors.Text.secondary)
-                        }
-                        Spacer()
-                        Text("\(filteredRecords.count) records")
-                            .font(.callout).foregroundStyle(VW.Colors.Text.secondary)
-                            .padding(.top, 8)
+        VStack(alignment: .leading, spacing: S.xxl) {
+            HStack {
+                Text(interfaceText("历史", "History")).font(.title.bold()).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if selecting {
+                    Text(interfaceText("选了 \(selected.count) 条", "\(selected.count) selected"))
+                    let all = selected == visible
+                    Button(all ? interfaceText("全不选", "Deselect all") : interfaceText("全选", "Select all")) {
+                        selected = all ? [] : visible
                     }
-
-                    if appState.historyUnavailable { historyUnavailableBanner }
-
-                    Label("Your history stays on this device.", systemImage: "lock.shield")
-                        .font(.callout)
-                        .foregroundStyle(VW.Colors.Text.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                        .background(VW.Colors.Surface.secondary, in: RoundedRectangle(cornerRadius: VW.Radius.control))
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Search history").font(.callout.weight(.medium))
-                        HStack(spacing: 12) {
-                            Image(systemName: "magnifyingglass").foregroundStyle(VW.Colors.Text.secondary)
-                            TextField("Search original and polished text", text: $searchText)
-                                .textFieldStyle(.plain)
-                                .accessibilityLabel("Search history")
-                                .accessibilityIdentifier("history.search")
-                            if !searchText.isEmpty {
-                                Button { searchText = "" } label: { Image(systemName: "xmark.circle.fill") }
-                                    .buttonStyle(.plain).accessibilityLabel("Clear search")
-                            }
-                        }
-                        .padding(12)
-                        .background(VW.Colors.Surface.panel, in: RoundedRectangle(cornerRadius: VW.Radius.control))
-                        .overlay(RoundedRectangle(cornerRadius: VW.Radius.control).stroke(VW.Colors.Border.standard))
+                    Button(interfaceText("删除", "Delete"), role: .destructive) { pending = selected }.disabled(selected.isEmpty)
+                }
+                if selecting || !groups.isEmpty {
+                    Button(selecting ? interfaceText("完成", "Done") : interfaceText("选择", "Select")) {
+                        selected = []
+                        selecting.toggle()
                     }
-
-                    if isSelecting {
-                        HStack(spacing: 12) {
-                            Text("\(selection.ids.count) selected").fontWeight(.medium)
-                            Spacer()
-                            Button("Deselect All") { selection.ids.removeAll() }
-                            Button(role: .destructive) {
-                                pendingDeletion = selection.targets(in: filteredRecords).map(\.id)
-                                showDeleteConfirm = !pendingDeletion.isEmpty
-                            } label: {
-                                Label("Delete Selected", systemImage: "trash")
-                            }
-                        }
-                        .font(.callout)
-                        .padding(16)
-                        .background(VW.Colors.Action.soft, in: RoundedRectangle(cornerRadius: VW.Radius.control))
-                    } else if !filteredRecords.isEmpty {
+                }
+            }.disabled(!sameSearch)
+            if app.historyUnavailable {
+                Text(interfaceText("历史暂时存不了，新说的话不会留下记录。重新打开 App 试试。",
+                                   "History can’t be saved right now. New dictations won’t be kept. Reopen the app."))
+                    .foregroundStyle(C.Status.warning)
+            }
+            if let failure { Text(failure).foregroundStyle(C.Status.error) }
+            GeometryReader { proxy in
+                HStack(alignment: .top, spacing: S.xxl) {
+                    VStack(alignment: .leading, spacing: S.xl) {
                         HStack {
-                            Spacer()
-                            Button("Select All") { selection.selectAll(filteredRecords) }
-                                .font(.callout).buttonStyle(.borderless)
-                        }
-                    }
-
-                    if filteredRecords.isEmpty {
-                        VStack(spacing: 16) {
-                            Image(systemName: searchText.isEmpty ? "text.bubble" : "magnifyingglass")
-                                .font(.system(size: 32)).foregroundStyle(VW.Colors.Text.secondary)
-                            Text(searchText.isEmpty ? "Your words will appear here" : "No matching dictations")
-                                .font(.headline)
-                            Text(searchText.isEmpty ? "Complete your first voice input to build your history." : "Try a different search or clear the filter.")
-                                .foregroundStyle(VW.Colors.Text.secondary)
-                            if !searchText.isEmpty {
-                                Button("Clear search") { searchText = "" }
-                            } else {
-                                Button("Go to overview") { WindowHelper.openMainWindow(destination: .overview) }
+                            Image(systemName: "magnifyingglass").accessibilityHidden(true)
+                            TextField(interfaceText("搜原文和整理后的文字", "Search original and polished text"), text: $filter.query)
+                                .textFieldStyle(.plain)
+                            if !filter.query.isEmpty {
+                                Button(interfaceText("清掉搜索", "Clear search"), systemImage: "xmark.circle") { filter.query = "" }
+                                    .labelStyle(.iconOnly)
                             }
+                        }.padding(S.md).shellPanel()
+                        if let day = filter.day {
+                            Button(interfaceText("只看 ", "Only ") + DayGrid.startLabel(day) + " ×") { filter.day = nil }
+                                .accessibilityLabel(interfaceText("看全部日期", "Show all days"))
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 56)
-                    } else {
-                        LazyVStack(alignment: .leading, spacing: 24) {
-                            ForEach(groupedRecords, id: \.0) { section, sectionRecords in
-                                VStack(alignment: .leading, spacing: 12) {
-                                    Text(section).font(.callout.weight(.semibold))
-                                        .foregroundStyle(VW.Colors.Text.secondary)
-                                    VStack(spacing: 0) {
-                                        ForEach(sectionRecords) { record in
-                                            HistoryRow(
-                                                record: record,
-                                                isSelected: selection.ids.contains(record.id),
-                                                isExpanded: expandedRecord == record.id,
-                                                onToggleSelect: { toggleSelection(record) },
-                                                onToggleExpand: { toggleExpand(record) },
-                                                onCopy: { copyRecord(record) },
-                                                onDelete: { deleteRecord(record) }
-                                            )
-                                            .id(record.id)
-                                            if record.id != sectionRecords.last?.id {
-                                                Divider().padding(.horizontal, 24)
-                                            }
-                                        }
-                                    }
-                                    .background(VW.Colors.Surface.panel, in: RoundedRectangle(cornerRadius: VW.Radius.panel))
-                                    .overlay(RoundedRectangle(cornerRadius: VW.Radius.panel).stroke(VW.Colors.Border.standard))
-                                }
-                            }
-                        }
+                        if sameSearch {
+                            if groups.isEmpty { empty }
+                            else { entries }
+                        } else if failure == nil { ProgressView() }
+                    }.frame(width: selecting ? proxy.size.width : proxy.size.width * 0.41)
+                    if !selecting {
+                        Divider()
+                        if sameSearch, let detail { details(detail).id(detail.id) }
                     }
                 }
-                .frame(maxWidth: 1040, alignment: .leading)
-                .padding(32)
-                .frame(maxWidth: .infinity)
             }
-            .onAppear { revealRecord(navigation.historyRecordID, scroll: scroll) }
-            .onChange(of: navigation.historyRecordID) { _, recordID in revealRecord(recordID, scroll: scroll) }
-            .background(VW.Colors.Surface.canvas)
-            .frame(minWidth: 500, minHeight: 400)
-            .onChange(of: filteredRecords.map(\.id), initial: true) {
-                selection.retainVisible(filteredRecords)
-                if showDeleteConfirm && selection.targets(in: filteredRecords).map(\.id) != pendingDeletion {
-                    showDeleteConfirm = false
+        }.padding(S.section)
+        .onChange(of: navigation.target, initial: true) { _, target in
+            guard let target else { return }
+            loaded = nil
+            filter = HistoryFilter(revision: filter.revision + 1)
+            selecting = false
+            selected = []
+            expanded = []
+            focus = nil
+            switch target {
+            case .entry(let id): focus = id
+            case .day(let day): filter.day = day
+            case .search(let query): filter.query = query
+            case .all: break
+            }
+            navigation.target = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave).receive(on: DispatchQueue.main)) { _ in
+            filter.revision += 1
+        }
+        .task(id: filter) {
+            let request = filter
+            if !sameSearch { pending = []; scrollID = nil }
+            failure = nil
+            do {
+                let rows = try await request.load(app.modelContainer)
+                guard !Task.isCancelled, request == filter else { return }
+                if !pending.isEmpty, !selecting { focus = pending.first }
+                groups = rows
+                if let row = rows.joined().first(where: { $0.id == focus }) { expanded.insert(row.day) }
+                else { focus = nil }
+                selected.formIntersection(visible)
+                deleted = UserDefaults.standard.dictionary(forKey: HistoryFilter.deletionKey) as? [String: Int] ?? [:]
+                loaded = request
+            } catch {
+                if !Task.isCancelled { failure = interfaceText("历史没读出来，重新打开 App 试试。", "Couldn’t load history. Try reopening the app.") }
+            }
+        }
+        .alert(interfaceText("删除 \(pending.count) 条记录？", pending.count == 1 ? "Delete this entry?" : "Delete \(pending.count) entries?"),
+               isPresented: Binding(get: { !pending.isEmpty }, set: { if !$0 { pending = [] } }), presenting: pending) { ids in
+            Button(interfaceText("取消", "Cancel"), role: .cancel) {}
+            Button(interfaceText("删除", "Delete"), role: .destructive) { delete(ids) }
+        } message: { _ in Text(interfaceText("删除后无法恢复，统计不会改变。", "This can’t be undone. Statistics stay the same.")) }
+    }
+
+    private func delete(_ ids: Set<UUID>) {
+        guard sameSearch, ids == (selecting ? selected : Set([detail?.id].compactMap { $0 })),
+              (try? HistoryFilter.remove(ids, visible: visible, container: app.modelContainer, start: app.stats.startDay)) == true else {
+            failure = interfaceText("没删掉，再试一次。", "Couldn’t delete. Try again.")
+            return
+        }
+        for id in ids { UserDefaults.standard.removeObject(forKey: "cancelled.\(id)") }
+        selected = []
+        selecting = false
+        filter.revision += 1
+    }
+
+    private var empty: some View {
+        let gone = filter.day.map { deleted[String($0)] != nil } == true && filter.query.isEmpty
+        return VStack {
+            if filter.query.isEmpty && filter.day == nil {
+                Text(interfaceText("还没有记录", "No history yet")).font(.headline)
+                Text(interfaceText("说过的话会存在这台设备上，可以回来复制。", "What you say is kept on this device, ready to copy."))
+                Button(interfaceText("回首页", "Home")) { navigation.selectedItem = .overview }
+            } else {
+                Text(gone ? interfaceText("这天的记录已删除", "This day’s history was deleted") : interfaceText("没有找到", "Nothing found"))
+            }
+        }
+    }
+
+    private var entries: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: S.xs) {
+                    ForEach(groups, id: \.first?.day) { rows in
+                        if let row = rows.first {
+                            heading(row, rows.count)
+                            let list = shown(rows)
+                            ForEach(list) { item in
+                                let active = selecting ? selected.contains(item.id) : (focus ?? groups.first?.first?.id) == item.id
+                                EntryLine(row: item, checked: selecting ? active : nil) {
+                                    if !selecting { focus = item.id }
+                                    else if !selected.insert(item.id).inserted { selected.remove(item.id) }
+                                }.shellPanel(active).id(item.id)
+                            }
+                            if rows.count > list.count {
+                                let more = rows.count - list.count
+                                Button(interfaceText("再显示这天的 \(more) 条", "Show \(more) more from this day")) {
+                                    expanded.insert(row.day)
+                                }.buttonStyle(.link).frame(maxWidth: .infinity).padding(S.md)
+                            }
+                        }
+                    }
+                }.scrollTargetLayout()
+            }.scrollPosition(id: $scrollID).onAppear { if let focus { reader.scrollTo(focus, anchor: .center) } }
+        }
+    }
+
+    private func heading(_ row: HistoryEntry, _ count: Int) -> some View {
+        let day = row.day, totals = app.stats.day(day), start = app.stats.startDay ?? Int.max
+        let gone = deleted[String(day), default: 0]
+        var summary = interfaceText("\(count) 条", count == 1 ? "1 entry" : "\(count) entries")
+        if !filter.query.isEmpty { summary = interfaceText("找到 \(count) 条", "\(count) found") }
+        else if day > start && totals.dictations > 0 {
+            let n = totals.dictations, w = totals.words.formatted()
+            summary = interfaceText("\(n) 次，\(w) 字", "\(n) dictations, \(w) words")
+            if gone > 0 { summary += interfaceText("，已删 \(gone) 条", ", \(gone) deleted") }
+        }
+        return VStack(alignment: .leading) {
+            if day < start && app.stats.startDay != nil {
+                Text(interfaceText("升级前的记录，不计入统计。", "Before the update. Excluded from statistics."))
+            }
+            HStack {
+                Text(Calendar.current.isDateInToday(row.date) ? interfaceText("今天", "Today") : DayGrid.startLabel(day)).bold()
+                Spacer()
+                Text(summary)
+            }
+        }.font(.callout).foregroundStyle(C.Text.secondary).padding(.top, S.xl)
+    }
+
+    private func details(_ row: HistoryEntry) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: S.xxl) {
+                Text(DayGrid.startLabel(row.day) + " " + row.metadata).foregroundStyle(C.Text.secondary)
+                Text(row.text).font(.title3).textSelection(.enabled).padding(S.xxl).shellPanel()
+                HStack {
+                    CopyAction(value: row.text, title: interfaceText("复制", "Copy")).buttonStyle(.borderedProminent)
+                    ShareLink(item: row.text) { Label(interfaceText("分享", "Share"), systemImage: "square.and.arrow.up") }
                 }
+                HStack {
+                    Text(interfaceText("说的原话", "What you said")).bold()
+                    Spacer()
+                    CopyAction(value: row.raw, title: interfaceText("复制原话", "Copy original")).buttonStyle(.link)
+                }
+                Text(row.raw).textSelection(.enabled).foregroundStyle(C.Text.secondary).padding(S.xxl).shellPanel()
+                Button(interfaceText("删除这条", "Delete this entry"), role: .destructive) { pending = [row.id] }
+                    .buttonStyle(.plain).foregroundStyle(C.Status.error).padding(S.xl).shellPanel()
             }
-            .alert("Delete \(pendingDeletion.count) record(s)?", isPresented: $showDeleteConfirm) {
-                Button("Cancel", role: .cancel) {}
-                Button("Delete", role: .destructive) { batchDelete() }
-            } message: {
-                Text("This action cannot be undone.")
-            }
-        }
-
-    }
-
-    private func revealRecord(_ recordID: UUID?, scroll: ScrollViewProxy) {
-        guard let recordID else { return }
-        searchText = ""
-        expandedRecord = recordID
-        DispatchQueue.main.async { scroll.scrollTo(recordID, anchor: .center) }
-    }
-
-    private var historyUnavailableBanner: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label("History temporarily unavailable", systemImage: "exclamationmark.triangle.fill")
-                .font(.headline)
-                .foregroundStyle(VW.Colors.Status.warning)
-            Text("This session won't be saved to history. Restart the app or check disk space.")
-                .font(.subheadline)
-                .foregroundColor(.secondary)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(VW.Colors.Surface.secondary)
-        .cornerRadius(8)
-    }
-
-    private func toggleSelection(_ record: DictationRecord) {
-        if selection.ids.contains(record.id) {
-            selection.ids.remove(record.id)
-        } else {
-            selection.ids.insert(record.id)
-        }
-    }
-
-    private func toggleExpand(_ record: DictationRecord) {
-        withAnimation(.easeInOut(duration: 0.2)) {
-            expandedRecord = (expandedRecord == record.id) ? nil : record.id
-        }
-    }
-
-    private func copyRecord(_ record: DictationRecord) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(record.polishedText, forType: .string)
-    }
-
-    private func deleteRecord(_ record: DictationRecord) {
-        withAnimation {
-            record.cancelledOnMac = false
-            modelContext.delete(record)
-            do {
-                try modelContext.save()
-            } catch {
-                Log.history.error("Failed to save after deleteRecord: \(error.localizedDescription, privacy: .public)")
-            }
-        }
-    }
-
-    private func batchDelete() {
-        let targets = selection.confirmedTargets(in: filteredRecords, pending: pendingDeletion)
-        guard !targets.isEmpty else { return }
-        withAnimation {
-            for record in targets {
-                record.cancelledOnMac = false
-                modelContext.delete(record)
-            }
-            do {
-                try modelContext.save()
-            } catch {
-                Log.history.error("Failed to save after batchDelete: \(error.localizedDescription, privacy: .public)")
-            }
-            selection.ids.removeAll()
         }
     }
 }
 
-// MARK: - History Row (enhanced)
+extension View {
+    func shellPanel(_ active: Bool = false) -> some View {
+        frame(maxWidth: .infinity, alignment: .leading)
+            .background(active ? C.Action.soft : C.Surface.panel, in: RoundedRectangle(cornerRadius: VW.Radius.panel))
+    }
+}
+
+private extension HistoryEntry {
+    var metadata: String {
+        var value = date.formatted(date: .omitted, time: .shortened) + " · " + DayGrid.duration(duration)
+        if translation { value += interfaceText(" · 翻译", " · Translation") }
+        if UserDefaults.standard.bool(forKey: "cancelled.\(id)") { value += interfaceText(" · 已取消", " · Cancelled") }
+        return value
+    }
+}
+
+struct EntryLine: View {
+    let row: HistoryEntry
+    var checked: Bool?
+    let open: () -> Void
+    var body: some View {
+        HStack {
+            Button(action: open) {
+                HStack {
+                    if let checked { Image(systemName: checked ? "checkmark.square.fill" : "square").accessibilityHidden(true) }
+                    VStack(alignment: .leading, spacing: S.xs) {
+                        Text(row.text).lineLimit(2)
+                        Text(row.metadata).font(.callout).foregroundStyle(C.Text.secondary)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.contentShape(Rectangle())
+            }.accessibilityAddTraits(checked == true ? .isSelected : [])
+            if checked == nil {
+                CopyAction(value: row.text, title: interfaceText("复制", "Copy")).labelStyle(.iconOnly)
+            }
+        }.buttonStyle(.plain).padding(S.xl)
+    }
+}
+
+private struct CopyAction: View {
+    let value, title: String
+    @State private var copied = false
+    var body: some View {
+        Button(copied ? interfaceText("已复制", "Copied") : title, systemImage: copied ? "checkmark" : "doc.on.doc") {
+            NSPasteboard.general.clearContents()
+            copied = NSPasteboard.general.setString(value, forType: .string)
+        }.task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { copied = false }
+        }
+    }
+}
 
 extension DictationRecord {
     // Mac-only metadata, without changing the shared SwiftData schema.
@@ -268,122 +285,6 @@ extension DictationRecord {
         set {
             if newValue { UserDefaults.standard.set(true, forKey: "cancelled.\(id)") }
             else { UserDefaults.standard.removeObject(forKey: "cancelled.\(id)") }
-        }
-    }
-}
-
-struct HistoryRow: View {
-    let record: DictationRecord
-    let isSelected: Bool
-    let isExpanded: Bool
-    let onToggleSelect: () -> Void
-    let onToggleExpand: () -> Void
-    let onCopy: () -> Void
-    let onDelete: () -> Void
-
-    @State private var showDeleteConfirm = false
-    @State private var copied = false
-
-    // V-3 perf fix: hoisted out of the per-row computed property (was
-    // reconstructed on every row's body evaluation). Output is unchanged.
-    private static let timeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "hh:mm a"
-        return formatter
-    }()
-
-    private var timeString: String {
-        Self.timeFormatter.string(from: record.createdAt)
-    }
-
-    private var durationString: String {
-        let secs = Int(record.duration)
-        if secs < 60 { return "\(secs)s" }
-        return "\(secs / 60)m \(secs % 60)s"
-    }
-
-    private var hasPolishDiff: Bool {
-        record.rawTranscript != record.polishedText
-    }
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 16) {
-            Button(action: onToggleSelect) {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.title3)
-                    .foregroundStyle(isSelected ? VW.Colors.Action.primary : VW.Colors.Text.secondary)
-                    .frame(width: 28, height: 28)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isSelected ? "Deselect dictation" : "Select dictation")
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
-
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    Text(timeString)
-                    Text("·")
-                    Text(durationString)
-                    if record.cancelledOnMac { Text(waitLabel("已取消", "Cancelled")) }
-                    if record.wasTranslation == true {
-                        Label("Translation", systemImage: "globe")
-                    }
-                }
-                .font(.caption).monospacedDigit()
-                .foregroundStyle(VW.Colors.Text.secondary)
-
-                Text(record.polishedText)
-                    .font(.body)
-                    .lineSpacing(4)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .lineLimit(isExpanded ? nil : 3)
-
-                if isExpanded && hasPolishDiff {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Original transcript").font(.caption.weight(.semibold))
-                        Text(record.rawTranscript)
-                            .font(.callout).lineSpacing(4)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .foregroundStyle(VW.Colors.Text.secondary)
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(VW.Colors.Surface.secondary, in: RoundedRectangle(cornerRadius: VW.Radius.control))
-                }
-
-                HStack(spacing: 16) {
-                    Button(action: onToggleExpand) {
-                        Label(isExpanded ? "Collapse" : hasPolishDiff ? "View & compare" : "View full text", systemImage: isExpanded ? "chevron.up" : "text.alignleft")
-                    }
-                    .foregroundStyle(VW.Colors.Action.primary)
-                    Button {
-                        onCopy()
-                        copied = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { copied = false }
-                    } label: {
-                        Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                    }
-                    .foregroundStyle(copied ? VW.Colors.Status.success : VW.Colors.Text.secondary)
-                    Spacer(minLength: 0)
-                    Button(role: .destructive) { showDeleteConfirm = true } label: {
-                        Image(systemName: "trash").frame(width: 28, height: 28)
-                    }
-                    .foregroundStyle(VW.Colors.Text.secondary)
-                    .accessibilityLabel("Delete dictation")
-                }
-                .font(.callout)
-                .buttonStyle(.plain)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(24)
-        .background(isSelected ? VW.Colors.Action.soft : .clear, in: RoundedRectangle(cornerRadius: VW.Radius.panel))
-        .alert("Delete this record?", isPresented: $showDeleteConfirm) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) { onDelete() }
-        } message: {
-            Text("This action cannot be undone.")
         }
     }
 }

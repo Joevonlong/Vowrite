@@ -1,40 +1,36 @@
 import VowriteKit
 import SwiftUI
 
-// MARK: - Sidebar Navigation
+private typealias S = VW.Spacing
+private typealias C = VW.Colors
 
-enum SidebarItem: String, CaseIterable, Identifiable {
-    case overview = "Overview"
-    case history = "History"
-    case personalization = "Personalization"
-    case vocabulary = "Vocabulary"
-    case general = "General"
-    case models = "Models"
-    case apiKeys = "API Keys"
-    case about = "About"
+enum SidebarItem: CaseIterable, Identifiable {
+    case overview, history, vocabulary, personalization, language, recording, models, general
+    var id: Self { self }
 
-    var id: String { rawValue }
-
-    var icon: String {
+    var label: (String, String) {
         switch self {
-        case .overview: return "house"
-        case .general: return "slider.horizontal.3"
-        case .history: return "clock.arrow.circlepath"
-        case .apiKeys: return "key"
-        case .models: return "cpu"
-        case .personalization: return "sparkles"
-        case .vocabulary: return "text.book.closed"
-        case .about: return "info.circle"
+        case .overview: (interfaceText("首页", "Home"), "house")
+        case .history: (interfaceText("历史", "History"), "clock")
+        case .vocabulary: (interfaceText("词典", "Dictionary"), "book")
+        case .personalization: (interfaceText("写作", "Writing"), "pencil")
+        case .language: (interfaceText("语言", "Languages"), "globe")
+        case .recording: (interfaceText("录音", "Recording"), "mic")
+        case .models: (interfaceText("模型和密钥", "Models and keys"), "key")
+        case .general: (interfaceText("通用", "General"), "slider.horizontal.3")
         }
     }
 }
 
-/// Presentation-only selection shared with menu commands and window shortcuts.
-/// It never changes a recording, mode, or persisted application preference.
 final class MainWindowNavigation: ObservableObject {
     static let shared = MainWindowNavigation()
     @Published var selectedItem: SidebarItem = .overview
-    @Published var historyRecordID: UUID?
+    @Published var showAbout = false
+    @Published var target: HistoryTarget?
+    func history(_ value: HistoryTarget) {
+        target = value
+        selectedItem = .history
+    }
 }
 
 struct MainWindowView: View {
@@ -43,151 +39,62 @@ struct MainWindowView: View {
     @ObservedObject private var navigation = MainWindowNavigation.shared
     @AppStorage("appearanceMode") private var appearanceMode: String = AppearanceMode.system.rawValue
 
-    private var currentAppearance: AppearanceMode {
-        AppearanceMode(rawValue: appearanceMode) ?? .system
-    }
-
     var body: some View {
-        NavigationSplitView {
-            sidebar
-                .navigationSplitViewColumnWidth(min: 200, ideal: 232, max: 260)
-        } detail: {
-            VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    Text("Vowrite")
-                    Image(systemName: "chevron.right").font(.caption2)
-                    Text(navigation.selectedItem.rawValue)
-                        .foregroundStyle(VW.Colors.Text.primary)
-                    Spacer()
-                }
-                .font(.callout)
-                .foregroundStyle(VW.Colors.Text.secondary)
-                .padding(.horizontal, 32)
-                .frame(height: 48)
-                .background(VW.Colors.Surface.panel)
-                Divider().overlay(VW.Colors.Border.standard)
-                detailView
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .background(VW.Colors.Surface.canvas)
-        }
-        .navigationSplitViewStyle(.balanced)
-        .frame(minWidth: 860, minHeight: 560)
-        .tint(VW.Colors.Action.primary)
-        .foregroundStyle(VW.Colors.Text.primary)
-        .preferredColorScheme(currentAppearance.colorScheme)
-        .transaction { transaction in
-            if reduceMotion {
-                transaction.animation = nil
-                transaction.disablesAnimations = true
-            }
-        }
-    }
-
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            HStack(spacing: 12) {
-                Image(systemName: "waveform")
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(VW.Colors.Action.primary)
-                Text("Vowrite")
-                    .font(.system(size: 23, weight: .semibold))
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 12)
-
+        HStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
-                    sidebarCaption("Workspace")
-                    ForEach([SidebarItem.overview, .history, .personalization, .vocabulary]) { item in
-                        navigationButton(item)
+                VStack(alignment: .leading, spacing: S.xs) {
+                    ForEach(SidebarItem.allCases) { item in
+                        if item == .personalization {
+                            Text(interfaceText("设置", "Settings")).font(.caption).foregroundStyle(C.Text.secondary)
+                                .padding(.leading, S.xl).padding(.top, S.xxl)
+                        }
+                        let active = navigation.selectedItem == item
+                        Button {
+                            navigation.showAbout = false
+                            if item == .history { navigation.history(.all) }
+                            else { navigation.selectedItem = item }
+                        } label: {
+                            HStack {
+                                Image(systemName: item.label.1).frame(width: S.xxxl).accessibilityHidden(true)
+                                Text(item.label.0)
+                                Spacer()
+                                if item == .general && (!appState.setup.mic || !appState.setup.access)
+                                    || item == .models && appState.setup.issue != nil {
+                                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(C.Status.warning)
+                                        .accessibilityLabel(interfaceText("需要处理", "Needs attention"))
+                                }
+                            }.padding(S.md).contentShape(Rectangle())
+                        }.buttonStyle(.plain).foregroundStyle(active ? C.Action.primary : C.Text.primary)
+                            .background(active ? C.Surface.panel : .clear, in: RoundedRectangle(cornerRadius: VW.Radius.control))
+                            .accessibilityAddTraits(active ? .isSelected : [])
                     }
-                    sidebarCaption("Configuration").padding(.top, 20)
-                    ForEach([SidebarItem.general, .models, .apiKeys, .about]) { item in
-                        navigationButton(item)
-                    }
-                }
-            }
-            .scrollIndicators(.hidden)
-
-            VStack(alignment: .leading, spacing: 12) {
-                Divider().overlay(VW.Colors.Border.standard)
-                Label("Stored on this Mac", systemImage: "lock.shield")
-                    .font(.caption)
-                Text("Version \(AppVersion.current)")
-                    .font(.caption)
-            }
-            .foregroundStyle(VW.Colors.Text.secondary)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
+                }.padding(S.lg)
+            }.frame(width: 202).background(C.Surface.secondary)
+            detailView.frame(maxWidth: .infinity, maxHeight: .infinity).background(C.Surface.canvas)
         }
-        .padding(16)
-        .background(VW.Colors.Surface.panel)
-    }
-
-    private func sidebarCaption(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(.system(size: 11, weight: .medium))
-            .tracking(1)
-            .foregroundStyle(VW.Colors.Text.secondary)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
-    }
-
-    private func navigationButton(_ item: SidebarItem) -> some View {
-        SidebarButton(title: item.rawValue, icon: item.icon, isSelected: navigation.selectedItem == item) {
-            navigation.selectedItem = item
+        .frame(minWidth: 860, minHeight: 560)
+        .tint(C.Action.primary).foregroundStyle(C.Text.primary)
+        .preferredColorScheme(AppearanceMode(rawValue: appearanceMode)?.colorScheme)
+        .transaction { if reduceMotion { $0.disablesAnimations = true } }
+        .onChange(of: navigation.selectedItem, initial: true) { _, item in
+            WindowHelper.updateTitle(item)
+            appState.refreshSetup()
         }
-        .accessibilityIdentifier("navigation.\(item.id)")
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in appState.refreshSetup() }
     }
 
-    @ViewBuilder
-    private var detailView: some View {
+    @ViewBuilder private var detailView: some View {
         switch navigation.selectedItem {
         case .overview: OverviewPageView()
-        case .general: GeneralPageView()
         case .history: HistoryPageView()
-        case .apiKeys: APIKeysPageView()
-        case .models: ModelsPageView()
-        case .personalization: PersonalizationPageView()
         case .vocabulary: VocabularyPageView()
-        case .about: AboutPageView()
+        case .personalization: WritingPageView()
+        case .language: LanguagePageView()
+        case .recording: RecordingPageView()
+        case .models: ProviderPageView()
+        case .general:
+            GeneralPageView().defaultScrollAnchor(navigation.showAbout ? .bottom : .top)
+                .id(navigation.showAbout)
         }
-    }
-}
-
-struct SidebarButton: View {
-    let title: String
-    let icon: String
-    let isSelected: Bool
-    let action: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon).font(.body).frame(width: 20)
-                Text(title).font(.system(size: 14, weight: .medium))
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-            .background(isSelected ? VW.Colors.Action.soft : isHovered ? VW.Colors.Surface.secondary : .clear)
-            .foregroundStyle(isSelected ? VW.Colors.Action.primary : VW.Colors.Text.secondary)
-            .clipShape(RoundedRectangle(cornerRadius: VW.Radius.control))
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-struct HistoryPageView: View {
-    @EnvironmentObject var appState: AppState
-
-    var body: some View {
-        HistoryView()
-            .modelContainer(appState.modelContainer)
     }
 }

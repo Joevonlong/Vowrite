@@ -12,6 +12,12 @@ final class AppState: ObservableObject {
     @Published var lastRawTranscript: String?
     @Published var historyUnavailable: Bool = false
 
+    @Published var setup = MacSetup()
+    func refreshSetup() { setup = MacSetup() }
+    func translate() {
+        guard !engine.isRecording else { return }
+        engine.startTranslateRecording()
+    }
     @Published var wait: DictationWait?
     private let output = ProcessingOutput()
     private var waitMonitors: [Any] = []
@@ -56,6 +62,13 @@ final class AppState: ObservableObject {
             overlay: overlay,
             feedback: MacFeedback()
         )
+
+        ModeManager.shared.objectWillChange.receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshSetup() }.store(in: &cancellables)
+        AuthManager.shared.$authMode.dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshSetup() }.store(in: &cancellables)
+        NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification)
+            .sink { [weak self] _ in self?.refreshSetup() }.store(in: &cancellables)
 
         // Forward engine state to AppState for views
         DictationStats.shared.updates.receive(on: DispatchQueue.main).assign(to: &$stats)
@@ -147,9 +160,7 @@ final class AppState: ObservableObject {
         // it can't accidentally clobber an active normal-dictation session.
         hotkeyManager.onTranslateToggle = { [weak self] in
             Task { @MainActor in
-                guard let self = self else { return }
-                if self.engine.isRecording { return }
-                self.engine.startTranslateRecording()
+                self?.translate()
             }
         }
         hotkeyManager.register()
@@ -265,5 +276,32 @@ final class AppState: ObservableObject {
     private func removeEscMonitors() {
         if let m = escGlobalMonitor { NSEvent.removeMonitor(m); escGlobalMonitor = nil }
         if let m = escLocalMonitor { NSEvent.removeMonitor(m); escLocalMonitor = nil }
+    }
+}
+
+struct MacSetup {
+    var mic = MacPermissionProvider().hasMicrophoneAccess()
+    var access = MacPermissionProvider().hasAccessibilityAccess()
+    var issue: String?
+    var translationIssue: String?
+    var ready: Bool { mic && issue == nil }
+    var translationReady: Bool { mic && translationIssue == nil }
+
+    @MainActor init(config: SplitAPIConfiguration = APIConfig.current,
+                    hasKey: (APIEndpointConfiguration) -> Bool = { $0.key != nil }) {
+        func problem(_ mode: ModeConfig) -> String? {
+            guard config.stt.provider.hasSTTSupport else {
+                return interfaceText("当前服务不支持语音识别", "This provider doesn’t support transcription.")
+            }
+            let endpoints = mode.polishEnabled ? [config.stt, config.polish] : [config.stt]
+            let names = endpoints.filter { $0.requiresAPIKey && !hasKey($0) }.map(\.provider.settingsName)
+            guard !names.isEmpty else { return nil }
+            let missing = names.first == names.last ? names[0] : names.joined(separator: interfaceText("、", ", "))
+            return interfaceText("还没填 \(missing) 的密钥，现在说话不会出字", "Missing API key for \(missing). Dictation won’t work.")
+        }
+        issue = problem(ModeManager.currentModeConfig)
+        if let mode = ModeManager.shared.modes.first(where: \.isTranslation) {
+            translationIssue = problem(ModeConfig(from: mode))
+        } else { translationIssue = interfaceText("没有翻译场景", "No translation scene") }
     }
 }

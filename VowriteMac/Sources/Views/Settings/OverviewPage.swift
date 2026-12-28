@@ -1,341 +1,182 @@
-import VowriteKit
 import SwiftUI
 import SwiftData
+import VowriteKit
+
+private typealias S = VW.Spacing
+private typealias C = VW.Colors
 
 struct OverviewPageView: View {
-    @EnvironmentObject var appState: AppState
-    @ObservedObject private var modeManager = ModeManager.shared
-    @Query(sort: \DictationRecord.createdAt, order: .reverse) private var records: [DictationRecord]
-    @State private var showMoreStats = false
+    @Environment(\.colorScheme) private var scheme
+    @EnvironmentObject private var app: AppState
+    @ObservedObject private var modes = ModeManager.shared
+    @Query(Self.historyQuery(.reverse, limit: 3)) private var records: [DictationRecord]
+    @Query(Self.historyQuery(.forward, limit: 1)) private var first: [DictationRecord]
+    @State private var frequent: [(word: String, count: Int)] = []
+    @State private var revision = 0
+    private let navigation = MainWindowNavigation.shared
+    private var fresh: Bool { records.isEmpty && app.stats.total.dictations == 0 }
+    private var shortcut: String { MacHotkeyManager.dictateHotkeyDisplayString }
 
-    private var shortcut: String {
-        HotkeyDisplay.string(keyCode: appState.hotkeyManager.keyCode, modifiers: appState.hotkeyManager.modifiers)
-    }
-
-    private var statusLabel: String {
-        switch appState.state {
-        case .recording: return "Recording"
-        case .processing: return "Processing"
-        case .error: return "Needs attention"
-        case .idle:
-            guard appState.hasAPIKey else { return "Setup needed" }
-            return MacPermissionManager.hasMicrophoneAccess() ? "Ready to record" : "Microphone needed"
-        }
+    private static func historyQuery(_ order: SortOrder, limit: Int) -> FetchDescriptor<DictationRecord> {
+        var query = FetchDescriptor<DictationRecord>(sortBy: [SortDescriptor(\.createdAt, order: order)])
+        query.fetchLimit = limit
+        return query
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 32) {
-                    HStack(alignment: .top, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Overview").font(.system(size: 32, weight: .semibold))
-                            Text("Make room for your next thought.")
-                                .foregroundStyle(VW.Colors.Text.secondary)
-                        }
-                        Spacer(minLength: 0)
-                        Label(statusLabel, systemImage: appState.isRecording ? "mic.fill" : "circle.fill")
-                            .font(.caption.weight(.medium))
-                            .padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(VW.Colors.Action.soft, in: Capsule())
-                            .foregroundStyle(VW.Colors.Action.primary)
-                    }
-
-                    hero(showArtwork: geometry.size.width > 700)
-
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: 3), spacing: 16) {
-                        LargeStatCard(icon: "text.bubble", value: "\(records.count)", label: "Dictations")
-                        LargeStatCard(icon: "waveform", value: formatWordCount(appState.totalWords), label: "Words dictated")
-                        LargeStatCard(icon: "clock", value: formatDuration(appState.totalDictationTime), label: "Recording time")
-                    }
-                    DisclosureGroup("More statistics", isExpanded: $showMoreStats) {
-                        HStack(spacing: 16) {
-                            LargeStatCard(icon: "hourglass", value: formatTimeSaved(appState.totalWords), label: "Estimated time saved")
-                            LargeStatCard(icon: "bolt", value: formatWPM(words: appState.totalWords, seconds: appState.totalDictationTime), label: "Average dictation speed")
-                        }
-                        .padding(.top, 12)
-                        Text("Time saved compares your dictation time with typing at 40 words per minute.")
-                            .font(.caption).foregroundStyle(VW.Colors.Text.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 8)
-                    }
-                    .font(.callout)
-
-                    sceneSection
-
-                    if geometry.size.width > 920 {
-                        HStack(alignment: .top, spacing: 24) {
-                            recentSection.frame(maxWidth: .infinity)
-                            configurationSection.frame(width: 260)
-                        }
-                    } else {
-                        recentSection
-                        configurationSection
-                    }
-                }
-                .frame(maxWidth: 1160, alignment: .leading)
-                .padding(32)
-                .frame(maxWidth: .infinity)
-            }
-            .background(VW.Colors.Surface.canvas)
-        }
-    }
-
-    private func hero(showArtwork: Bool) -> some View {
-        HStack(spacing: 32) {
-            VStack(alignment: .leading, spacing: 16) {
-                Label("YOUR VOICE, CLEARLY EXPRESSED", systemImage: "waveform")
-                    .font(.system(size: 11, weight: .semibold)).tracking(1)
-                    .foregroundStyle(VW.Colors.Action.primary)
-                Text("Speak naturally.\nWrite beautifully.")
-                    .font(.system(size: 34, weight: .semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("Capture a thought and let Vowrite help you shape it.")
-                    .foregroundStyle(VW.Colors.Text.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 12) {
-                    Button {
-                        appState.toggleRecording()
-                    } label: {
-                        Label(appState.isRecording ? "Finish recording" : appState.state == .processing ? "Processing…" : "Start speaking", systemImage: appState.isRecording ? "checkmark" : "mic")
-                            .padding(.horizontal, 8).padding(.vertical, 6)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!appState.hasAPIKey || appState.state == .processing)
-                    .accessibilityIdentifier("overview.record")
-                    Text(shortcut)
-                        .font(.system(.callout, design: .monospaced))
-                        .padding(.horizontal, 8).padding(.vertical, 6)
-                        .background(VW.Colors.Surface.secondary, in: RoundedRectangle(cornerRadius: 6))
-                }
-                if appState.isRecording {
-                    Button("Cancel recording", role: .cancel) { appState.cancelRecording() }
-                }
-                if case .error(let message) = appState.state {
-                    Label(message, systemImage: "exclamationmark.triangle")
-                        .font(.callout).foregroundStyle(VW.Colors.Status.error)
-                        .textSelection(.enabled)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if showArtwork {
-                HStack(spacing: 6) {
-                    ForEach(Array([28.0, 48, 76, 106, 64, 88, 40, 24].enumerated()), id: \.offset) { _, height in
-                        Capsule().fill(VW.Colors.Action.primary).frame(width: 6, height: height)
-                    }
-                }
-                .frame(width: 160, height: 160)
-                .background(VW.Colors.Surface.canvas, in: Circle())
-                .accessibilityHidden(true)
-            }
-        }
-        .padding(32)
-        .overviewPanel()
-    }
-
-    private var sceneSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            sectionHeading("Your scenes", action: "Manage", destination: .personalization)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 154), spacing: 12)], spacing: 12) {
-                ForEach(modeManager.modes) { mode in
-                    let selected = mode.id == modeManager.currentModeId
-                    Button {
-                        modeManager.select(mode)
-                        PerAppModeManager.shared.noteManualModeSwitch()
-                    } label: {
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack {
-                                Image(systemName: mode.icon).font(.title3)
-                                Spacer()
-                                if selected { Image(systemName: "checkmark.circle.fill") }
-                            }
-                            Text(mode.name).font(.body.weight(.medium))
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text(mode.isTranslation ? "Translate your voice" : mode.polishEnabled ? "Polished expression" : "Natural dictation")
-                                .font(.caption).foregroundStyle(VW.Colors.Text.secondary)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
-                        .padding(16)
-                        .background(selected ? VW.Colors.Action.soft : VW.Colors.Surface.panel)
-                        .clipShape(RoundedRectangle(cornerRadius: VW.Radius.panel))
-                        .overlay(RoundedRectangle(cornerRadius: VW.Radius.panel).stroke(selected ? VW.Colors.Action.primary : VW.Colors.Border.standard))
-                        .foregroundStyle(selected ? VW.Colors.Action.primary : VW.Colors.Text.primary)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                }
-            }
-        }
-    }
-
-    private var recentSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            sectionHeading("Recent dictations", action: "View all", destination: .history)
-            VStack(alignment: .leading, spacing: 16) {
-                if let result = appState.lastResult {
+        ScrollView {
+            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                Section {
+                    dashboard
+                } header: {
                     HStack {
-                        Text("Last result").font(.callout.weight(.medium))
+                        Text(interfaceText("首页", "Home")).font(.title.bold()).accessibilityAddTraits(.isHeader)
                         Spacer()
-                        Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(result, forType: .string)
-                        } label: { Label("Copy", systemImage: "doc.on.doc") }
-                        .buttonStyle(.borderless)
-                    }
-                    Text(result).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if !records.isEmpty { Divider() }
+                        actions
+                    }.padding(.bottom, S.xxl).background(C.Surface.canvas)
                 }
-                ForEach(Array(records.prefix(3))) { record in
-                    Button { WindowHelper.openMainWindow(destination: .history, recordID: record.id) } label: {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text(record.createdAt, style: .date)
-                                Text(record.createdAt, style: .time)
-                                Spacer()
-                                Text(formatDuration(record.duration)).monospacedDigit()
-                            }
-                            .font(.caption).foregroundStyle(VW.Colors.Text.secondary)
-                            Text(record.polishedText).lineLimit(2).multilineTextAlignment(.leading)
-                                .foregroundStyle(VW.Colors.Text.primary)
+            }.padding(.horizontal, S.section)
+        }.padding(.vertical, S.section)
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave).receive(on: DispatchQueue.main)) { _ in
+            revision += 1
+        }
+        .task(id: revision) {
+            let words = try? await DictationStats.frequentWords(in: app.modelContainer)
+            if !Task.isCancelled { frequent = words ?? [] }
+        }
+    }
+
+    private var dashboard: some View {
+        VStack(alignment: .leading, spacing: S.xxl) {
+            notices
+            HStack(alignment: .top, spacing: S.xxxl) {
+                VStack(spacing: S.xxl) {
+                    let oldest = first.first.map { StatsSnapshot.day($0.createdAt) } ?? Int.max
+                    DayGrid(stats: app.stats, hasHistory: !records.isEmpty,
+                            earlierHistory: oldest < (app.stats.startDay ?? 0)) { navigation.history(.day($0)) }
+                    if !records.isEmpty {
+                        HStack {
+                            Text(interfaceText("最近", "Recent")).bold()
+                            Spacer()
+                            Button(interfaceText("全部历史", "All history")) { navigation.history(.all) }.buttonStyle(.link)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
+                        VStack(spacing: 0) {
+                            ForEach(records) { record in
+                                EntryLine(row: HistoryEntry(record)) { navigation.history(.entry(record.id)) }
+                                if record.id != records.last?.id { Divider() }
+                            }
+                        }.shellPanel()
                     }
-                    .buttonStyle(.plain)
-                    if record.id != records.prefix(3).last?.id { Divider() }
-                }
-                if records.isEmpty && appState.lastResult == nil {
-                    Label("Your first dictation will appear here.", systemImage: "text.bubble")
-                        .foregroundStyle(VW.Colors.Text.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 96)
-                }
-                if appState.historyUnavailable {
-                    Label("History is temporarily unavailable. This session will not be saved.", systemImage: "exclamationmark.triangle")
-                        .font(.callout).foregroundStyle(VW.Colors.Status.warning)
-                }
+                }.frame(maxWidth: .infinity)
+                if !fresh { lifetime.frame(minWidth: 218, idealWidth: 268, maxWidth: 270) }
             }
-            .padding(24).overviewPanel()
         }
     }
 
-    private var configurationSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            sectionHeading("Your setup", action: "Configure", destination: .models)
-            VStack(alignment: .leading, spacing: 20) {
-                setupValue("Speech recognition", value: APIConfig.current.stt.model, icon: "waveform")
-                setupValue("Text polish", value: APIConfig.current.polish.model, icon: "sparkles")
-                Divider()
-                Button { WindowHelper.openMainWindow(destination: .apiKeys) } label: {
-                    Label(appState.hasAPIKey ? "Credentials configured" : "Set up provider keys", systemImage: appState.hasAPIKey ? "checkmark.circle" : "key")
-                        .foregroundStyle(appState.hasAPIKey ? VW.Colors.Status.success : VW.Colors.Status.warning)
-                }.buttonStyle(.plain)
-                Button { WindowHelper.openMainWindow(destination: .general) } label: {
-                    Label(MacPermissionManager.hasMicrophoneAccess() && MacPermissionManager.hasAccessibilityAccess() ? "All permissions granted" : "Review permissions", systemImage: "lock.shield")
-                }.buttonStyle(.plain)
-            }
-            .font(.callout)
-            .padding(24).overviewPanel()
-        }
-    }
-
-    private func setupValue(_ title: String, value: String, icon: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(title, systemImage: icon).font(.caption).foregroundStyle(VW.Colors.Text.secondary)
-            Text(value).font(.callout.weight(.medium)).textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func sectionHeading(_ title: String, action: String, destination: SidebarItem) -> some View {
-        HStack {
-            Text(title).font(.system(size: 20, weight: .semibold))
-            Spacer()
-            Button(action) { WindowHelper.openMainWindow(destination: destination) }
-                .buttonStyle(.borderless).font(.callout)
-        }
-    }
-
-    // MARK: - Formatting Helpers
-
-    /// Format duration as "X hr Y min" or "Xs" for short durations
-    private func formatDuration(_ seconds: TimeInterval) -> String {
-        let totalMinutes = Int(seconds) / 60
-        let hours = totalMinutes / 60
-        let minutes = totalMinutes % 60
-
-        if hours > 0 {
-            return "\(hours) hr \(minutes) min"
-        } else if totalMinutes > 0 {
-            return "\(totalMinutes) min"
+    @ViewBuilder private var actions: some View {
+        if app.isRecording {
+            Label(interfaceText("正在录音 ", "Recording ") + DayGrid.duration(app.recordingDuration), systemImage: "mic.fill")
+                .foregroundStyle(C.Status.recording)
+            Button(interfaceText("取消", "Cancel")) { app.cancelRecording() }
+            Button(interfaceText("完成", "Finish")) { app.stopRecording() }.buttonStyle(.borderedProminent)
+        } else if let wait = app.wait, wait.busy {
+            ProcessingActions(wait: wait)
         } else {
-            return "\(Int(seconds))s"
+            Menu { SceneChoices() } label: {
+                Label(modes.currentMode.macTitle, systemImage: modes.currentMode.icon).lineLimit(1)
+            }.frame(maxWidth: 152).accessibilityLabel(interfaceText("当前场景", "Current scene") + " " + modes.currentMode.macTitle)
+            Button {
+                app.toggleRecording()
+            } label: {
+                Label(interfaceText("开始说话", "Start speaking") + "  " + shortcut, systemImage: "mic")
+                    .padding(.horizontal, S.xl).padding(.vertical, S.md)
+                    .foregroundStyle(C.Ink.onFill).background(C.Ink.fill, in: RoundedRectangle(cornerRadius: VW.Radius.control))
+            }.buttonStyle(.plain).disabled(!app.setup.ready || app.state == .processing)
         }
     }
 
-    /// Format word count with K suffix for large numbers
-    private func formatWordCount(_ count: Int) -> String {
-        if count >= 10_000 {
-            let k = Double(count) / 1000.0
-            return String(format: "%.1fK words", k)
-        } else if count > 0 {
-            return "\(count) words"
+    @ViewBuilder private var notices: some View {
+        let setup = app.setup
+        if case .error(let message) = app.state { Text(message).foregroundStyle(C.Status.error) }
+        HStack { RecoveryActions() }
+        if fresh && setup.ready && setup.access {
+            Text(interfaceText("说第一句", "Your first dictation")).bold()
+            Button(interfaceText("按 \(shortcut)，说一句。在任何能打字的地方都可以。",
+                                 "Press \(shortcut) and speak anywhere you can type.")) { app.toggleRecording() }
+                .disabled(app.isRecording || app.state == .processing).padding(S.xl).shellPanel()
+        } else if fresh {
+            Text(interfaceText("还差几步就能开始", "A few steps before you can speak")).bold()
         }
-        return "0 words"
-    }
-
-    /// Estimate time saved vs typing (assume ~40 WPM typing speed)
-    private func formatTimeSaved(_ totalWords: Int) -> String {
-        let typingWPM = 40.0
-        let typingMinutes = Double(totalWords) / typingWPM
-        let dictationMinutes = appState.totalDictationTime / 60.0
-        let savedMinutes = max(0, typingMinutes - dictationMinutes)
-
-        let hours = Int(savedMinutes) / 60
-        let minutes = Int(savedMinutes) % 60
-
-        if hours > 0 {
-            return "\(hours) hr \(minutes) min"
-        } else if minutes > 0 {
-            return "\(minutes) min"
+        if !setup.mic || (fresh && (!setup.ready || !setup.access)) { warning(interfaceText("允许麦克风", "Allow microphone access"), .general, setup.mic) }
+        if !setup.access || (fresh && !setup.ready) {
+            warning(interfaceText("允许输入到别的 App", "Allow typing into other apps"), .general, setup.access)
         }
-        return "0 min"
-    }
-
-    /// Calculate words per minute
-    private func formatWPM(words: Int, seconds: TimeInterval) -> String {
-        guard seconds > 0 && words > 0 else { return "— WPM" }
-        let wpm = Int(Double(words) / (seconds / 60.0))
-        return "\(wpm) WPM"
-    }
-}
-
-// MARK: - Overview Surfaces
-
-private extension View {
-    func overviewPanel() -> some View {
-        background(VW.Colors.Surface.panel, in: RoundedRectangle(cornerRadius: VW.Radius.panel))
-            .overlay(RoundedRectangle(cornerRadius: VW.Radius.panel).stroke(VW.Colors.Border.standard))
-    }
-}
-
-struct LargeStatCard: View {
-    let icon: String
-    let value: String
-    let label: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Image(systemName: icon).foregroundStyle(VW.Colors.Action.primary)
-            Text(value)
-                .font(.system(size: 26, weight: .medium))
-                .monospacedDigit()
-                .lineLimit(1).minimumScaleFactor(0.65)
-            Text(label).font(.caption).foregroundStyle(VW.Colors.Text.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        if let issue = setup.issue { warning(issue, .models) }
+        else if fresh && (!setup.ready || !setup.access) { warning(interfaceText("连接服务商", "Connect a provider"), .models, true) }
+        if app.historyUnavailable {
+            Text(interfaceText("历史暂时存不了，新说的话不会留下记录。重新打开 App 试试。",
+                               "History can’t be saved right now. New dictations won’t be kept. Reopen the app."))
+                .font(.subheadline).foregroundStyle(C.Text.primary)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(S.md)
+                .background(scheme == .dark ? Color(red: 58/255, green: 47/255, blue: 18/255)
+                                            : Color(red: 1, green: 244/255, blue: 214/255),
+                            in: RoundedRectangle(cornerRadius: VW.Radius.overlay))
         }
-        .frame(maxWidth: .infinity, minHeight: 100, alignment: .leading)
-        .padding(20).overviewPanel()
+    }
+
+    @ViewBuilder private func warning(_ title: String, _ page: SidebarItem, _ done: Bool = false) -> some View {
+        if done {
+            HStack {
+                Label(title, systemImage: "checkmark").foregroundStyle(C.Status.success)
+                Spacer()
+                Text(interfaceText("完成", "Done"))
+            }.padding(S.xl).shellPanel()
+        } else {
+            WarningBanner(title, button: interfaceText("去处理", "Fix")) {
+                navigation.showAbout = false
+                navigation.selectedItem = page
+            }
+        }
+    }
+
+    private var lifetime: some View {
+        let total = app.stats.total
+        let saved = DayGrid.duration(max(0, (Double(total.words) / 40 - total.seconds / 60).rounded() * 60))
+        let speed = total.seconds > 0 ? (Double(total.words) * 60 / total.seconds).rounded() : 0
+        return VStack(alignment: .leading, spacing: S.xxl) {
+            VStack(alignment: .leading, spacing: S.xl) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: 2), spacing: S.xxl) {
+                    metric(interfaceText("累计字数", "Words in total"), total.words.formatted())
+                    metric(interfaceText("听写次数", "Dictations"), total.dictations.formatted())
+                    metric(interfaceText("录音时长", "Recording time"), DayGrid.duration(total.seconds))
+                    metric(interfaceText("平均每分钟字数", "Words per minute"), speed.formatted())
+                }
+                Divider()
+                Text(interfaceText("比打字省下约 \(saved)，按每分钟打 40 字估算",
+                                   "About \(saved) saved, compared with typing 40 words a minute"))
+                if let key = app.stats.startDay {
+                    let date = DayGrid.startLabel(key)
+                    Text(interfaceText("从 \(date)开始计", "Counted since \(date)"))
+                }
+            }.font(.callout).foregroundStyle(C.Text.secondary).padding(S.xxl).shellPanel()
+            if !frequent.isEmpty {
+                Text(interfaceText("常说的词", "Words you say often")).bold()
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 80))], spacing: S.md) {
+                    ForEach(frequent, id: \.word) { item in
+                        Button { navigation.history(.search(item.word)) } label: {
+                            Text(item.word + "  " + item.count.formatted()).padding(S.sm)
+                                .background(C.Surface.secondary, in: RoundedRectangle(cornerRadius: VW.Radius.control))
+                        }.buttonStyle(.plain).accessibilityLabel(interfaceText("\(item.word)，\(item.count) 次", "\(item.word), \(item.count) times"))
+                    }
+                }.padding(S.xl).shellPanel()
+            }
+        }
+    }
+
+    private func metric(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: S.xxs) {
+            Text(title)
+            Text(value).font(.title3.weight(.semibold)).foregroundStyle(C.Text.primary).monospacedDigit()
+        }.accessibilityElement(children: .combine)
     }
 }
