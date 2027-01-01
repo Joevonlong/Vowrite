@@ -28,6 +28,7 @@ targets:
     sources:
       - src/VowriteKeyboard/Sources
       - src/VowriteIOS/Sources/Services/RecordingDelivery.swift
+      - src/VowriteIOS/Sources/Services/RecordingJournal.swift
       - src/VowriteIOS/Sources/Services/DirectRecording.swift
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.vowrite.ios.keyboard

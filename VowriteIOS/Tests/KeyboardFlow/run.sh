@@ -17,6 +17,16 @@ cleanup() {
     rm -rf "$work"
 }
 trap cleanup EXIT
+require_probe() {
+    local file=$1 marker
+    shift
+    for marker in "$@"; do
+        if ! grep -Fq -- "$marker" "$file"; then
+            echo "KeyboardFlow instrumentation missing in $file: $marker" >&2
+            exit 1
+        fi
+    done
+}
 mkdir "$work/src"
 git archive "${1:-HEAD}" VowriteIOS VowriteKeyboard VowriteKit | tar -xf - -C "$work/src"
 cp "$here"/{project.yml,Probe.swift} "$work/"
@@ -35,6 +45,7 @@ if [[ ${UPGRADE_DAY:-0} == 1 ]]; then
         try! context.save()\
         VowriteStorage.defaults.set(true, forKey: "hasCompletedOnboarding")
 ' "$work/legacy/VowriteIOS/Sources/App/VowriteApp.swift"
+    require_probe "$work/legacy/VowriteIOS/Sources/App/VowriteApp.swift" 'The ferry is blue.'
 fi
 cd "$work"
 # Only replace audio devices and external services in the disposable copy.
@@ -63,9 +74,7 @@ sed -i '' '/if hasCompletedOnboarding && setupStep < 0 {/c\
 sed -i '' 's/switch AVAudioApplication.shared.recordPermission {/switch AVAudioApplication.recordPermission.granted {/
     s/service.ipc.activeSessionId = request.source.id.uuidString/if CommandLine.arguments.contains("lag") { VowriteStorage.defaults.set("heard", forKey: "capture") } else { service.ipc.activeSessionId = request.source.id.uuidString }/
 ' $svc/PiPTrialService.swift
-sed -i '' '/import AVKit/a\
-import VowriteKit
-    /func start() throws {/a\
+sed -i '' '/func start() throws {/a\
         if !CommandLine.arguments.contains("external") { core.standby(true); return }\
         if !AVPictureInPictureController.isPictureInPictureSupported() {\
             VowriteStorage.defaults.set("PiP unsupported", forKey: "capture")\
@@ -121,9 +130,19 @@ import VowriteKit
     /func close(_ done:/a\
         VowriteStorage.defaults.set("direct-closed", forKey: "capture")
 ' $kb/Utilities/WebMic.swift
-grep -q 'private var synthetic: Timer?' "$svc/PiPTrialSession.swift"
-grep -q 'direct-open' "$kb/Utilities/WebMic.swift"
-grep -q 'translated("Translated")' "$svc/DirectRecording.swift"
+# Verify every substitution before building, including the offline provider guards.
+require_probe VowriteIOS/Sources/App/VowriteApp.swift 'TextField("Input"' '@State private var sample ='
+require_probe "$svc/PiPTrialService.swift" 'switch AVAudioApplication.recordPermission.granted' 'arguments.contains("lag")'
+require_probe "$svc/PiPTrialSession.swift" 'arguments.contains("external")' '"app-open"' '"app-closed"'
+require_probe "$svc/RecordingDelivery.swift" 'func isConfigured(warmUp: () -> Void = {}) -> Bool { true }'
+require_probe "$svc/DirectRecording.swift" 'translated("Translated")'
+require_probe "$kb/KeyboardState.swift" 'directAvailable: Bool { !VowriteStorage' 'bool(forKey: "unsure")' \
+    'return proxy.perform(#selector' 'isConfigured = true'
+if grep -Fq 'let sttConfig = APIConfig.stt' "$kb/KeyboardState.swift"; then
+    echo "KeyboardFlow failed to remove live STT configuration in KeyboardState.swift" >&2
+    exit 1
+fi
+require_probe "$kb/Utilities/WebMic.swift" 'import VowriteKit' '"direct-open"' 'onAudio?(Data(repeating: 32' '"direct-closed"'
 cd ..
 xcodegen generate
 device=iPhone-16
