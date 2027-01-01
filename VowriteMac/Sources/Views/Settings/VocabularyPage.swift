@@ -51,6 +51,7 @@ struct VocabularyPageView: View {
                         .disabled(replacements.learnedCount == 0)
                         .confirmationDialog(interfaceText("只删除自动学到的替换？", "Delete only learned replacements?"), isPresented: $clear) {
                             Button(interfaceText("清空", "Clear"), role: .destructive) { replacements.clearLearned() }
+                            Button(interfaceText("取消", "Cancel"), role: .cancel) {}
                         }
                 }.padding(VW.Spacing.xl)
             }

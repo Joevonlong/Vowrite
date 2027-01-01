@@ -689,33 +689,43 @@ extension DictationEngine {
 
     private func handleProcessingError(_ error: Error, token: UUID?) {
         guard current(token) else { return }
-        let message: String
-        let desc = error.localizedDescription
-        logger.error("processAudio error: \(desc, privacy: .public)")
-        if desc.contains("insufficient_quota") {
-            message = "API 额度不足，请充值"
-        } else if desc.contains("invalid_api_key") || desc.contains("Incorrect API key") || desc.contains("401") {
-            message = "API Key 无效，请在设置中检查"
-        } else if desc.contains("rate_limit") || desc.contains("429") {
-            message = "请求过于频繁，请稍后重试"
-        } else if desc.contains("404") || desc.contains("not found") || desc.contains("Not Found") {
-            message = "API 端点不支持，请检查 Provider 设置"
-        } else if (error as? URLError)?.code == .notConnectedToInternet {
-            message = "无网络连接"
-        } else if (error as? URLError)?.code == .timedOut {
-            message = "请求超时，请检查 API 设置或网络"
-        } else if (error as? URLError)?.code == .networkConnectionLost {
-            message = "网络连接中断"
-        } else {
-            // Show actual error for debugging — truncate if too long
-            let truncated = desc.count > 80 ? String(desc.prefix(80)) + "..." : desc
-            message = truncated
-        }
+        let message = Self.processingMessage(error)
+        logger.error("processAudio error: \(error.localizedDescription, privacy: .public)")
         if interactive != nil { failStage(message); return }
         speculativePolish.reset()
         sessionModeOverride = nil   // F-063: clear oneshot translate override on hard failure
         state = .error(message)
         overlay.hide()
         feedback.playErrorSound()
+    }
+
+    nonisolated static func processingMessage(_ error: Error) -> String {
+        let quota = interfaceText("API 额度不足，请充值或换服务商", "API quota used up. Top up or switch provider.")
+        let minute = interfaceText("请求过于频繁，请稍后重试", "Too many requests. Try again later.")
+        if case let VowriteError.limited(kind, _) = error {
+            switch kind {
+            case .quota: return quota
+            case .minute: return minute
+            }
+        }
+
+        // Legacy providers may only supply text.
+        let desc = error.localizedDescription
+        if desc.contains("insufficient_quota") {
+            return quota
+        } else if desc.contains("invalid_api_key") || desc.contains("Incorrect API key") || desc.contains("401") {
+            return interfaceText("API Key 无效，请在设置中检查", "Invalid API key. Check your settings.")
+        } else if desc.contains("rate_limit") || desc.contains("429") {
+            return minute
+        } else if desc.contains("404") || desc.contains("not found") || desc.contains("Not Found") {
+            return interfaceText("API 端点不支持，请检查 Provider 设置", "Unsupported API endpoint. Check your provider settings.")
+        } else if (error as? URLError)?.code == .notConnectedToInternet {
+            return interfaceText("无网络连接", "No internet connection.")
+        } else if (error as? URLError)?.code == .timedOut {
+            return interfaceText("请求超时，请检查 API 设置或网络", "Request timed out. Check your API settings or network.")
+        } else if (error as? URLError)?.code == .networkConnectionLost {
+            return interfaceText("网络连接中断", "Network connection lost.")
+        }
+        return desc.count > 80 ? String(desc.prefix(80)) + "..." : desc
     }
 }

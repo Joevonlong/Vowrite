@@ -139,6 +139,7 @@ private struct WritingPreferencesCard: View {
                 Button(interfaceText("清空", "Clear"), role: .destructive) { clear = true }
                     .confirmationDialog(interfaceText("清空写作偏好？", "Clear writing preferences?"), isPresented: $clear) {
                         Button(interfaceText("清空", "Clear"), role: .destructive) { save("") }
+                        Button(interfaceText("取消", "Cancel"), role: .cancel) {}
                     }
                 Spacer()
                 if saved != draft {

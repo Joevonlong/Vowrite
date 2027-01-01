@@ -42,6 +42,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com).
 
 ### Fixed
 
+- Dictation distinguishes an exhausted API quota from a temporary rate limit, and common processing errors follow the interface language.
+
 - Deepgram handles invalid URLs and cleans up failed recordings, and iFlytek stops waiting for missing final results.
 - Retrying the first sentence during setup now keeps the recording available after a failed transcription.
 - A rejected Doubao Speech key now prompts you to correct it and no longer offers Save anyway.

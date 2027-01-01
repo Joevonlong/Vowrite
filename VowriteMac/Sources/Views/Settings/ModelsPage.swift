@@ -104,6 +104,7 @@ struct ProviderSections: View {
                 APIPresetStore.deleteUserPreset(id: plan.id)
                 reload()
             }
+            Button(interfaceText("取消", "Cancel"), role: .cancel) {}
         }
     }
 

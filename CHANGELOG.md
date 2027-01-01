@@ -38,6 +38,9 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 
 ### Fixed
 
+- Dictation distinguishes an exhausted API quota from a temporary rate limit, and common processing errors follow the interface language.
+- The Cancel button follows the Mac app’s language when deleting keys or plans and clearing learned replacements or writing preferences.
+
 - Change or reset either Mac shortcut in Recording settings, or change Dictate during setup. The recorder explains unavailable shortcuts and keeps the previous binding on conflict.
 
 - Press Translate again to finish translating, or release it in Hold to Talk mode. Holding a shortcut no longer triggers repeated actions.

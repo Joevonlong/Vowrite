@@ -142,6 +142,7 @@ struct KeyEditor: View {
                                 if KeyVault.deleteKey(for: provider) { savedOffline = false; dismiss() }
                                 else { error = interfaceText("删除失败，请重试。", "Could not delete the key. Try again.") }
                             }
+                            Button(interfaceText("取消", "Cancel"), role: .cancel) {}
                         } message: { Text(interfaceText("用到它的功能会停下来，直到重新填写。", "Features that use it stop until you add a new one.")) }
                 }
             }.disabled(checking)

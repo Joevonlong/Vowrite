@@ -5,6 +5,45 @@ import XCTest
 final class ProcessingTests: XCTestCase {
     typealias Wait = DictationWait
 
+    func testQuotaLimitMessage() {
+        let error = VowriteError.limited(.quota, "STT API request failed (HTTP 429).")
+        XCTAssertEqual(DictationEngine.processingMessage(error),
+                       interfaceText("API 额度不足，请充值或换服务商", "API quota used up. Top up or switch provider."))
+    }
+
+    func testMinuteLimitMessage() {
+        let error = VowriteError.limited(.minute, "STT API request failed (HTTP 429).")
+        XCTAssertEqual(DictationEngine.processingMessage(error),
+                       interfaceText("请求过于频繁，请稍后重试", "Too many requests. Try again later."))
+    }
+
+    func testProcessingMessageKeepsLegacyHints() {
+        let legacy = VowriteError.apiError("insufficient_quota: private details")
+        XCTAssertEqual(DictationEngine.processingMessage(legacy),
+                       DictationEngine.processingMessage(VowriteError.limited(.quota, "HTTP 429")))
+    }
+
+    func testProcessingMessagePreservesCopyFailure() {
+        let error = RetryRecording.CopyFailure()
+        XCTAssertEqual(DictationEngine.processingMessage(error), error.localizedDescription)
+    }
+
+    func testProcessingMessagePreservesHTTPFailureAndRequestID() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.invalid"))
+        let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 500, httpVersion: nil,
+                                                     headerFields: ["X-Request-ID": "req-123"]))
+        let error = ProviderHTTPErrorPolicy.publicError(context: .sttRequest, response: response)
+        XCTAssertTrue(error.localizedDescription.contains("HTTP 500"))
+        XCTAssertTrue(error.localizedDescription.contains("req-123"))
+        XCTAssertEqual(DictationEngine.processingMessage(error), error.localizedDescription)
+    }
+
+    func testProcessingMessageTruncatesOnlyBeyondEightyCharacters() {
+        let text = String(repeating: "字", count: 80)
+        XCTAssertEqual(DictationEngine.processingMessage(VowriteError.apiError(text)), text)
+        XCTAssertEqual(DictationEngine.processingMessage(VowriteError.apiError(text + "!")), text + "...")
+    }
+
     func testEscapeOwnershipIsStickyAcrossStagesAndResetsBetweenSessions() {
         for translation in [true, false] {
             var wait = Wait(translation: translation)
