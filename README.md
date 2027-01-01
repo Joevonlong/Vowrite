@@ -65,7 +65,7 @@ No more typing. Just speak.
 
 Vowrite is designed to be customizable:
 
-- **[App Icon](docs/APP_ICON_GUIDE.md)** — C2 artwork and export instructions
+- **[App Icon](docs/APP_ICON_GUIDE.md)** — Brand artwork and export instructions
 - **[Recording Indicator](docs/THEME_GUIDE.md)** — 5 built-in presets, more coming
 - **[AI Providers](docs/PROVIDER_GUIDE.md)** — Add your own providers via `providers.json`
 

@@ -19,7 +19,7 @@ import VowriteKit
                 var value: CFTypeRef?
                 guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success,
                       let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-                return (value as! AXUIElement)
+                return unsafeDowncast(value, to: AXUIElement.self)
             }
             let system = AXUIElementCreateSystemWide()
             AXUIElementSetMessagingTimeout(system, 0.15)

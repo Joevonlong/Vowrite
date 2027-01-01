@@ -49,9 +49,12 @@ struct KeyboardStatusView: View {
             }
             Section {
                 SettingsRow(icon: "keyboard", title: interfaceText("Vowrite 键盘", "Vowrite keyboard"),
-                            value: access.added ? interfaceText("已添加", "Added") : interfaceText("没有添加", "Not added"), bad: !access.added, disclosure: false)
+                            value: access.added ? interfaceText("已添加", "Added") : interfaceText("没有添加", "Not added"),
+                            bad: !access.added, disclosure: false)
                 SettingsRow(icon: "lock", title: interfaceText("完全访问", "Full Access"),
-                            value: !access.added || fullAccess == nil ? interfaceText("未确认", "Unknown") : fullAccess == true ? interfaceText("已打开", "On") : interfaceText("没有打开", "Off"), bad: !access.added || fullAccess != true, disclosure: false)
+                            value: !access.added || fullAccess == nil ? interfaceText("未确认", "Unknown")
+                                : fullAccess == true ? interfaceText("已打开", "On") : interfaceText("没有打开", "Off"),
+                            bad: !access.added || fullAccess != true, disclosure: false)
                 SettingsRow(icon: "mic", title: interfaceText("麦克风", "Microphone"),
                             value: access.allowed ? interfaceText("已允许", "Allowed") : interfaceText("没有允许", "Not allowed"), bad: !access.allowed, disclosure: false)
             }.listRowBackground(VW.Colors.Surface.panel)

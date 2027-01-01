@@ -192,7 +192,8 @@ private struct iOSIconPickerView: View {
 
     private static let names = interfaceText(
         "麦克风|闪光|信封|聊天|笔记|代码|文档|列表|人物|公文包|毕业帽|画笔|工具|心形|星星|闪电|地球|音符|相机|书本|铅笔|扩音器|旗帜|标签|书签|报纸|电话|图表|思考|文字气泡",
-        "Microphone|Sparkles|Envelope|Chat|Note|Code|Document|List|Person|Briefcase|Graduation cap|Brush|Tools|Heart|Star|Lightning|Globe|Music|Camera|Book|Pencil|Megaphone|Flag|Tag|Bookmark|Newspaper|Phone|Chart|Thinking|Text bubble"
+        "Microphone|Sparkles|Envelope|Chat|Note|Code|Document|List|Person|Briefcase|Graduation cap|Brush|Tools|Heart|Star|Lightning|Globe|" +
+        "Music|Camera|Book|Pencil|Megaphone|Flag|Tag|Bookmark|Newspaper|Phone|Chart|Thinking|Text bubble"
     ).components(separatedBy: "|")
     private static let icons = [
         "mic.fill", "sparkles", "envelope", "bubble.left", "note.text",

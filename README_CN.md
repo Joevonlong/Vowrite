@@ -57,7 +57,7 @@ Vowrite 是一款轻量级 macOS 菜单栏应用（+ iOS 键盘），将你的�
 
 Vowrite 设计上支持自定义：
 
-- **[应用图标](docs/APP_ICON_GUIDE.md)** — C2 母版与导出说明
+- **[应用图标](docs/APP_ICON_GUIDE.md)** — 品牌图标源文件与导出说明
 - **[录音指示器](docs/THEME_GUIDE.md)** — 5 个内置预设，更多陆续推出
 - **[AI 服务商](docs/PROVIDER_GUIDE.md)** — 通过 `providers.json` 添加自己的服务商
 

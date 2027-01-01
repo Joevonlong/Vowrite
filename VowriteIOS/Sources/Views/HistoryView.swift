@@ -197,7 +197,8 @@ struct HistoryView: View {
                     .font(.footnote.weight(.regular)).padding(.bottom, VW.Spacing.sm)
             }
             (size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())) {
-                Text(Calendar.current.isDateInToday(row.date) ? interfaceText("今天", "Today") : Calendar.current.isDateInYesterday(row.date) ? interfaceText("昨天", "Yesterday") : row.dayTitle).fontWeight(.semibold)
+                Text(Calendar.current.isDateInToday(row.date) ? interfaceText("今天", "Today")
+                    : Calendar.current.isDateInYesterday(row.date) ? interfaceText("昨天", "Yesterday") : row.dayTitle).fontWeight(.semibold)
                     .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                 if !size.isAccessibilitySize { Spacer() }
                 Text(summary)

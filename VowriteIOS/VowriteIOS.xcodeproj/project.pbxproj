@@ -12,6 +12,7 @@
 		A1B00005 /* ResultView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00005 /* ResultView.swift */; };
 		A1B00006 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00006 /* SettingsView.swift */; };
 		A1B00007 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00007 /* OnboardingView.swift */; };
+		A1B00091 /* SetupChecklist.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00091 /* SetupChecklist.swift */; };
 		A1B00008 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00008 /* HistoryView.swift */; };
 		A1B00009 /* iOSClipboardOutput.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00009 /* iOSClipboardOutput.swift */; };
 		A1B0000A /* iOSPermissionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F0000A /* iOSPermissionManager.swift */; };
@@ -35,6 +36,7 @@
 		A1B00201 /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00201 /* KeyboardViewController.swift */; };
 		A1B00202 /* KeyboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00202 /* KeyboardView.swift */; };
 		A1B00203 /* KeyboardState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00203 /* KeyboardState.swift */; };
+		A1B00291 /* KeyboardState+Actions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00291 /* KeyboardState+Actions.swift */; };
 		A1B00204 /* KeyboardTextOutput.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00204 /* KeyboardTextOutput.swift */; };
 		A1B00205 /* KeyboardPermissionProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00205 /* KeyboardPermissionProvider.swift */; };
 		A1B00206 /* KeyboardOverlayProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00206 /* KeyboardOverlayProvider.swift */; };
@@ -49,7 +51,9 @@
 		A1B0020E /* MemoryMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F0020E /* MemoryMonitor.swift */; };
 		A1B0020F /* VowriteKit in Frameworks */ = {isa = PBXBuildFile; productRef = A1D00002 /* VowriteKit */; };
 		A1B00302 /* RecordingDelivery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00302 /* RecordingDelivery.swift */; };
+		A1B00391 /* RecordingJournal.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00391 /* RecordingJournal.swift */; };
 		A1B00303 /* RecordingDelivery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00302 /* RecordingDelivery.swift */; };
+		A1B00392 /* RecordingJournal.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00391 /* RecordingJournal.swift */; };
 		A1B00304 /* DirectRecording.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00303 /* DirectRecording.swift */; };
 		A1B00305 /* DirectRecording.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00303 /* DirectRecording.swift */; };
 		A1B00306 /* PiPTrial.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F00304 /* PiPTrial.swift */; };
@@ -90,6 +94,7 @@
 		A1F00005 /* ResultView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResultView.swift; sourceTree = "<group>"; };
 		A1F00006 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A1F00007 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
+		A1F00091 /* SetupChecklist.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupChecklist.swift; sourceTree = "<group>"; };
 		A1F00008 /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
 		A1F00009 /* iOSClipboardOutput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSClipboardOutput.swift; sourceTree = "<group>"; };
 		A1F0000A /* iOSPermissionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSPermissionManager.swift; sourceTree = "<group>"; };
@@ -113,6 +118,7 @@
 		A1F00201 /* KeyboardViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardViewController.swift; sourceTree = "<group>"; };
 		A1F00202 /* KeyboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardView.swift; sourceTree = "<group>"; };
 		A1F00203 /* KeyboardState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardState.swift; sourceTree = "<group>"; };
+		A1F00291 /* KeyboardState+Actions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardState+Actions.swift"; sourceTree = "<group>"; };
 		A1F00204 /* KeyboardTextOutput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardTextOutput.swift; sourceTree = "<group>"; };
 		A1F00205 /* KeyboardPermissionProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardPermissionProvider.swift; sourceTree = "<group>"; };
 		A1F00206 /* KeyboardOverlayProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardOverlayProvider.swift; sourceTree = "<group>"; };
@@ -129,6 +135,7 @@
 		A1F00210 /* VowriteKeyboard.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = VowriteKeyboard.entitlements; path = ../VowriteKeyboard/Entitlements/VowriteKeyboard.entitlements; sourceTree = "<group>"; };
 		A1F00301 /* BackgroundRecordingService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundRecordingService.swift; sourceTree = "<group>"; };
 		A1F00302 /* RecordingDelivery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingDelivery.swift; sourceTree = "<group>"; };
+		A1F00391 /* RecordingJournal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingJournal.swift; sourceTree = "<group>"; };
 		A1F00303 /* DirectRecording.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectRecording.swift; sourceTree = "<group>"; };
 		A1F00304 /* PiPTrial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PiPTrial.swift; sourceTree = "<group>"; };
 		A1F00305 /* PiPTrialSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PiPTrialSession.swift; sourceTree = "<group>"; };
@@ -205,6 +212,7 @@
 				A1F00005 /* ResultView.swift */,
 				A1F00006 /* SettingsView.swift */,
 				A1F00007 /* OnboardingView.swift */,
+				A1F00091 /* SetupChecklist.swift */,
 				A1F00008 /* HistoryView.swift */,
 				A1F00103 /* KeyboardSetupGuide.swift */,
 				A1F00105 /* ModeEditorSheet.swift */,
@@ -248,6 +256,7 @@
 			children = (
 				A1F00301 /* BackgroundRecordingService.swift */,
 				A1F00302 /* RecordingDelivery.swift */,
+				A1F00391 /* RecordingJournal.swift */,
 				A1F00303 /* DirectRecording.swift */,
 				A1F00304 /* PiPTrial.swift */,
 				A1F00305 /* PiPTrialSession.swift */,
@@ -283,6 +292,7 @@
 				A1F00201 /* KeyboardViewController.swift */,
 				A1F00202 /* KeyboardView.swift */,
 				A1F00203 /* KeyboardState.swift */,
+				A1F00291 /* KeyboardState+Actions.swift */,
 				A1F00204 /* KeyboardTextOutput.swift */,
 				A1F00205 /* KeyboardPermissionProvider.swift */,
 				A1F00206 /* KeyboardOverlayProvider.swift */,
@@ -429,6 +439,7 @@
 				A1B00005 /* ResultView.swift in Sources */,
 				A1B00006 /* SettingsView.swift in Sources */,
 				A1B00007 /* OnboardingView.swift in Sources */,
+				A1B00091 /* SetupChecklist.swift in Sources */,
 				A1B00008 /* HistoryView.swift in Sources */,
 				A1B00103 /* KeyboardSetupGuide.swift in Sources */,
 				A1B00105 /* ModeEditorSheet.swift in Sources */,
@@ -439,6 +450,7 @@
 				A1B0000B /* iOSFeedback.swift in Sources */,
 				A1B0000C /* iOSOverlayProvider.swift in Sources */,
 				A1B00302 /* RecordingDelivery.swift in Sources */,
+				A1B00391 /* RecordingJournal.swift in Sources */,
 				A1B00305 /* DirectRecording.swift in Sources */,
 				A1B00306 /* PiPTrial.swift in Sources */,
 				A1B00307 /* PiPTrialSession.swift in Sources */,
@@ -454,7 +466,9 @@
 				A1B00201 /* KeyboardViewController.swift in Sources */,
 				A1B00202 /* KeyboardView.swift in Sources */,
 				A1B00203 /* KeyboardState.swift in Sources */,
+				A1B00291 /* KeyboardState+Actions.swift in Sources */,
 				A1B00303 /* RecordingDelivery.swift in Sources */,
+				A1B00392 /* RecordingJournal.swift in Sources */,
 				A1B00304 /* DirectRecording.swift in Sources */,
 				A1B00213 /* WebMic.swift in Sources */,
 				A1B00204 /* KeyboardTextOutput.swift in Sources */,
