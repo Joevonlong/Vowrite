@@ -57,7 +57,7 @@ Nicht mehr tippen. Einfach sprechen.
 
 Vowrite ist auf Anpassbarkeit ausgelegt:
 
-- **[App-Icon](docs/APP_ICON_GUIDE.md)** — Durch eigenes Icon ersetzen
+- **[App-Icon](docs/APP_ICON_GUIDE.md)** — C2-Vorlage und Exportanleitung
 - **[Aufnahme-Indikator](docs/THEME_GUIDE.md)** — 5 eingebaute Voreinstellungen, weitere folgen
 - **[KI-Anbieter](docs/PROVIDER_GUIDE.md)** — Eigene Anbieter über `providers.json` hinzufügen
 

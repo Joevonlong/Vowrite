@@ -18,7 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com).
 ### Changed
 
 - Recording retries briefly when the microphone is not ready during input changes.
-- Vowrite has a new app icon with dark and tinted appearances. The same badge identifies the app during setup and on the keyboard before Full Access is enabled.
+- The new app icon shows a dot and a single curved stroke on white, with dark and tinted variants. The same badge identifies the app during setup and on the keyboard before Full Access is enabled.
 - On an unfolded iPhone Duo in landscape, History and Settings show the list and details side by side, and Dictionary shows words alongside replacements.
 - **Home** shows one square per day with today in the last square, all-time totals, words you say often and recent dictations. Totals count new dictations from the date shown, while older entries stay in History and contribute to word frequency.
 - **History** groups entries by day. Open a day from Home, search original and polished text, or select several entries to delete together.

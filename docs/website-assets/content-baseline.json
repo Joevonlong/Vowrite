@@ -2375,12 +2375,12 @@
   "protected": {
     "CNAME": "cfd90d22cf47697ba594e16bc3d61e4519e0935aed46f82861f89f0f1977854b",
     "robots.txt": "0f3b13f9a2d4699dc4b494cf1aba3b9f64acf0c568898df3d1071e39815a8be9",
-    "favicon.svg": "a724815dfb00d58e6ec94242716850c30bc27718a26068ac0ffc2e52063d8266",
-    "app-icon-64.png": "eec8ec3fa3aee17739a758a5783f8c28a3977832e636fa3d6bb5b054a20affe5",
-    "app-icon-128.png": "7aeb9448dfe7d284ffe7200122bf34bd5f2d6ec38f13123c0e6bceb0abd28901",
-    "app-icon-256.png": "9b2b2be1c8d76779364bbe025f9c89d7b3c182eaed051750622398a30723c247",
-    "og-image.png": "1455b9b5b56d6b0570eabe87d984143144d921ea3622c6780c8c5ecfcec6f93e",
-    "apple-touch-icon.png": "85b0248e5295ddc95b0b0b272e6d24cb27e36cf4ce8bcc24001223ec9925e744"
+    "favicon.svg": "e9fcb4410cc7cfd26b5af4368dc355481e04dfe097c9ec62125e2649a2ed92d0",
+    "app-icon-64.png": "7eecabd3cfae835db092f5c1e2866b1aa5136c714b17296d8e0c38520649d2e3",
+    "app-icon-128.png": "d03cd0725650b9380678d27f05daac34f26b09267947af2d010ba843de43f629",
+    "app-icon-256.png": "f8f0e696ec35d36817d4aa1abb94886c790dcf696fe34c2fa16c52affb3946fa",
+    "og-image.png": "b53613cc7ef045e8146f1a62781f0b933decbc053c7499a41a0fa06dd3d563e7",
+    "apple-touch-icon.png": "b2e860f3c9df563e09c87c1325363949e3839887fad2e74317ec5eeb7ab2b323"
   },
   "translations": {
     "zh": {

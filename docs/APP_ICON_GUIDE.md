@@ -1,22 +1,19 @@
-# Vowrite identity
+# Vowrite C2 artwork
 
-Joe approved **Vowrite-01** on 2026-12-28. The source is the round-two
-`Vowrite.svg` board, SHA-256
-`6b77ca6b6cee589a9640487f38577e1361a9db40b157b6525e4a4c052183ad14`.
-Only the selected artwork is included. Edit the paths in [brand](../brand/).
+[brand/app.svg](../brand/app.svg) is the original 1024 × 1024 C2 master
+approved on 2026-12-28. Its SHA-256 is
+`e9fcb4410cc7cfd26b5af4368dc355481e04dfe097c9ec62125e2649a2ed92d0`.
+Keep the #171A20 dot and round stroke together on white. Do not recenter
+the dot, change the stroke width or stretch either layer.
 
-| Master | Source and use |
-| --- | --- |
-| [app](../brand/app.svg) | `app-01`, ink #191f37, cream #fffaee, coral #ff7960 |
-| [wordmark](../brand/wordmark.svg) | `wordmark-01`, #1c1c25 and #ed5537 on light surfaces |
-| [reverse](../brand/reverse.svg) | `reverse-01`, white and #ff8066 on dark surfaces |
-| [mono](../brand/mono.svg) | Independent `mono-01`, 14-unit round stroke and larger bubble in #1c1c25 |
+The [letter outlines](../brand/letters.svg) retain the original “owrite”
+spacing and replace the old i accent with a round dot. In the wordmark,
+C2 supplies the initial V. Use [ink](brand/wordmark.svg) on light backgrounds
+and [white](brand/reverse.svg) on dark ones. These two files also serve the
+three READMEs. For an isolated transparent symbol use [ink](brand/mark.svg)
+or [white](brand/mark-reverse.svg).
 
-Board placement and labels were removed. The wordmarks preserve the outlined
-letters, spacing and speech-bubble dot. Never typeset a substitute or add an
-extra V. Use these [transparent marks](brand/) on contrasting surfaces.
-
-## Export on macOS
+## Regenerate on macOS
 
 From the repository root with Xcode command line tools and Python 3.9:
 
@@ -26,23 +23,21 @@ python3 -m venv .build/brand-env
 .build/brand-env/bin/python scripts/export-brand.py
 scripts/check-brand.sh
 PATH="$PWD/.build/brand-env/bin:$PATH" scripts/check-brand.sh --rebuild
+python3 scripts/check-website.py
 ```
 
-- macOS uses the board silhouette centered in an 824 px square on a transparent
-  1024 px canvas. The existing generate-icon.sh packs the PNG into the tracked
-  app bundle with iconutil. Both local app and DMG packaging use that bundle.
-  The 16 pt menu template crops mono-01 to `-7 -9 114 114` after the original
-  group transform. Color variants always derive from app-01. Active states retain the mic,
-  ellipsis and error symbols.
-- iOS uses an opaque full square and lets the system mask the corners. The dark
-  appearance uses a transparent foreground and the tinted version uses gray
-  values. The touch icon uses the standard full square at 180 px.
-- The web favicon and PNGs keep the approved outline without Mac padding.
-  The 1200 × 630 share card uses the reverse wordmark on ink. Shared assets
-  serve all three locales. Original design fingerprints and historical
-  releases remain archival inputs.
+- macOS scales both layers to 824 px on a transparent 1024 px canvas.
+  Only the paper has rounded corners. The tracked ICNS is copied inside
+  the app by both DMG packagers. The 16 pt idle menu template removes
+  paper and crops to a 920-unit square. Active status symbols stay unchanged.
+- iOS masks the opaque square. Dark and tinted appearances use a transparent
+  foreground, with grayscale for tinting. The 96 px badge serves onboarding
+  and the keyboard before Full Access. The touch icon is 180 px.
+- The website uses the original SVG favicon, ICO and PNG fallbacks, and
+  a 1200 × 630 wordmark card. Review the six protected image hashes in
+  the website baseline separately. The exporter never updates that baseline.
 
-The default check reads the committed files and their SHA-256 manifest.
-`--rebuild` also exports into a temporary directory, compares the complete
-regenerated manifest and leaves the checkout unchanged. A missing menu PNG
-would otherwise silently fall back to the microphone symbol.
+Only app.svg and letters.svg are inputs. The exporter writes the other
+artwork and brand/assets.sha256. The default check verifies the approved
+master and committed outputs. The rebuild check compares an isolated
+export against the manifest without changing the checkout.

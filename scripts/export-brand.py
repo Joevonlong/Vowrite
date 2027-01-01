@@ -1,4 +1,4 @@
-"""Generate Vowrite-01 assets on macOS. See docs/APP_ICON_GUIDE.md."""
+"""Generate C2 assets on macOS. See docs/APP_ICON_GUIDE.md."""
 import hashlib
 import io
 import json
@@ -47,33 +47,44 @@ def png(path, image):
     save(path, data.getvalue())
 
 
-def foreground(v, bubble):
+def foreground(color):
     root = read("app")
-    del root[0]  # Omit only the background, retaining both original color paths.
-    root[0].set("fill", v)
-    root[1].set("fill", bubble)
+    del root[0]  # paper
+    stroke, dot = root[0]
+    stroke.set("stroke", color)
+    dot.set("fill", color)
+    return root
+
+
+def wordmark(color):
+    root = ET.Element("svg", viewBox="52 4 397 88")
+    # Keep the original letter outlines in place and use C2 as the initial V.
+    initial = ET.SubElement(root, "g", transform="translate(45 10) scale(.09)")
+    initial.append(foreground(color)[0])
+    letters = read("letters")[0]
+    letters.set("fill", color)
+    root.append(letters)
     return root
 
 
 app = read("app")
-mono = read("mono")
-stroke, bubble = mono[0]
-assert stroke.get("stroke-width") == "14" and stroke.get("stroke-linecap") == "round"
-assert bubble.get("fill") == stroke.get("stroke")
-ink, cream, coral = (p.get("fill") for p in app)
-for name in ("wordmark", "reverse", "mono"):
-    vector(WEB / f"brand/{name}.svg", read(name))
-vector(WEB / "brand/mark.svg", foreground(ink, read("wordmark")[0][0][1].get("fill")))
-vector(WEB / "brand/mark-reverse.svg", foreground(cream, coral))
-vector(WEB / "favicon.svg", app)
+ink = app[1][0].get("stroke")
+white = app[0][0].get("fill")
+mono = foreground("#000000")
+for name, art in (("wordmark", wordmark(ink)), ("reverse", wordmark(white)), ("mono", mono)):
+    vector(MASTER / f"{name}.svg", art)
+    vector(WEB / f"brand/{name}.svg", art)
+vector(WEB / "brand/mark.svg", foreground(ink))
+vector(WEB / "brand/mark-reverse.svg", foreground(white))
+save(WEB / "favicon.svg", (MASTER / "app.svg").read_bytes())
 for n in (64, 128, 256):
     png(WEB / f"app-icon-{n}.png", raster(app, n))
 ico = io.BytesIO()
 raster(app, 64).save(ico, format="ICO", sizes=[(16, 16), (32, 32), (48, 48), (64, 64)])
 save(WEB / "favicon.ico", ico.getvalue())
 
-card = Image.new("RGB", (1200, 630), ink)
-word = read("reverse")
+card = Image.new("RGB", (1200, 630), white)
+word = wordmark(ink)
 word.set("width", "794")
 word.set("height", "176")
 logo = Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(
@@ -82,33 +93,34 @@ card.paste(logo, (203, 227), logo)
 png(WEB / "og-image.png", card)
 
 mac = read("app")
-mac.set("viewBox", "0 0 1024 1024")
-for path in mac:
-    path.set("transform", "translate(100 100) scale(8.24)")
+# Only the white tile receives a corner radius. Scale both layers together.
+mac[0][0].set("rx", "224")
+frame = ET.Element("g", transform="translate(100 100) scale(0.8046875)")
+frame.extend(mac)
+mac[:] = [frame]
 vector(MAC / "Resources/AppIcon-source.svg", mac)
 png(MAC / "Resources/AppIcon-source.png", raster(mac, 1024))
 icns = MAC / "Vowrite.app/Contents/Resources/AppIcon.icns"
 icns.parent.mkdir(parents=True, exist_ok=True)
 subprocess.run([MAC / "scripts/generate-icon.sh"], check=True)
 outputs.add(icns)
-# mono-01 includes its own translate/scale. Allow for the round end caps.
-mono.set("viewBox", "-7 -9 114 114")
+mono.set("viewBox", "54 50 920 920")
 png(KIT / "VowriteTemplate.png", raster(mono, 64))
 png(KIT / "VowriteBadge.png", raster(app, 96))
 
 images = []
-for appearance, icon in [("", foreground(cream, coral)), ("dark", foreground(cream, coral)),
-                         ("tinted", foreground("#ffffff", "#aaaaaa"))]:
+for appearance, icon in [("", app), ("dark", foreground(white)),
+                         ("tinted", foreground("#ffffff"))]:
     filename = f"AppIcon{appearance.title()}.png"
     entry = dict(filename=filename, idiom="universal", platform="ios", size="1024x1024")
     image = raster(icon, 1024)
     if appearance:
         entry["appearances"] = [dict(appearance="luminosity", value=appearance)]
+        if appearance == "tinted":
+            image = image.convert("LA")
     else:
-        square = Image.new("RGB", image.size, ink)
-        square.paste(image, mask=image)
-        image = square
-        png(WEB / "apple-touch-icon.png", square.resize((180, 180), Image.Resampling.LANCZOS))
+        image = image.convert("RGB")
+        png(WEB / "apple-touch-icon.png", image.resize((180, 180), Image.Resampling.LANCZOS))
     png(IOS / filename, image)
     images.append(entry)
 catalog = dict(images=images, info=dict(author="xcode", version=1))

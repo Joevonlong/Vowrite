@@ -1,4 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <path fill="#fffaee" fill-rule="evenodd" d="M13 38C9.6 27.3 24 22 28.5 32.5C34 45 38 56 48 65.5C58.5 53 60 34 78 24C86 19.5 92 31.7 84 36.5C68 46.5 70.5 65 52.5 81.5C49.7 84.1 46.6 84.1 43.5 81.5C28.5 69.5 21 55 13 38Z" />
-  <path fill="#ff7960" fill-rule="evenodd" d="M38 26A12.6 12.6 0 1 1 55 37.8L40 46L41.4 34.6Q38 31 38 26Z" />
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:ns1="http://www.inkscape.org/namespaces/inkscape" width="1024" height="1024" viewBox="0 0 1024 1024">
+<g id="ink" ns1:groupmode="layer" ns1:label="轮廓与留白" transform="translate(501 510)">
+<path id="part-1" d="M-182.23796 20.42818 L-116.02027 169.15555 A127 127 0 0 0 116.02027 169.15555 L300.19159 -244.5" fill="none" stroke="#FFFFFF" stroke-width="177" stroke-linecap="round" stroke-linejoin="round" /><circle id="part-2" cx="-300.19159" cy="-231" r="102" fill="#FFFFFF" />
+</g>
 </svg>
