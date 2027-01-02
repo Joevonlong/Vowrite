@@ -1,46 +1,47 @@
 # Vowrite Development Guide
 
-## Adding AI Providers
+## Build on a Mac
 
-Provider metadata and models are registry-first. A model refresh for an existing provider is usually JSON-only; a new provider also needs an `APIProvider` case and `providerID` mapping, while non-standard protocols need an adapter. See **[`docs/PROVIDER_GUIDE.md`](docs/PROVIDER_GUIDE.md)** for the current contract.
+For a read-only checkout, start in an empty parent directory.
 
-The provider registry data lives at `VowriteKit/Sources/VowriteKit/Resources/providers.json`.
+```bash
+git clone https://github.com/Joevonlong/Vowrite.git
+cd Vowrite
+```
 
----
+To submit changes use the [fork workflow](CONTRIBUTING.md). Run each build block from the repository root. SwiftPM builds the executable without packaging an app.
 
-## Build & Deploy
-
-### Compile
 ```bash
 cd VowriteMac
+swift build
+# The packaging script also uses this option. Newer SwiftPM versions warn that it is deprecated.
 swift build --build-system native
 ```
 
-### Deploy to Vowrite.app
+For an interactive test, save any active session first. This command builds, embeds resources and Sparkle, signs the bundle, then restarts Vowrite.
+
 ```bash
-# 1. Copy binary
-cp .build/arm64-apple-macosx/debug/VowriteMac Vowrite.app/Contents/MacOS/Vowrite
-
-# 2. Re-sign (required! Otherwise Accessibility permissions will be invalidated)
-codesign --force --sign - Vowrite.app
-
-# 3. If deploying for the first time or permissions are invalidated:
-#    System Settings → Privacy & Security → Accessibility → Add Vowrite.app
+cd VowriteMac
+./build.sh
 ```
 
-### ⚠️ Important: Re-sign After Every Binary Replacement
+Check the output for missing frameworks. Copying a binary alone misses bundle resources. An ad hoc signature may invalidate Accessibility grants after a rebuild. Check [signing](ops/SIGNING.md) and re-add the app in System Settings if needed.
 
-For ad-hoc signed apps, the codesign hash changes after each binary replacement. macOS TCC (privacy permission system) will treat it as a "new app", invalidating previously granted Accessibility permissions.
+## Build the iPhone app and keyboard
 
-**Solution**: Run `codesign --force --sign -` after replacing the binary. This way the identifier is read from Info.plist (`com.vowrite.app`) and remains stable. If permissions are still invalidated, you'll need to remove and re-add Vowrite in the Accessibility settings.
+The deployment target is iOS 17. Open `VowriteIOS/VowriteIOS.xcodeproj` in Xcode. Select your Team under **Signing & Capabilities** for both VowriteIOS and VowriteKeyboard. Use unique bundle IDs with the keyboard under the host, for example `com.example.vowrite` and `com.example.vowrite.keyboard`.
 
----
+1. Choose an App Group you control. Match it in `VowriteIOS/Entitlements/VowriteIOS.entitlements`, `VowriteKeyboard/Entitlements/VowriteKeyboard.entitlements` and `VowriteStorage.appGroupID`.
+2. Match both Keychain Sharing entitlements to the signed access group. In your local build, check the iOS group strings in `KeychainHelper.swift` and `OAuthTokenStore.swift` against the expanded App Identifier Prefix and group suffix. Changing the App Group alone does not change Keychain access.
+3. Run the host on an iPhone, grant microphone access, then add the keyboard in **Settings → General → Keyboard → Keyboards**. Check [Full Access and data flow](SECURITY.md) before enabling network features. Test in a normal text field.
+
+See [provider integration](docs/PROVIDER_GUIDE.md) and [testing](TESTING.md).
 
 ## Text Injection Approach (Core Feature)
 
 ### Final Approach: Clipboard + Cmd+V (Maccy Approach)
 
-Based on the proven implementation from Maccy (GitHub 12k+ stars clipboard manager).
+`MacTextInjector.swift` remembers the destination, checks Accessibility trust and tries to reactivate the target. It snapshots pasteboard items and restores them after two seconds only if the change count still matches. Event delivery cannot prove that the receiving app accepted the text.
 
 **Key Parameters (Do Not Change!)**:
 
@@ -71,35 +72,16 @@ keyUp?.post(tap: .cgSessionEventTap)
 
 | Approach | Issue |
 |----------|-------|
-| AX API direct insertion (`kAXSelectedTextAttribute`) | Works for native apps, but Electron apps (Discord, VS Code) don't support it |
+| AX API direct insertion (`kAXSelectedTextAttribute`) | Works for native apps, but some Electron editors may ignore it |
 | `postToPid()` | Unreliable, events often fail to reach the target process |
 | `.cghidEventTap` | Unreliable for cross-process on macOS 14+ |
 | Unicode character-by-character input | Too slow, Chinese support uncertain |
 
 ---
 
-## Permission Checklist
+## Permissions and focus
 
-Vowrite requires the following system permissions to function properly:
-
-- [x] **Microphone** — For recording (automatically requested on first launch)
-- [x] **Accessibility** — For CGEvent keystroke simulation (must be added manually)
-- [ ] **Input Monitoring** — Some systems may require this (if Accessibility alone is insufficient)
-
-### Verifying Permissions Are Active
-
-Call `AXIsProcessTrusted()` in the app — it should return `true`. If it returns `false`, you need to re-add Vowrite in the Accessibility settings.
-
----
-
-## Overlay (RecordingOverlay) Notes
-
-- Uses `NonActivatingPanel` (`.nonactivatingPanel` style), which doesn't steal focus from the target app
-- `canBecomeMain` returns `false`
-- After hiding the overlay, the system automatically returns focus to the previous app
-- **No need to manually activate the target app** — the system handles focus restoration automatically (though the code still does activate as a safety measure)
-
----
+Grant Microphone for recording and Accessibility for simulated paste. Check `AXIsProcessTrusted()` in the running process. The nonactivating overlay avoids taking keyboard focus. See [indicator rendering](docs/THEME_GUIDE.md).
 
 ## Troubleshooting
 
@@ -112,11 +94,5 @@ Call `AXIsProcessTrusted()` in the app — it should return `true`. If it return
 
 ### Cannot Paste in Specific Apps
 
-- Electron apps (Discord, Slack, VS Code): Cmd+V approach works, AX API approach does not
-- Password fields: All approaches fail under Secure Input mode (this is a system limitation)
-- Terminal: May require Cmd+V instead of other approaches
-
----
-
-*Last updated: 2026-02-27*
-*Reference: Maccy (github.com/p0deje/Maccy) Clipboard.swift paste() method*
+- Compare a native text field and an Electron editor. Try manual Cmd+V and check focus. Secure fields can reject automated input.
+- Check History before trying again. Avoid sharing raw logs or clipboard content.

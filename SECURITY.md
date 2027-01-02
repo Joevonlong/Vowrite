@@ -1,125 +1,32 @@
 # Vowrite 安全说明
 
-> 生成自 review charter v1，2026-05-15。  
-> 本文档记录 Vowrite 的安全架构、数据流边界、隐私承诺和漏洞披露流程。
+## 数据流与隐私
 
----
+- 麦克风录音交给所选语音服务。远程识别会发送音频，服务还可能收到语言、词汇提示和请求标识。连接测试也可能发出真实请求并消耗额度，例如[豆包语音](docs/DOUBAO_SPEECH_GUIDE.md)。
+- 启用整理或翻译时，文本服务会收到相应的文字与提示词。普通写作模板可引用 `{selected}` 和 `{clipboard}`，使用前确认选区和剪贴板不含敏感资料。翻译使用专用模板，跳过这两项上下文展开。
+- 检查服务地址、地域和数据保留政策。自定义地址和本地服务的传输保护取决于配置。远程服务应使用 HTTPS 或安全 WebSocket。登录、模型查询和 Sparkle 更新也可能联网。
+- 历史记录在本机保存转录、处理结果和时间。临时上传文件与用于重试的录音分开管理。识别失败后，当前会话可能保留录音以便重试。核查 `DictationEngine.discardAudio()` 以及各适配器成功、取消、异常路径的清理。
+- 日志不得包含密钥、令牌、音频、原文或处理结果。SwiftLint 的 `transcript_log_guard` 只能覆盖部分模式。分享诊断前手动遮盖个人信息，见[安全检查表](ops/CHECKLIST_SECURITY.md)。
 
-## ① 数据流概览
+## 凭据
 
-```
-麦克风输入
-    │
-    ▼
-AudioEngine（AVAudioEngine）
-    │  录制为临时 .m4a 文件（/tmp/vowrite_*.m4a）
-    │  录制结束后立即发送，发送后删除
-    ▼
-WhisperService / STTAdapter
-    │  HTTPS POST 到 STT 提供商（OpenAI Whisper、Groq、Deepgram 等）
-    │  请求体：音频二进制；响应体：转录文本
-    ▼
-AIPolishService
-    │  HTTPS POST 到 LLM 提供商（OpenAI GPT-4o-mini 等）
-    │  请求体：转录文本 + 系统提示；响应体：润色后文本（流式）
-    │
-    ├── macOS → MacTextInjector
-    │       剪贴板 save → paste → Cmd+V CGEvent → 剪贴板 restore
-    │
-    └── iOS Keyboard → KeyboardViewController
-            textDocumentProxy.insertText()
+`KeyVault` 通过 `KeychainHelper` 保存服务密钥。认证偏好存于 UserDefaults。OAuth 令牌另由认证模块管理。ChatGPT 刷新凭据写入失败时，应用可能暂存在内存中并提示重试。退出登录和删除服务密钥是不同操作，分别验证清理结果。
 
-SwiftData（本地）
-    │  DictationRecord：转录原文 + 润色结果 + 时间戳
-    │  仅存储在设备本地，不上传
-    ▼
-历史记录（本地数据库）
-```
+iPhone 应用和键盘用 App Group 共享数据，用 Keychain Access Group 共享相应凭据。两者需要分别配置，见[自行编译](DEV_GUIDE.md)。勿把凭据放入源码、偏好设置、日志或公开报告。
 
-**网络边界：** Vowrite 仅向用户配置的 STT 和 LLM 提供商发送数据。不存在 Vowrite 自有服务端。所有 API 调用使用 HTTPS（TLS 1.2+）。
+## macOS 权限与发布包
 
----
+当前公开的 v0.2.3.0 和 v0.3.0.0-beta.3 使用自签名证书，未经 Apple 公证。请核对[下载来源和首次打开步骤](README_CN.md)。Sparkle 的更新签名与 Apple 公证是两项独立检查。
 
-## ② 凭据存储
+`VowriteMac/Resources/Vowrite.entitlements` 关闭了 App Sandbox。应用可在系统和用户授权范围内访问文件。只运行可信构建。麦克风用于录音，辅助功能用于向目标应用模拟 Cmd+V。直接通过辅助功能写入文本的兼容性因应用而异。
 
-### Keychain Access Group
+`MacTextInjector` 暂时把结果写入系统剪贴板，剪贴板管理器可能保留副本。若剪贴板未被再次修改，应用会尝试恢复旧内容。受保护的输入框可能拒绝粘贴。审核构建依赖、签名和更新来源，并保留提交前的密钥扫描。
 
-所有 API 密钥通过 `KeychainHelper` / `KeyVault` 存储在系统 Keychain，从不写入磁盘文件、`UserDefaults` 或日志。
+## iPhone 键盘
 
-```
-Access Group: C2H6PL267S.com.vowrite.shared
-```
+启用 **Allow Full Access** 前先确认信任此键盘。键盘通过 `textDocumentProxy` 插入结果。网络相关流程检查 `hasFullAccess`，失去授权时应中断。完全访问不能替代麦克风许可。画中画待机由主应用保持会话，待机本身不持续采集语音。用非敏感样本分别检查授权前、授权后和撤销时的行为。
 
-| 密钥类型 | 存储方式 | 共享范围 |
-|----------|----------|----------|
-| STT Provider API Key | Keychain item（kSecClassGenericPassword） | macOS App + 未来 iOS App |
-| LLM Provider API Key | 同上 | 同上 |
-| Google OAuth Tokens | Keychain item | App only |
-
-### Google OAuth Token 生命周期
-
-1. 用户通过 `GoogleAuthService` 完成 OAuth 2.0 流程（ASWebAuthenticationSession）
-2. `access_token` 存入 Keychain，`refresh_token` 存入 Keychain
-3. `access_token` 过期（1 小时）后自动使用 `refresh_token` 刷新
-4. 用户登出时清除所有 Keychain 条目
-
-### KeyVault 防护
-
-`KeyVault` 在 Debug 构建中会对密钥进行混淆存储。生产构建禁止任何密钥出现在日志中（`transcript_log_guard` SwiftLint 规则以 error 级别检测此类泄漏）。
-
----
-
-## ③ 隐私承诺
-
-- **不上传非必要数据：** 只有当前录音的音频和转录文本会发送到第三方提供商，不发送设备信息、用户身份或历史记录。
-- **本地优先：** 历史记录（DictationRecord）仅存储在设备本地 SwiftData 数据库，未连接任何 Vowrite 云服务。
-- **日志脱敏：** 所有 Logger 调用不得包含转录原文（`rawTranscript`）、润色结果（`polished`）或 API 密钥。由 SwiftLint `transcript_log_guard` 规则在 CI 层强制检查。
-- **临时文件清理：** 录音生成的 `.m4a` 文件在上传后立即删除（`AudioEngine` 负责清理）。
-- **第三方隐私：** 数据实际由用户选择的提供商处理，Vowrite 不控制其存储策略。用户应审阅所用提供商的隐私政策。
-
----
-
-## ④ App Sandbox 说明（macOS）
-
-**macOS 版 Vowrite 关闭了 App Sandbox。**
-
-原因：macOS App Sandbox 禁止应用向其他进程发送 `CGEvent`（键盘/鼠标事件）。Vowrite 的核心功能之一是将润色后文本注入用户当前聚焦的任意应用（通过模拟 Cmd+V 粘贴），这依赖 `CGEvent` 的 `cgSessionEventTap` + `combinedSessionState`，在 Sandbox 内无法工作。
-
-**已知风险：**
-- 无 Sandbox 意味着应用程序拥有与用户相同的文件系统权限
-- 恶意代码（若存在）可访问用户 home 目录下所有文件
-
-**缓解措施：**
-- Vowrite 是开源软件，代码可审计
-- gitleaks + pre-commit hook 防止密钥提交
-- 所有网络调用使用 HTTPS，无中间人注入点
-- 不捆绑任何闭源二进制（Sparkle 除外，Sparkle 有 EdDSA 签名验证）
-- 发布包通过 Apple Notarization 公证
-
-**替代方案评估：** Accessibility API（AXUIElement）理论上可在 Sandbox 内工作，但在 Electron、Chrome 等应用中行为不可靠（受 App 自身 Sandbox 策略影响）。Clipboard+Cmd+V 方案是目前唯一在所有应用中可靠工作的方法。
-
----
-
-## ⑤ iOS Keyboard hasFullAccess 边界
-
-iOS 键盘扩展（VowriteKeyboard）需要用户授予 **"完全访问"（Full Keyboard Access）** 才能进行网络请求。
-
-| 能力 | 需要 Full Access |
-|------|-----------------|
-| 文字输入（textDocumentProxy） | 否 |
-| 麦克风录音 | 是（iOS 系统要求） |
-| 网络调用（STT/LLM API） | 是 |
-| 访问 Keychain（shared group） | 是 |
-
-**边界承诺：**
-- 键盘扩展的网络请求**仅**发往用户配置的 STT/LLM 提供商
-- 不收集输入内容、不上传未录音的文字
-- `hasFullAccess == false` 时，录音按钮不可用，网络调用不发起
-- 内存限制：扩展进程内存峰值目标 < 60 MB（见 `MemoryMonitor`）
-
----
-
-## ⑥ 漏洞披露流程
+## 漏洞披露流程
 
 **安全问题请通过以下方式私下报告，不要公开 Issue：**
 
@@ -138,14 +45,6 @@ iOS 键盘扩展（VowriteKeyboard）需要用户授予 **"完全访问"（Full 
 
 ---
 
-## ⑦ 已知风险
+## 风险处理
 
-Detailed findings are maintained privately by the maintainer; public-facing issues land in `tracking/BUGS.md` or GitHub issues.
-
-已知 P0/P1 风险概要（待 review 后更新）：
-
-| ID | 风险 | 状态 |
-|----|------|------|
-| — | 首次 deep review 尚未完成 | 进行中 |
-
-**发现后处理：** 所有 P0/P1 风险在进入下一个 stable release 前必须修复或有明确缓解措施。P2/P3 记录在 tracking/BUGS.md 并排期处理。
+敏感细节保留在私密报告中。 所有 P0/P1 风险在进入下一个 stable release 前必须修复或有明确缓解措施。P2/P3 脱敏后记录在 tracking/BUGS.md 并排期处理。

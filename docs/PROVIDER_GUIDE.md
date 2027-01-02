@@ -2,6 +2,8 @@
 
 Vowrite's built-in provider catalog is registry-first. Runtime metadata lives in `VowriteKit/Sources/VowriteKit/Resources/providers.json`, is decoded by `ProviderDefinition`, and is queried through `ProviderRegistry`. The Settings UI reads the registry through `APIProvider`.
 
+Check [the bundled catalog](../VowriteKit/Sources/VowriteKit/Resources/providers.json) for the actual service IDs and capabilities. OpenAI and Groq cover speech and text, Deepgram handles speech, and DeepSeek, Gemini and Claude offer text processing. Availability depends on the selected model, region and account. See the [decision ledger](MODEL_MAINTENANCE.md) and [maintenance procedure](../ops/MODEL_UPDATE_PLAYBOOK.md).
+
 ## Decide the change type
 
 - Existing provider metadata or model refresh: edit `providers.json` and tests.
@@ -72,7 +74,7 @@ Core fields:
 | `isVisible` | Optional model-row visibility. Set `false` for legacy saved IDs that remain decodable but should not appear in pickers. Their `polishOverrides` remain active. |
 | `polishOverrides` | Typed request-body patch for one polish model; JSON `null` removes a default field. |
 
-The Codable source in `Config/ProviderDefinition.swift` is authoritative when this guide and code differ.
+The Codable source in [ProviderDefinition.swift](../VowriteKit/Sources/VowriteKit/Config/ProviderDefinition.swift) is authoritative when this guide and code differ.
 
 ## Custom STT adapter contract
 
@@ -101,9 +103,9 @@ Use first-party provider documentation for endpoint, auth, model IDs, geographic
 Run:
 
 ```bash
-cd VowriteKit && swift test
-cd ../VowriteMac && swift build
-cd .. && scripts/check-parity.sh
+(cd VowriteKit && swift test)
+(cd VowriteMac && swift build)
+scripts/check-parity.sh
 ops/scripts/test.sh
 ```
 
@@ -115,6 +117,6 @@ OpenAI's `gpt-transcribe` accepts the file transcription multipart route and use
 
 Qwen's integrated path is deliberately limited to `qwen3-asr-flash`, the synchronous multimodal endpoint. Realtime and async file-task models are not interchangeable with that path; unsupported IDs fail before any network request, and async task submission must never receive a `data:` URI in a file URL field.
 
-Doubao Speech is separate from Volcengine Ark. Its `doubaoSpeech` registry entry accepts only a [Speech console API Key](https://console.volcengine.com/speech/new/setting/apikeys?projectName=default) in `X-Api-Key`; users must grant the BigASR Flash resource before testing. It routes through `DoubaoSTTAdapter`, which sends a bounded 16 kHz, 16-bit, mono WAV to the synchronous BigASR Flash route. It accepts only `volc.bigasr.auc_turbo`; unsupported standard, idle, or streaming IDs fail before upload. The connection test uses the same adapter with generated zero-valued WAV samples instead of an OpenAI-compatible `/models` request.
+For the `doubaoSpeech` adapter, supported resource, generated audio probe and possible charges, follow the [Doubao Speech guide](DOUBAO_SPEECH_GUIDE.md).
 
 The Flash request uses `audio.data` raw base64 from the historical official documentation for this same endpoint. The latest Flash page confirms the current resource and request fields but omits that audio-table detail, so a credentialed live contract check remains required before claiming runtime validation. Flash documents corpus support, but this narrow integration deliberately defers corpus/hotword configuration because it conflicts with automatic language detection. Explicit language hints go in `audio.language`; other language selections use the documented automatic-language switch.

@@ -6,10 +6,10 @@
 
 ## API Key / Credentials
 
-- [ ] API Keys are stored only in macOS Keychain, never written to files
+- [ ] Verify Keychain storage, failures, deletion and iOS access groups against [data handling](../SECURITY.md)
 - [ ] No hardcoded API Keys, Tokens, or passwords in code
-- [ ] `.env` / `Secrets.swift` are in `.gitignore`
-- [ ] No leaks in Git history (run: `git log -p | grep -i "sk-\|api.key\|secret\|token" | head -20`)
+- [ ] Verify ignore rules before creating local `.env` or `Secrets.swift` files
+- [ ] Scan history with redaction using the [review procedure](../REVIEW.md)
 
 ## Logging
 
@@ -17,24 +17,24 @@
   - Do not output user voice content
   - Do not output API Keys
   - Do not output full request/response bodies
-- [ ] User audio recording files are deleted promptly after use (`removeItem` in `WhisperService`)
+- [ ] Check adapter upload cleanup separately from session audio retained for retries. Test success, cancellation, failure and discard.
 
 ## Network
 
-- [ ] API requests use HTTPS
-- [ ] No plaintext HTTP requests
+- [ ] Remote requests use HTTPS or secure WebSockets
+- [ ] Inspect loopback and custom endpoints separately for unintended remote exposure
 - [ ] Requests do not carry unnecessary user information
 
 ## Permissions
 
-- [ ] Only necessary permissions are requested (Microphone, Accessibility)
+- [ ] Check microphone and Mac Accessibility permissions, keyboard Full Access and revocation
 - [ ] Permission usage descriptions are accurate (`Usage Description` in `Info.plist`)
 - [ ] Features degrade gracefully when permissions are not granted
 
 ## Clipboard
 
 - [ ] Original clipboard content is restored after pasting
-- [ ] Restoration delay is reasonable (currently 1.5 seconds)
+- [ ] Verify the two-second restoration guard in `MacTextInjector`. A newer clipboard write must survive.
 
 ## Data Storage
 
@@ -44,20 +44,18 @@
 
 ## Dependencies
 
-- [ ] No third-party dependencies (currently pure Swift + system frameworks)
+- [ ] Check the resolved Sparkle dependency and embedded framework against the Mac package
 - [ ] If dependencies are introduced, their security must be reviewed
 
 ---
 
-## Quick Check Commands
+## Quick checks
+
+From the repository root, keep output private and redact findings before sharing.
 
 ```bash
-# Check for hardcoded keys in code
-grep -rn "sk-\|api_key\|apiKey.*=.*\"" VowriteKit/Sources/ VowriteMac/Sources/ --include="*.swift" | grep -v "Keychain\|placeholder\|example"
-
-# Check Git history
-git log -p | grep -i "sk-" | head -10
-
-# Check temp file cleanup
-ls /tmp/vowrite_* 2>/dev/null && echo "WARNING: temp files exist" || echo "OK: no temp files"
+gitleaks detect --no-banner --redact --config .gitleaks.toml
+bash ops/scripts/review-scan.sh --rule L8
 ```
+
+Check the system temporary directory and the application container for residual audio from a controlled test. A clean directory listing alone cannot prove cleanup on every path.

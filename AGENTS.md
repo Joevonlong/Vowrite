@@ -7,8 +7,10 @@ Build & run:
 
 Test:
 
-    ops/scripts/test.sh              # unit tests + build/quality/security/bundle checks
-    cd VowriteKit && swift test      # unit tests only
+    ops/scripts/test.sh              # Kit tests + build/quality/security/bundle checks
+    cd VowriteKit && swift test      # shared library tests
+    cd VowriteMac && swift test      # Mac and built-in effect tests
+    cd VowriteIOS && swift test      # delivery harness on macOS
 
 Layout: `VowriteKit/` (shared macOS+iOS library) · `VowriteMac/` (macOS menu-bar app) · `VowriteIOS/` (iOS app) · `VowriteKeyboard/` (iOS keyboard extension) · `ops/` (test/release automation) · `scripts/` (`check-parity.sh`, `install.sh`) · `docs/` (website).
 
@@ -21,7 +23,7 @@ Conventions:
 
 ## Changelog routing
 
-Vowrite ships macOS today; iOS has no public distribution channel yet, so the two changelogs stay separate. `ops/scripts/release.sh` promotes `[Unreleased]` in `CHANGELOG.md` only.
+Vowrite ships macOS today; iOS has no public distribution channel yet, so the two changelogs stay separate. `ops/scripts/release.sh` promotes `[Unreleased]` in `CHANGELOG.md` only for stable releases. Beta builds leave that section in place.
 
 | Change scope | Goes to |
 |---|---|
@@ -34,4 +36,4 @@ Vowrite ships macOS today; iOS has no public distribution channel yet, so the tw
 
 When uncertain whether macOS users perceive a shared-code change, prefer `CHANGELOG.md`. `AppVersion.current` and every `v*` tag track macOS only; iOS-only changes bump no version.
 
-See CONTRIBUTING.md for the contribution workflow, DEV_GUIDE.md for build/deploy and provider implementation details, and docs/PROVIDER_GUIDE.md for the provider registry contract.
+See CONTRIBUTING.md for the contribution workflow, DEV_GUIDE.md for local builds and platform setup, and docs/PROVIDER_GUIDE.md for the provider registry contract.

@@ -1,9 +1,6 @@
 # Model Update Playbook
 
-> F-082 established read-only upstream model detection. F-085 adds
-> source/namespace normalization, scoped deprecation guardrails, public
-> Cerebras reconciliation, and versioned state. F-086 owns the next catalog
-> curation and the first permitted v2 re-baseline after external acceptance.
+[Model Watch](../.github/workflows/model-watch.yml) runs weekly on Monday at 06:00 UTC and supports manual dispatch. The workflow can update a tracking issue. It does not activate models. See the [dated decision ledger](../docs/MODEL_MAINTENANCE.md).
 
 This is the repeatable procedure for keeping Vowrite's model catalog
 (`VowriteKit/Sources/VowriteKit/Resources/providers.json`) current. Detection
@@ -23,9 +20,7 @@ that are not proof of a direct-provider API model ID.
    direct-provider API response.
 5. A replacement in the deprecation manifest is a reviewed suggestion, never
    an automatic migration.
-6. During F-085, do not run `--update-state`. The first v2 baseline may be
-   written only after F-086's target-account requests and quantified evaluation
-   are accepted, approved public rows land, and the resulting diff is reviewed.
+6. Follow the [state update gate](#state-schema-and-atomic-updates) before any re-baseline.
 
 ## Cadence and triggers
 
@@ -82,7 +77,7 @@ Normalization requirements:
 - Treat a vendor-like OpenRouter prefix only as a `providerHint` for triage.
   Never copy or derive a direct-provider ID from it.
 
-The fixed F-085 OpenRouter fixture is the normalization contract: 65 raw
+The fixed OpenRouter fixture is the normalization contract: 65 raw
 signals become seven canonical signals, with 58 aliases collapsed and retained
 for audit.
 
@@ -223,7 +218,7 @@ reviewed manifest change with git history, not an HTML-scraping side effect.
 
 ## State schema and atomic updates
 
-F-085 reads the F-082 v1 state backward-compatibly and normalizes it in memory.
+The watcher reads the v1 state backward-compatibly and normalizes it in memory.
 The v2 schema retains both layers:
 
 - raw source evidence, including every collapsed alias;
@@ -237,8 +232,8 @@ intact.
 
 The update gate is strict:
 
-- F-085 implementation and CI: `--update-state` is prohibited.
-- First v2 baseline: allowed only after F-086 has accepted the target-key live
+- Detection runs and CI: `--update-state` is prohibited.
+- First v2 baseline: allowed only after reviewers have accepted the target-key live
   requests and 36-sample polish / 30-clip STT evidence, landed only the approved
   public rows and migrations, and reviewed the proposed state diff.
 - Later cycles: allowed only inside an approved catalog-curation feature after
@@ -251,8 +246,7 @@ The update gate is strict:
    ```bash
    python3 ops/scripts/model-watch.py
    python3 ops/scripts/model-watch.py --show-aliases
-   # Optional keyed coverage, for example:
-   # OPENAI_API_KEY=... GROQ_API_KEY=... python3 ops/scripts/model-watch.py
+   # For keyed coverage, supply approved credentials through the environment.
    ```
 
 2. **Read coverage before findings.** Record which sources were direct,
@@ -276,18 +270,17 @@ The update gate is strict:
 
    ```bash
    python3 ops/scripts/tests/test_model_watch.py
-   cd VowriteMac && swift build
-   cd ../VowriteKit && swift test
-   cd .. && ops/scripts/test.sh
+   (cd VowriteMac && swift build)
+   (cd VowriteKit && swift test)
+   ops/scripts/test.sh
    python3 -c 'import json; json.load(open("VowriteKit/Sources/VowriteKit/Resources/providers.json"))'
    ```
 
-   Smoke-test every new or changed row with real provider keys through Settings
-   > API Keys. A default additionally requires the stricter default gate.
+   Smoke-test every new or changed row with real provider keys in the provider settings. A default additionally requires the stricter default gate.
    Missing live credentials remain an explicit external validation gate.
 
 7. **Update adjacent surfaces after public enablement.** Run website Track A,
-   refresh the internal STT watchlist, and update feature/tracking docs. Accepted
+   refresh the STT watchlist and update relevant documentation. Accepted
    shared catalog changes go to both platform changelogs with platform-specific
    wording; pending candidates never appear as shipped changes.
 
@@ -295,7 +288,7 @@ The update gate is strict:
    namespaces, source statuses, and scoped retirements are all preserved.
 
 9. **Re-baseline only after the external and curation gates.** The first v2
-   update belongs to F-086 only after target-key requests, the 36/30 evaluation,
+   update is allowed only after target-key requests, the 36/30 evaluation,
    public rows, migrations, catalog validation, and changelog review are all
    accepted:
 
@@ -314,7 +307,7 @@ The update gate is strict:
 
 1. **Official-source-only IDs.** Copy each model ID from official provider
    documentation or a direct official API response gathered in this update.
-2. **Thinking off by default (F-073).** Add verified `polishOverrides` for
+2. **Thinking off by default.** Add verified `polishOverrides` for
    reasoning-capable models. If thinking cannot be disabled, say so in the
    user-facing description.
 3. **Curate, do not accumulate.** For cloud providers, keep a balanced default,
@@ -330,11 +323,9 @@ The update gate is strict:
    wrappers differ by provider; never normalize catalog IDs from aggregator
    conventions.
 
-### F-086 pending candidate contract (2026-08)
+### Historical evaluation contract (2026-08)
 
-These are evaluation candidates, not bundled catalog rows or approved
-migrations. The request rules below are the exact contracts to test; a passing
-offline fixture is not a substitute for target-account evidence.
+The table records the original candidates and defaults for regression testing. Later catalog decisions supersede these proposals. Keep the fixture separate from the live picker. Offline results cannot establish account access.
 
 | Provider / capability | Candidate action after acceptance | Request contract to validate | Default remains |
 |---|---|---|---|
@@ -354,15 +345,15 @@ ordinary and speculative paths. Only then may its bundled row and any
 provider-qualified migration land. Re-baseline only after every accepted public
 row has landed and the final watcher diff is reviewed.
 
-No default changes are part of F-086. A later default proposal must separately
-pass the stricter default thresholds and record Joe's explicit approval.
+The evaluation alone does not authorize default changes. A later default proposal must separately
+pass the stricter default thresholds and record the maintainer's explicit approval.
 Provider-less Mode storage remains byte-for-byte unchanged.
 
 Qwen Flash remains gated on the target region's `/models` response plus five
 chat requests. MiniMax M3 remains unchanged until international and CN
 endpoints are proved independently. Claude Fable 5/Mythos 5, Kimi K3/K2.7
 Code, Qwen 3.8 Max Preview, Ollama `:cloud` tags, and Volcengine Seed Evolving
-remain excluded. xAI batch STT belongs to F-088 and remains disabled here.
+remain excluded. xAI batch STT was excluded from this evaluation.
 
 ### Thinking-control reference (verify every cycle)
 
@@ -382,25 +373,7 @@ remain excluded. xAI batch STT belongs to F-088 and remains disabled here.
 
 ## New-provider checklist
 
-Registry metadata is data-driven, but provider identity is still a Swift enum:
-
-1. Add the provider case and stable `providerID` mapping in
-   `VowriteKit/Sources/VowriteKit/Config/APIProvider.swift`.
-2. Add the complete `providers.json` entry: base URL, authentication,
-   capabilities, model blocks, and any platform filter.
-3. Verify KeyVault, Settings, and iOS availability through the generic
-   `availableCases` path.
-4. Add an `APIPreset` only for a genuinely recommended combination.
-5. Add an official direct catalog source to the watcher when one exists.
-   Otherwise document a precise skip reason. An OpenRouter prefix is never a
-   substitute.
-6. Add an `STTAdapter` for a non-OpenAI STT protocol; OpenAI-compatible polish
-   providers generally need no service-specific code.
-7. Run the full validation procedure and record regional latency or data
-   handling constraints in the feature spec and UI.
-
-Reference implementations: F-030 (provider integration), F-068 (region split),
-and F-062 (catalog refresh).
+Follow the [provider integration guide](../docs/PROVIDER_GUIDE.md) for registry, enum, protocol and test changes. Verify KeyVault, Settings and platform availability. Add an `APIPreset` only for a recommended combination. Register an official catalog source with the watcher where available, otherwise record the reason for skipping it. Document regional latency and data handling constraints.
 
 ## Official data sources
 
@@ -412,9 +385,9 @@ and F-062 (catalog refresh).
 | DeepSeek | <https://api-docs.deepseek.com/quick_start/pricing> |
 | Qwen / DashScope | <https://help.aliyun.com/zh/model-studio/models> |
 | Kimi / Moonshot | <https://platform.moonshot.cn/docs/price/chat> and <https://platform.kimi.com/> |
-| MiniMax | <https://platform.minimax.io/docs> and <https://platform.minimaxi.com/> |
+| MiniMax | <https://platform.minimax.io/docs> and <https://platform.minimax.cn/docs/api-reference/text-openai-api> |
 | Zhipu | <https://docs.bigmodel.cn/> and <https://bigmodel.cn/pricing> |
-| Volcengine Ark | <https://www.volcengine.com/docs/82379> and <https://www.volcengine.com/pricing> |
+| Volcengine Ark | <https://www.volcengine.com/docs/82379/1099455> and <https://www.volcengine.com/pricing> |
 | SiliconFlow | <https://docs.siliconflow.cn/> and <https://www.siliconflow.com/pricing> |
 | Groq | <https://console.groq.com/docs/models>, <https://console.groq.com/docs/deprecations>, and <https://groq.com/pricing> |
 | Together | <https://docs.together.ai/docs/serverless-models> |

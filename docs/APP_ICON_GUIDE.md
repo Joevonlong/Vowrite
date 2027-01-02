@@ -1,7 +1,7 @@
 # Vowrite C2 artwork
 
 [brand/app.svg](../brand/app.svg) is the original 1024 × 1024 C2 master
-approved on 2026-12-28. Its SHA-256 is
+used by the source tree. Its SHA-256 is
 `e9fcb4410cc7cfd26b5af4368dc355481e04dfe097c9ec62125e2649a2ed92d0`.
 Keep the #171A20 dot and round stroke together on white. Do not recenter
 the dot, change the stroke width or stretch either layer.
@@ -12,6 +12,8 @@ C2 supplies the initial V. Use [ink](brand/wordmark.svg) on light backgrounds
 and [white](brand/reverse.svg) on dark ones. These two files also serve the
 three READMEs. For an isolated transparent symbol use [ink](brand/mark.svg)
 or [white](brand/mark-reverse.svg).
+
+Verify existing assets with `scripts/check-brand.sh` from the root. Compare [the manifest](../brand/assets.sha256) before regenerating. Capture demos with the English interface and check the idle menu bar separately from recording status symbols.
 
 ## Regenerate on macOS
 

@@ -1,39 +1,32 @@
 # Vowrite 代码审查体系
 
-> 生成自 review charter v1，2026-05-15。
 
 ---
 
 ## 目的与节奏
 
-代码审查分三个层次，覆盖不同时间跨度：
+代码审查分四种节奏，覆盖不同时间跨度：
 
 | 类型 | 触发时机 | 执行者 | 范围 |
 |------|----------|--------|------|
-| **增量审查** | 每个 Feature 完成后（Completion Protocol 执行时） | Arnold（自动） | 新增/改动文件 |
+| **增量审查** | 每项功能完成后 | 贡献者与评审者 | 新增/改动文件 |
 | **月度扫描** | 每月第一个工作日 | 开发者手动触发 | 全仓 L1-L8 |
 | **季度深审** | 每季度末 | 开发者 + review-scan.sh | 全仓 + 安全重点 |
 | **年度深审** | 每年初 | 开发者 | 架构 + 依赖 + 凭据轮换 |
 
-### 首次深审（Deep Review）
+## 人工评审维度
 
-The first full deep review ran after review charter v1 was established. Detailed findings are maintained privately by the maintainer (P0/P1/P2/P3-graded findings, an executive summary, and raw tool output); public-facing findings land in `tracking/` or GitHub issues.
-
----
-
-## 7 维度索引
-
-| 维度 | 代号 | 覆盖内容 |
+| 维度 | 序号 | 覆盖内容 |
 |------|------|----------|
-| 代码质量 | **L1** | 编译警告、SwiftLint 错误/警告、swift-format 合规、函数复杂度 |
-| 安全 | **L2** | 密钥泄漏、日志脱敏、App Sandbox 范围、网络调用门控 |
-| 业务正确性 | **L3** | 录音→转写→润色→输出流程完整性、错误路径处理、边界条件 |
-| 平台一致性 | **L4** | iOS-macOS feature parity（check-parity.sh）、VowriteKit API 使用对称性 |
-| 性能 | **L5** | 首字延迟、内存峰值（Keyboard < 60 MB）、release build 警告基准（当前：4） |
-| 文档同步 | **L6** | CHANGELOG vs 实际 commit、feature spec 与代码一致、TESTING.md 手工清单时效 |
-| 基建 | **L7** | CI 绿灯率、pre-commit hook 工作状态、gitleaks baseline、.gitignore 覆盖 |
+| 代码质量 | 1 | 编译警告、SwiftLint 错误/警告、swift-format 合规、函数复杂度 |
+| 安全 | 2 | 密钥泄漏、日志脱敏、App Sandbox 范围、网络调用门控 |
+| 业务正确性 | 3 | 录音→转写→润色→输出流程完整性、错误路径处理、边界条件 |
+| 平台一致性 | 4 | iOS-macOS feature parity（check-parity.sh）、VowriteKit API 使用对称性 |
+| 性能 | 5 | 首字延迟、键盘内存峰值、release 构建警告 |
+| 文档同步 | 6 | CHANGELOG vs 实际 commit、feature spec 与代码一致、TESTING.md 手工清单时效 |
+| 基建 | 7 | CI 绿灯率、pre-commit hook 工作状态、gitleaks baseline、.gitignore 覆盖 |
 
-每次 review-scan.sh 运行会覆盖 L1（构建）、L2/L8（安全 grep）、L4（parity）、L7（test.sh），L3/L5/L6 需要人工判断。
+脚本编号独立于上表。L1 检查 release 构建，L2 跑共享库测试，L3 和 L4 分别跑 SwiftLint 和 swift-format，L5 查密钥，L6 查平台一致性，L7 调用 test.sh，L8 查日志、共享存储与键盘权限。跳过项需单列。业务流程、性能和文档仍需人工核对。
 
 ---
 
@@ -41,7 +34,7 @@ The first full deep review ran after review charter v1 was established. Detailed
 
 ### .swiftlint.yml
 
-路径：`Vowrite/.swiftlint.yml`
+路径：[.swiftlint.yml](.swiftlint.yml)
 
 - included 范围：`VowriteKit/Sources`、`VowriteMac/Sources`、`VowriteIOS/Sources`、`VowriteKeyboard/Sources`
 - 关键自定义规则：
@@ -69,7 +62,7 @@ bash ops/scripts/review-scan.sh --rule L5
 bash ops/scripts/review-scan.sh --soft
 ```
 
-**韧性设计：** 即使 swiftlint / swift-format / gitleaks 全部缺失，L5 和 L8 的 grep 安全扫描仍然运行，不依赖任何外部工具。
+**韧性设计：** 缺少 gitleaks 时 L5 降级为 grep，L8 也可独立执行。降级结果不能代替完整历史扫描。
 
 ### pre-commit hook
 
@@ -92,12 +85,12 @@ git config core.hooksPath .githooks
 
 ## 如何发起一次 Review
 
-### 快速扫描（5 分钟）
+### 快速扫描
 
 ```bash
-cd /path/to/Vowrite
+# 从仓库根目录执行
 
-# 1. 运行全套扫描（soft 模式，不阻塞）
+# 1. 运行全套扫描（soft 模式，P0/P1 仍阻塞）
 bash ops/scripts/review-scan.sh --soft --report /tmp/quick-scan.md
 
 # 2. 查看报告
@@ -105,6 +98,8 @@ open /tmp/quick-scan.md
 ```
 
 ### 完整深审（首次或季度）
+
+按[测试指南](TESTING.md)核对手工场景。安装工具和切换 hooksPath 会改变本地环境，先检查现有配置。
 
 ```bash
 # 1. 安装工具（如未安装）
@@ -116,7 +111,7 @@ git config core.hooksPath .githooks
 # 3. 运行完整扫描
 bash ops/scripts/review-scan.sh --report review-report-$(date +%Y-%m-%d).md
 
-# 4. 手动检查 L3/L5/L6
+# 4. 手动检查业务流程、性能和文档
 #    - 手工冒烟：见 TESTING.md
 #    - 性能基线：首字延迟、Keyboard 内存峰值
 #    - CHANGELOG vs commit log diff
@@ -128,12 +123,13 @@ gitleaks detect --no-banner --redact --config .gitleaks.toml
 bash scripts/check-parity.sh
 ```
 
-### Feature 增量审查（Completion Protocol 自动触发）
+### 功能增量审查
 
-Arnold 在每次 Feature 完成时自动运行：
+每次只能指定一条规则。分别检查共享库测试与敏感信息。
 
 ```bash
-bash ops/scripts/review-scan.sh --rule L2 --rule L8 --soft
+bash ops/scripts/review-scan.sh --rule L2 --soft
+bash ops/scripts/review-scan.sh --rule L8 --soft
 ```
 
 ---

@@ -1,8 +1,10 @@
 # Model maintenance ledger
 
-Audit date: 2026-09-19. This ledger records catalog decisions for the F-092 refresh and the F-093 Doubao Speech addition. “Verified” means the model ID and request contract are documented by the provider; no paid or credentialed runtime calls were made. Hidden rows remain decodable for saved configurations and retain their request overrides.
+Use [providers.json](../VowriteKit/Sources/VowriteKit/Resources/providers.json) for the current bundled rows. For changes, follow the [provider contract](PROVIDER_GUIDE.md) and [model update playbook](../ops/MODEL_UPDATE_PLAYBOOK.md). All availability and default descriptions below refer to the audit date.
 
-F-092 supersedes the older F-086 catalog-freeze fixture for the documented current and local choices below. The historical fixture remains useful for regression context; it is not a live availability result or an approval of provider runtime access.
+Audit date: 2026-09-19. This ledger records catalog decisions for the model refresh and Doubao Speech addition. “Verified” means the model ID and request contract are documented by the provider; no paid or credentialed runtime calls were made. Hidden rows remain decodable for saved configurations and retain their request overrides.
+
+This audit supersedes the older catalog-freeze fixture for the documented current and local choices below. The historical fixture remains useful for regression context; it is not a live availability result or an approval of provider runtime access.
 
 | Provider | Model | Pipeline | Decision | Official evidence | Rationale |
 |---|---|---|---|---|---|
@@ -19,7 +21,7 @@ F-092 supersedes the older F-086 catalog-freeze fixture for the documented curre
 | Deepgram | `nova-3`, `nova-2` | STT | shortlist/default | [model overview](https://developers.deepgram.com/docs/models-languages-overview) | Current general models for file STT. |
 | Deepgram | `nova-3-medical` | STT | deferred | [model overview](https://developers.deepgram.com/docs/models-languages-overview) | Account availability requires direct model-list confirmation. |
 | Together | `openai/whisper-large-v3` | STT | maintain | [transcription docs](https://docs.together.ai/docs/inference/transcription/translation) | Official audio path and limits documented. |
-| Together | `nvidia/parakeet-tdt-0.6b-v3` | STT | deferred | [transcription docs](https://docs.together.ai/docs/inference/transcription/transcription) | Exact Together endpoint support not reconfirmed. |
+| Together | `nvidia/parakeet-tdt-0.6b-v3` | STT | deferred | [serverless catalog](https://docs.together.ai/docs/serverless/models) | Exact Together endpoint support not reconfirmed. |
 | Together | `meta-llama/Llama-3.3-70B-Instruct-Turbo`, `Qwen/Qwen3.5-9B` | Polish | visible shortlist | [serverless models](https://docs.together.ai/docs/serverless-models) | Current documented serverless choices retained for capable and economical polish. |
 | Together | `Qwen/Qwen3.7-Plus`, `LiquidAI/LFM2.5-8B-A1B`, `deepseek-ai/DeepSeek-V4-Pro` | Polish | hidden compatibility | [serverless models](https://docs.together.ai/docs/serverless-models) | Existing saved IDs retained; current serverless availability was not reconfirmed. |
 | DeepSeek | `deepseek-flash`, `deepseek-v4-pro` | Polish | shortlist/default | [API docs](https://api-docs.deepseek.com/) | Flash is the fresh economical default; V4 Pro remains a visible capable option. |
@@ -51,18 +53,18 @@ F-092 supersedes the older F-086 catalog-freeze fixture for the documented curre
 | Zhipu | `glm-5.1`, `glm-4.6` | Polish | hidden compatibility | [GLM-5.2 docs](https://docs.bigmodel.cn/cn/guide/models/text/glm-5.2) | Existing saved IDs retained but omitted from the picker. |
 | Qianfan | `ernie-4.5-turbo-128k` | Polish | maintain | [Qianfan docs](https://cloud.baidu.com/doc/WENXINWORKSHOP/s/jlil56u11) | Existing documented chat model retained; STT uses a separate non-compatible surface. |
 | Qianfan | `ernie-5.1` | Polish | deferred | [Qianfan model docs](https://cloud.baidu.com/doc/WENXINWORKSHOP/s/jlil56u11) | Exact ID and account availability were not reconfirmed during this audit. |
-| Ollama | `qwen3.5:9b`, `qwen3.5:4b`, `gemma3:4b` | Polish | visible shortlist/default | [OpenAI compatibility](https://github.com/ollama/ollama/blob/main/docs/openai.md) | Local economical shortlist; terms and installed model availability are local. |
-| Ollama | `qwen3:8b`, `llama3.1:8b`, `llama4:16x17b`, `deepseek-r1:8b`, `mistral:7b` | Polish | hidden compatibility | [OpenAI compatibility](https://github.com/ollama/ollama/blob/main/docs/openai.md) | Existing saved IDs retained but omitted from the picker to keep the local shortlist small. |
+| Ollama | `qwen3.5:9b`, `qwen3.5:4b`, `gemma3:4b` | Polish | visible shortlist/default | [OpenAI-compatible chat](https://docs.ollama.com/api/openai-chat-completions) | Local economical shortlist; terms and installed model availability are local. |
+| Ollama | `qwen3:8b`, `llama3.1:8b`, `llama4:16x17b`, `deepseek-r1:8b`, `mistral:7b` | Polish | hidden compatibility | [OpenAI-compatible chat](https://docs.ollama.com/api/openai-chat-completions) | Existing saved IDs retained but omitted from the picker to keep the local shortlist small. |
 | MLX Server | `mlx-community/Qwen3.5-9B-MLX-4bit`, `mlx-community/Qwen3.5-4B-MLX-4bit` | Polish | visible local shortlist/default | [9B model](https://huggingface.co/mlx-community/Qwen3.5-9B-MLX-4bit), [4B model](https://huggingface.co/mlx-community/Qwen3.5-4B-MLX-4bit) | Viable local 9B/4B choices; model files remain user-managed. |
 | MLX Server | `mlx-community/Qwen3-4B-Instruct-2507-4bit` | Polish | hidden compatibility | [MLX-LM](https://github.com/ml-explore/mlx-lm) | Existing saved ID retained but omitted from the picker. |
 | MLX Server | `mlx-community/Llama-3.3-70B-Instruct-4bit`, `mlx-community/Mistral-Small-24B-Instruct-2501-4bit`, `mlx-community/gemma-3-4b-it-4bit` | Polish | hidden compatibility | [MLX-LM](https://github.com/ml-explore/mlx-lm) | Existing saved IDs retained but omitted from the picker. |
 | Sherpa | `sensevoice-small`, `zipformer-en`, `fire-red-asr2` | STT | hidden/unavailable | [sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/) | Capability disabled until the product model download/runtime path is validated. |
-| iFlytek | `iat`, `xfime-mianqie` | STT | maintain | [iFlytek IAT](https://www.xfyun.cn/doc/asr/iat前端SDK/iat麦克风实时识别.html) | Native WebSocket adapter remains compatible; quota/price terms are account-specific. |
+| iFlytek | `iat`, `xfime-mianqie` | STT | maintain | [iFlytek IAT](https://www.xfyun.cn/doc/asr/voicedictation/API.html) | Native WebSocket adapter remains compatible; quota/price terms are account-specific. |
 | Custom | user model IDs | STT/Polish | editable defaults | [provider guide](PROVIDER_GUIDE.md) | User-owned endpoint; defaults remain editable and are not upstream claims. |
 
 A successful build or catalog decode does not prove a live provider call; credentialed smoke tests remain a release gate.
 
-The model-watch F-086 freeze tests retain the pending manifest and empty evaluation/approval contract. Their only F-092 exception is the exact provider/capability/model tuple for the three documented public rows added by this refresh; the negative guard test confirms the exception cannot release the same IDs from unrelated source files or broaden to other candidates.
+The model-watch freeze tests retain the pending manifest and empty evaluation/approval contract. Their only refresh exception is the exact provider/capability/model tuple for the three documented public rows added by this refresh; the negative guard test confirms the exception cannot release the same IDs from unrelated source files or broaden to other candidates.
 ## Complete model-ID accounting
 
 Baseline: `8d3b50a8eb7ccde2ece6e136555b65b41b3c5828`; audit date: 2026-09-19. Every baseline and new static model row is accounted for below. Provider-specific rationale and first-party references are in the decision table above. Hidden means excluded from Vowrite recommendations, not proof of upstream shutdown. Account availability and measured value remain unverified.

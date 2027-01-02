@@ -16,7 +16,7 @@ Thank you for your interest in contributing to Vowrite! 🎤✨
 2. Clone your fork locally:
 
 ```bash
-git clone git@github.com:<your-username>/Vowrite.git
+git clone "git@github.com:${GITHUB_USER:?Set GITHUB_USER to your GitHub username}/Vowrite.git"
 cd Vowrite
 ```
 
@@ -29,25 +29,7 @@ git fetch upstream
 
 ### Build from Source
 
-There are two ways to build the project:
-
-**Option A — SPM build only** (fast compile check, no app bundle):
-
-```bash
-cd VowriteMac
-swift build
-```
-
-This compiles the project via Swift Package Manager. Useful for quickly verifying that your changes compile.
-
-**Option B — Full build, sign, and launch** (recommended for testing):
-
-```bash
-cd VowriteMac
-./build.sh
-```
-
-The build script compiles via SPM, packages into `Vowrite.app`, code-signs with entitlements, and launches the app. Use this when you need to test the running application.
+See the [development guide](DEV_GUIDE.md) for SwiftPM builds, app packaging and iPhone signing. Run each command block below from the repository root.
 
 ### Submitting a Pull Request
 
@@ -55,25 +37,26 @@ The build script compiles via SPM, packages into `Vowrite.app`, code-signs with 
    ```bash
    git switch main
    git pull --ff-only upstream main
-   git switch -c feature/your-feature
+   git switch -c feature/F-XXX-slug
    ```
 2. **Make your changes** following the conventions below.
 3. **Verify the build:**
    ```bash
-   cd VowriteMac && swift build
+   (cd VowriteMac && swift build)
    ```
 4. **Run the test suite** (especially if core modules changed):
    ```bash
    ops/scripts/test.sh
    ```
+   For Mac features, run `scripts/check-parity.sh` and explain the iOS impact. Check [test coverage and manual steps](TESTING.md) and [changelog routing](AGENTS.md).
 5. **Commit** with a clear message (see [Commit Messages](#commit-messages)):
    ```bash
-   git add <files>
+   git add -- path/to/changed-file
    git commit -m "feat: describe your change"
    ```
 6. **Push** your branch to your fork:
    ```bash
-   git push origin feature/your-feature
+   git push origin feature/F-XXX-slug
    ```
 7. **Open a Pull Request** against the `main` branch of the upstream repository. Include a description of what changed and why.
 
@@ -87,7 +70,7 @@ Vowrite/
 ├── VowriteMac/       # macOS app (menu bar, settings, overlay)
 ├── VowriteIOS/       # iOS container app
 ├── VowriteKeyboard/  # iOS keyboard extension
-├── demos/            # Remotion demo videos
+├── scripts/          # Packaging, parity and asset checks
 ├── docs/             # Landing page (GitHub Pages)
 └── ops/              # Scripts (release, test, clean)
 ```
@@ -101,11 +84,11 @@ Open an [issue](https://github.com/Joevonlong/Vowrite/issues) with:
 - macOS version and chip (Intel/Apple Silicon)
 - Steps to reproduce
 - Expected vs actual behavior
-- Console logs if available (`Console.app` → filter "Vowrite")
+- Redacted Console logs if available (`Console.app` → filter "Vowrite")
 
 ### Suggesting Features
 
-Start a [discussion](https://github.com/Joevonlong/Vowrite/discussions) or open an issue tagged `enhancement`. Describe:
+Open an issue tagged `enhancement`. Describe:
 
 - The problem you're solving
 - Your proposed solution
@@ -113,22 +96,12 @@ Start a [discussion](https://github.com/Joevonlong/Vowrite/discussions) or open 
 
 ### Adding a New AI Provider
 
-Vowrite supports a broad catalog of STT and polish providers, and we welcome evidence-backed additions. Provider metadata lives in a single JSON registry. A new provider also needs an `APIProvider` case and `providerID` mapping because persisted settings use that enum; model-only updates to an existing provider are usually registry-only.
-
-**👉 See [`docs/PROVIDER_GUIDE.md`](docs/PROVIDER_GUIDE.md) for the full reference** (field schema, auth styles, examples, and how to add non-standard protocols).
-
-Quick summary:
+Follow the [provider contract](docs/PROVIDER_GUIDE.md).
 
 1. Verify endpoint, auth, models, region, data handling, and license against first-party documentation
 2. Add the registry entry and `APIProvider` mapping
 3. Run registry/adapter tests and the full suite
 4. Test with an authorized real API key, then state exactly which live paths were exercised
-
-Non-OpenAI-compatible STT (e.g. Deepgram-style binary upload, WebSocket protocols) requires a small `STTAdapter` Swift file in addition to the JSON entry — the guide covers this with reference implementations.
-
-### Submitting Code
-
-See [Submitting a Pull Request](#submitting-a-pull-request) above for the full workflow.
 
 ## Conventions
 
@@ -157,77 +130,34 @@ docs: update README with new provider list
 ### Code Style
 
 - **Swift 5.10+** idioms — prefer `async/await`, structured concurrency
-- **No external Swift dependencies** — only system frameworks (Carbon, AVFoundation, Security)
+- Prefer system frameworks. Review dependency changes, including Sparkle in the Mac package.
 - **Cross-platform code** goes in `VowriteKit/`; platform-specific in `VowriteMac/` or `VowriteIOS/`
 - Use `VW` design tokens (`VW.Spacing`, `VW.Radius`, `VW.Colors`) for UI constants
 
 ### Versioning
 
-4-segment: `MAJOR.MINOR.PATCH.BUILD`
-
-- **BUILD** — a smaller release iteration for bug fixes or infrastructure (tag + changelog when released)
-- **PATCH** — feature batches (tag + changelog)
-- **MINOR** — product milestones
-- **MAJOR** — breaking changes
-
-Ordinary commits do not bump a version. Every actual four-segment release, including a BUILD increment, is created by `ops/scripts/release.sh` and receives its changelog entry and tag.
+Follow [versioning and release tracks](ops/VERSIONING.md). Ordinary commits do not bump the version.
 
 ### Branch Model
 
 - `main` — development trunk (all feature PRs target main; NOT auto-deployed to users)
 - `feature/F-{ID}-{slug}` — feature work (squash merge back to main)
-- `hotfix/vX.Y.Z` — temporary, only for emergency fixes on released versions (created from stable tag)
+- `fix/slug` — bug fixes
+- `hotfix/vX.Y.Z.W` — temporary, only for emergency fixes on released versions (created from stable tag)
 - No `develop` branch. Releases are tag-based, not branch-based.
 
-## Release Model
-
-Vowrite uses a **beta-first, trunk-based release model** (inspired by [OpenClaw](https://github.com/openclaw/openclaw)):
-
-- **`main`** is the development trunk — merging to main does NOT release to users
-- Releases use **tag tracks**, not branches:
-  - **Beta:** `vX.Y.Z.W-beta.N` — test builds, delivered via `appcast-beta.xml`
-  - **Stable:** `vX.Y.Z.W` — validated releases, delivered via `appcast.xml` (Sparkle auto-update)
-- Flow: features merge to main → beta tag → self-test → fix if needed → stable tag → users get update
-
-### Release Commands
-
-```bash
-# Beta release (for testing)
-ops/scripts/release.sh --beta v0.2.1.0-beta.1 "Beta description"
-scripts/publish-release.sh --tag v0.2.1.0-beta.1
-
-# Stable release (user-facing, after beta validation)
-ops/scripts/release.sh v0.2.1.0 "Release description"
-scripts/publish-release.sh --tag v0.2.1.0
-```
+See [release commands](ops/VERSIONING.md) and the [release checklist](ops/CHECKLIST_RELEASE.md). Publication requires explicit authorization.
 
 ### Hotfix (Emergency)
 
 If a critical bug is found in the stable release but `main` has untested features:
 
-1. Create a hotfix branch from the stable tag: `git checkout -b hotfix/vX.Y.Z <stable-tag>`
+1. Create a hotfix branch from the stable tag: `git checkout -b hotfix/vX.Y.Z.W <stable-tag>`
 2. Fix the bug, tag, and release
 3. Cherry-pick the fix back to `main`
 4. Delete the hotfix branch
 
-## Architecture Overview
-
-**Data flow:**
-```
-Hotkey → AudioEngine → STT Provider → AI Polish → TextInjector → Cursor
-```
-
-- **STT Providers:** OpenAI Whisper, Groq, Deepgram, Volcengine, Qwen, Ollama, SherpaOnnx (local)
-- **Polish Providers:** OpenAI, DeepSeek, Claude, Gemini, Kimi, Zhipu GLM, Volcengine, Qwen, SiliconFlow, MiniMax, MLX (local)
-- **Text Injection:** Clipboard + CGEvent `Cmd+V` simulation (works with all apps)
-
-## Permissions
-
-The app requires:
-
-1. **Microphone** — audio recording
-2. **Accessibility** — CGEvent keystroke simulation
-3. **Network** — API calls to configured providers
+See [architecture](docs/ARCHITECTURE.md) for the data flow and [security](SECURITY.md) for permissions and private reporting.
 
 ## License
 

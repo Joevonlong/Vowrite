@@ -16,16 +16,13 @@ Vowrite ships with 5 recording indicator presets:
 
 ## Switching Presets
 
-1. Open **Settings** (click the menu bar icon > Settings)
-2. Go to the **General** tab
-3. Scroll to **Recording Indicator**
-4. Click a preset to select it
+In the Mac source build, open **Settings → Recording → While recording**. Pick a native preset or a built-in Voice Bar effect. Check compact and normal sizes with a recording in progress. For published versions see [the download guide](../README.md).
 
-The change takes effect immediately on the next recording.
+The bundled effects live in [BuiltinVoiceEffects](../VowriteMac/BuiltinVoiceEffects). The SwiftPM target processes the resources and links WebKit. Native controls remain in the overlay. There is no theme-pack importer.
 
 ## Technical Architecture
 
-Each indicator follows a three-layer rendering model:
+Use these layers as a design reference. Minimal Dot, for example, needs no central icon.
 
 ### 1. Icon Layer
 The center element — typically a microphone icon during recording, switching to an ellipsis during processing.
@@ -48,34 +45,6 @@ VW.Anim.easeStandard    // State transitions (0.2s ease-in-out)
 VW.Anim.springQuick      // Interactive feedback (0.3s spring)
 VW.Colors.Overlay.*      // Overlay-specific colors
 ```
-
-## Custom Theme Packs
-
-> Coming in Phase 2
-
-Theme packs will allow bundling custom indicator configurations:
-
-```json
-{
-  "name": "My Custom Theme",
-  "version": 1,
-  "indicator": {
-    "type": "dotLottie",
-    "recording": "recording.lottie",
-    "processing": "processing.lottie"
-  },
-  "colors": {
-    "primary": "#00BCD4",
-    "glow": "#00BCD480"
-  }
-}
-```
-
-## dotLottie Custom Themes
-
-> Coming in Phase 2
-
-Future versions will support importing `.lottie` files as custom recording indicators. This will allow designers to create fully custom animations without writing SwiftUI code.
 
 ## Contributing a New Built-in Preset
 
@@ -135,6 +104,6 @@ struct YourPresetIndicator: View {
 
 ### 4. Submit a PR
 
-- Include a screenshot or GIF showing both recording and processing states
+- Use the English interface. Include a screenshot or GIF showing both recording and processing states
 - Note the overlay size you chose and why
 - Test with different audio levels (silence, speaking, loud)

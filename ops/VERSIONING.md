@@ -23,7 +23,7 @@ All contributors and automation scripts must follow these rules.
 1. **BUILD** — Bugfixes, infrastructure, provider additions, polish. Create tag + changelog entry.
 2. **PATCH** — Bump when shipping a meaningful batch of user-facing features. A PATCH bump should feel like "this is a noticeable update worth announcing". Don't bump for every single feature. Reset BUILD to 0.
 3. **MINOR** — Only when reaching a defined product milestone (0.1=MVP, 0.2=Beta, etc.). Reset PATCH and BUILD to 0.
-4. **MAJOR** — Extremely rare. 0.x = pre-release, 1.0 = first stable public release. Reset all others to 0.
+4. **MAJOR** — Reserve for a product era change. Reset all other segments to 0. Stable and beta tracks both exist within 0.x.
 
 ### Anti-patterns
 
@@ -31,43 +31,15 @@ All contributors and automation scripts must follow these rules.
 - ❌ Bumping MINOR just because PATCH reached .9
 - ❌ Skipping BUILD for small changes and going straight to next PATCH
 
-### Current Version
+### Published versions
 
-```
-v0.2.3.0
-```
-
-### Version Line
-
-```
-v0.x.x.x — Early development, rapid iteration
-v1.0.0.0 — First official public release (signed + notarized + website)
-```
-
----
+See [Mac downloads](../README.md) for public stable and beta versions. The source version can include unreleased code. iOS-only changes do not advance the Mac version.
 
 ## 2. Commit Message Convention
 
 All commit messages **must be in English**.
 
-### Format
-
-```
-<type>: <short description>
-```
-
-### Types
-
-| Type | When to Use | Example |
-|------|-------------|---------|
-| `feat` | New feature | `feat: add real-time streaming transcription` |
-| `fix` | Bug fix | `fix: resolve clipboard paste timing on Electron apps` |
-| `docs` | Documentation only | `docs: update README badges` |
-| `refactor` | Code restructure, no behavior change | `refactor: extract audio engine into separate module` |
-| `chore` | Build, tooling, config | `chore: update release script for 4-segment versioning` |
-| `security` | Security fix or improvement | `security: remove hardcoded API key from tests` |
-| `style` | Code style, formatting | `style: fix indentation in SettingsView` |
-| `test` | Tests | `test: add unit tests for WhisperService` |
+See [commit types and examples](../CONTRIBUTING.md#commit-messages). Do not add AI authorship trailers.
 
 ### Version Release Commits
 
@@ -102,18 +74,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 
 **During development (before a release):**
 1. Write clear commit messages following the convention above
-2. For notable changes, add a bullet to the `[Unreleased]` section in `CHANGELOG.md`
+2. Apply [platform routing](../AGENTS.md#changelog-routing) to notable changes. Documentation alone needs no changelog entry.
 
-**When releasing any four-segment version:**
-1. Run `ops/scripts/release.sh v0.1.6.0`
-2. Script automatically:
-   - Renames `[Unreleased]` → `[0.1.6.0] — YYYY-MM-DD`
-   - Creates new empty `[Unreleased]` section
-   - Updates the macOS version in `VowriteMac/Resources/Info.plist` and `VowriteKit/Sources/VowriteKit/Version.swift`
-   - Commits as `v0.1.6.0: <description>`
-   - Creates annotated git tag `v0.1.6.0`
-   - Builds and packages DMG
-3. The script performs no network mutation; it writes a pinned publication intent, and `scripts/publish-release.sh --tag <tag>` atomically publishes the exact main commit, tag, artifact, and GitHub Release only after explicit authorization
+**Stable releases** promote the Mac `[Unreleased]` entries and open a fresh section. **Betas** leave the entries in place. The release script prepares the build, DMG, appcast, release commit, annotated tag and pinned intent locally. With explicit authorization, the publisher pushes the pinned refs atomically and then creates or resumes the GitHub Release. Check both steps independently.
 
 ### Entry Format
 
@@ -143,14 +106,14 @@ Always maintain comparison links at the bottom of `CHANGELOG.md`:
 
 ## 4. Version Number Update Locations
 
-For every release, including a BUILD-segment release, update version in **all** of these:
+Verify the following outputs of `ops/scripts/release.sh` and the separate publication step.
 
 | Location | Field |
 |----------|-------|
-| `VowriteMac/Resources/Info.plist` | `CFBundleShortVersionString` |
-| `VowriteKit/Sources/VowriteKit/Version.swift` | Version display in AboutTab |
-| `CHANGELOG.md` | New version entry |
-| Git tag | `v0.1.x.0` |
+| `VowriteMac/Resources/Info.plist` | `CFBundleShortVersionString` without beta suffix and incremented `CFBundleVersion` |
+| `VowriteKit/Sources/VowriteKit/Version.swift` | `AppVersion.current` including any beta suffix |
+| `CHANGELOG.md` | Stable releases only |
+| Git tag | `vX.Y.Z.W` or `vX.Y.Z.W-beta.N` |
 | GitHub Release | Created with changelog content |
 
 Ordinary development commits do not change the version. A BUILD-segment increment is a real release and therefore uses the same version, changelog, tag, appcast, and artifact transaction.
@@ -160,7 +123,7 @@ Ordinary development commits do not change the version. A BUILD-segment incremen
 ## 5. Git Tag Standard
 
 - **Every release is tagged**, including BUILD-segment and beta releases
-- **Annotated tags:** `git tag -a v0.1.6.0 -m "v0.1.6.0 — Short description"`
+- **Annotated tags:** the release script runs the equivalent of `git tag -a v0.1.6.0 -m "v0.1.6.0 — Short description"`. Do not create a second tag manually.
 - **Tag on the release commit** (the `v0.1.6.0:` commit), not on intermediate commits
 - **Publish the pinned release:** `scripts/publish-release.sh --tag v0.1.6.0` (only after explicit publication authorization)
 
@@ -170,7 +133,7 @@ Ordinary development commits do not change the version. A BUILD-segment incremen
 
 - Created for every published release
 - **Title:** `Vowrite v0.1.6.0 — Short Description`
-- **Body:** Copy the changelog entry for this version
+- **Body:** Verify the prepared notes against the stable changelog entry or the beta delta.
 - **Assets:** Attach the DMG file
 - `release.sh` prepares a pinned local intent; `scripts/publish-release.sh` creates or resumes the GitHub Release after the atomic ref push
 
@@ -191,7 +154,7 @@ Where `N` is the beta iteration number (1, 2, 3...).
 ```
 v0.1.9.0-beta.1   First beta of 0.1.9.0
 v0.1.9.0-beta.2   Second beta (bugfixes from beta.1 feedback)
-v0.1.9.0           Stable release (same content as final beta, minus -beta suffix)
+v0.1.9.0           Stable tag after validation
 ```
 
 ### Beta vs Stable
@@ -207,62 +170,17 @@ v0.1.9.0           Stable release (same content as final beta, minus -beta suffi
 
 ### Beta → Stable Promotion
 
-To promote a beta to stable, simply release the same version without the `-beta.N` suffix:
+Use the same four numeric segments after validation. The parser accepts an optional `-beta.N` suffix only. Examples below illustrate separate operations. Substitute an unused version and follow the [release checklist](CHECKLIST_RELEASE.md) first. Each publish command requires explicit authorization.
 
 ```bash
-# Beta
-ops/scripts/release.sh v0.1.9.0-beta.1 "Beta: new feature X"
+ops/scripts/release.sh --beta v0.1.9.0-beta.1 "Beta description"
+scripts/publish-release.sh --tag v0.1.9.0-beta.1
 
-# Promote to stable (after beta testing is done)
-ops/scripts/release.sh v0.1.9.0 "New feature X"
+# Only after beta validation and stable approval
+ops/scripts/release.sh v0.1.9.0 "Release description"
+scripts/publish-release.sh --tag v0.1.9.0
 ```
-
-### Pre-release Tags (Other)
-
-```
-v0.2.0.0-rc1      Release candidate
-```
-
----
 
 ## 8. Branch Strategy
 
-```
-main                    ← Integration and tagged releases only.
-  └─ feature/F-xxx-*   ← One branch per feature or fix.
-```
-
-| Branch | Purpose | Push directly? |
-|--------|---------|---------------|
-| `main` | Validated integration + tagged releases | No. Changes land through a reviewed pull request or an authorized release. |
-| `feature/F-xxx-*` / `fix/*` | Feature or fix work | Yes, to your own branch. Merge into `main` via pull request. |
-
-Releases are identified by **git tags**, not by branches.
-
-### Feature workflow
-
-```bash
-git switch -c feature/F-XXX-description
-# work, then verify before opening the pull request
-ops/scripts/test.sh
-```
-
-### Release workflow
-
-```bash
-ops/scripts/release.sh v0.1.6.0 "Short description"
-scripts/publish-release.sh --tag v0.1.6.0
-```
-
----
-
-## Quick Reference
-
-```
-Daily work:     feature/fix branch → commit → pull request into main
-                (add notable items to [Unreleased] in CHANGELOG.md)
-
-Release:        ops/scripts/release.sh v0.1.6.0 "description"
-                → local: version bump + changelog + build + commit + tag + pinned intent
-                → authorized: scripts/publish-release.sh --tag v0.1.6.0
-```
+Use the [contribution workflow](../CONTRIBUTING.md) for branches, verification and pull requests. Tags identify releases. Never push development commits directly to `main`.
