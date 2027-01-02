@@ -7,6 +7,21 @@ import Network
     var mic: XCUIElement { a.buttons.matching(NSPredicate(format:"label == 'Dictate' AND identifier != 'dictation'")).firstMatch }
     var finish: XCUIElement { a.buttons["Finish"].firstMatch }
 
+    private func checkVoiceFrames() {
+        let hint = a.staticTexts["Tap to speak"].firstMatch
+        XCTAssertTrue(hint.waitForExistence(timeout: 6))
+        let text = hint.frame
+        let row = a.buttons["return"].firstMatch.frame
+        let microphone = mic.frame
+        print("Voice frames", a.windows.firstMatch.frame, microphone, text, row)
+        XCTAssertFalse(text.isEmpty)
+        XCTAssertLessThanOrEqual(translate.frame.maxY, microphone.minY + 0.5)
+        XCTAssertLessThanOrEqual(microphone.maxY, text.minY)
+        XCTAssertLessThanOrEqual(text.maxY, row.minY)
+        XCTAssertFalse(text.intersects(a.buttons["Scene: Message"].firstMatch.frame))
+        XCTAssertFalse(text.intersects(a.buttons["@"].firstMatch.frame))
+    }
+
     func testAdd() {
         continueAfterFailure = false
         a.launchArguments = ["probe"]
@@ -49,10 +64,12 @@ import Network
     }
 
     private func selectKeyboard() {
-        for _ in 0..<3 {
-            if translate.waitForExistence(timeout: 4) { return }
+        for attempt in 0..<3 {
+            // First launch of an extension can leave both switchers absent for several seconds.
+            if translate.waitForExistence(timeout: attempt == 0 ? 4 : 15) { return }
             let next = a.buttons["Next keyboard"].firstMatch
-            guard next.exists else { XCTFail("No keyboard switcher"); return }
+            guard next.waitForExistence(timeout: 4) else { continue }
+            if translate.exists { return }
             next.tap()
         }
         XCTAssertTrue(translate.waitForExistence(timeout: 2))
@@ -73,7 +90,9 @@ import Network
     }
 
     func testAfterAdd() {
+        // Check the system-provided keyboard height on ordinary runs as well.
         enter(false, flags: ["delete"])
+        checkVoiceFrames()
         a.buttons["Delete"].firstMatch.tap()
         XCTAssertEqual(a.textFields.firstMatch.value as? String, "Vowrit")
     }
@@ -169,6 +188,35 @@ import Network
     }
 
     #if DUO_CYCLE
+    // run.sh with DUO=1 DUO_POSE=open DUO_CYCLE=1 drives the actual extension.
+    // The 27.2 inner landscape panel has 262 usable points inside its 280-point host.
+    func testDuoHint() {
+        enter(false)
+        for (pose, width) in [("landscape", 951), ("portrait", 669), ("landscape", 951),
+                              ("closed", 466), ("landscape", 678), ("portrait", 466), ("open", 951)] {
+            print("DUO_POSE \(pose)")
+            expectation(for: NSPredicate { _, _ in
+                abs(self.a.windows.firstMatch.frame.width - CGFloat(width)) < 1
+            }, evaluatedWith: a)
+            waitForExpectations(timeout: 25)
+            if !mic.waitForExistence(timeout: 2) {
+                a.textFields.firstMatch.tap()
+                selectKeyboard()
+            }
+            checkVoiceFrames()
+            print("DUO_IDLE \(width)")
+            mic.tap()
+            XCTAssertTrue(finish.waitForExistence(timeout: 5))
+            XCTAssertTrue(a.staticTexts["app-open"].waitForExistence(timeout: 5))
+            print("DUO_RECORDING \(width)")
+            let cancel = a.buttons["Cancel"].firstMatch
+            XCTAssertFalse(cancel.frame.intersects(finish.frame))
+            cancel.tap()
+            XCTAssertTrue(a.staticTexts["app-closed"].waitForExistence(timeout: 5))
+            XCTAssertTrue(mic.waitForExistence(timeout: 5))
+        }
+    }
+
     func testDuoRecording() {
         enter(false)
         mic.tap()
@@ -215,6 +263,18 @@ import Network
         finish.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let retry = a.buttons["Retry"].firstMatch
         XCTAssertTrue(retry.waitForExistence(timeout: 4))
+        let message = a.staticTexts.matching(NSPredicate(format: "label CONTAINS 'reach the provider'")).firstMatch.frame
+        let discard = a.buttons["Discard"].firstMatch.frame
+        let side = a.buttons["Delete"].firstMatch.frame
+        let row = a.buttons["return"].firstMatch.frame
+        let actions = retry.frame.union(discard)
+        print("Retry frames", message, actions, side, row)
+        XCTAssertFalse(message.isEmpty)
+        XCTAssertLessThanOrEqual(a.buttons["Voice"].firstMatch.frame.maxY, message.minY)
+        XCTAssertLessThanOrEqual(message.maxY, actions.minY)
+        XCTAssertFalse(retry.frame.intersects(discard))
+        XCTAssertLessThanOrEqual(actions.maxY, side.minY)
+        XCTAssertLessThanOrEqual(side.maxY, row.minY)
         XCTAssertTrue(a.staticTexts[route + "-closed"].exists)
         XCTAssertEqual(a.textFields.firstMatch.value as? String, "Input")
         retry.tap()

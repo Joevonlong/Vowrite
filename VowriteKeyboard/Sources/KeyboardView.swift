@@ -78,7 +78,7 @@ struct KeyboardView: View {
                 ZStack {
                     Group {
                         if state.inputMode == .voice {
-                            VoicePanel(state: state, choosesLanguage: $choosesLanguage)
+                            VoicePanel(state: state, choosesLanguage: $choosesLanguage, height: geometry.size.height)
                         } else {
                             VStack(spacing: 0) {
                                 TopBar(state: state, choosesLanguage: $choosesLanguage).frame(height: 48)

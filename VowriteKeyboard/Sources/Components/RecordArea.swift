@@ -9,6 +9,7 @@ import VowriteKit
 struct VoicePanel: View {
     @ObservedObject var state: KeyboardState
     @Binding var choosesLanguage: Bool
+    let height: CGFloat
     @Environment(PencilPanel.self) private var pencil
 
     private enum Touch: Equatable {
@@ -26,7 +27,24 @@ struct VoicePanel: View {
     @GestureState private var touching = false
 
     private static let micTop: CGFloat = 106
-    private static let micSize = CGSize(width: 164, height: 88)
+    // The host's 280-point request includes space SwiftUI may not get (262 on an open Duo).
+    // Keep the gesture, trace and visible slab identical through every recording stage.
+    @ScaledMetric(relativeTo: .footnote) private var hintHeight: CGFloat = 16
+    private var micSize: CGSize {
+        if height >= 280 { return CGSize(width: 164, height: 88) }
+        let available = height - VoiceKeys.bottomHeight - Self.micTop - hintHeight - 10
+        return CGSize(width: 164, height: min(88, max(44, available)))
+    }
+
+    private var messageGap: CGFloat {
+        let spare = height - VoiceKeys.bottomHeight - 48 - 108 - 2 - 48
+        return min(10, max(4, spare))
+    }
+
+    private var messageHeight: CGFloat {
+        let sideKeysTop = height - VoiceKeys.bottomHeight - messageGap - 48
+        return min(108, max(48, sideKeysTop - 48 - 2))
+    }
 
     private var hold: MicPress? {
         if case .mic(let press) = touch, press.isHolding { return press }
@@ -43,6 +61,7 @@ struct VoicePanel: View {
                 HoldGuide(press: hold, language: language, preparing: state.stage == .preparing,
                           heard: state.heardSpeech, level: state.audioLevel)
                     .frame(width: 370, height: 264)
+                    .frame(height: min(height, 264), alignment: .top)
                     .offset(y: 4)
                     .allowsHitTesting(false)
             } else if state.stage == .ready {
@@ -58,19 +77,19 @@ struct VoicePanel: View {
                         }
                     }
                 if let message {
-                    message.frame(height: 108).padding(.top, 48)
+                    message.frame(height: messageHeight).padding(.top, 48)
                 } else {
                     microphone
                 }
-                VoiceKeys(state: state, canRecord: message == nil, choosesLanguage: $choosesLanguage)
+                VoiceKeys(messageGap: messageGap, state: state, canRecord: message == nil, choosesLanguage: $choosesLanguage)
             } else {
                 busy
             }
             touchLayer(enabled: canFinish || (!pencil.dragging && message == nil && state.stage == .ready))
         }
         .background(PanelTrace { point, width, down in
-            let mic = CGRect(x: (width - Self.micSize.width) / 2, y: Self.micTop,
-                             width: Self.micSize.width, height: Self.micSize.height)
+            let mic = CGRect(x: (width - micSize.width) / 2, y: Self.micTop,
+                             width: micSize.width, height: micSize.height)
             if mic.contains(point) {
                 if canFinish { state.trace(down ? .downFinish : .upFinish) }
                 else if state.stage == .ready { state.trace(down ? .downMic : .upMic) }
@@ -142,7 +161,7 @@ struct VoicePanel: View {
     private func touchLayer(enabled: Bool) -> some View {
         RoundedRectangle(cornerRadius: 36)
             .fill(Color(uiColor: .keyboardHitArea))
-            .frame(width: Self.micSize.width, height: Self.micSize.height)
+            .frame(width: micSize.width, height: micSize.height)
             .contentShape(RoundedRectangle(cornerRadius: 36))
             .gesture(
                 DragGesture(minimumDistance: 0)
@@ -256,7 +275,7 @@ struct VoicePanel: View {
     @ViewBuilder private var microphone: some View {
         RoundedRectangle(cornerRadius: 40)
             .fill(VW.Colors.Action.soft)
-            .frame(width: 172, height: 146)
+            .frame(width: 172, height: 54 + micSize.height + 4)
             .offset(y: 52)
         Button { state.startTranslateRecording(); state.trace(.tapTranslation) } label: {
             VStack(spacing: 0) {
@@ -275,7 +294,7 @@ struct VoicePanel: View {
         }
         .scaleEffect(touch == nil ? 1 : 0.97)
         .accessibilityHidden(true)
-        hintLine.offset(y: 197)
+        hintLine.offset(y: min(197, Self.micTop + micSize.height + 6))
     }
 
     /// A dictation that could not be polished was still inserted. Say so without blocking the microphone.
@@ -292,7 +311,7 @@ struct VoicePanel: View {
     private func slab<Content: View>(_ fill: Color, @ViewBuilder content: () -> Content) -> some View {
         RoundedRectangle(cornerRadius: 36)
             .fill(fill)
-            .frame(width: Self.micSize.width, height: Self.micSize.height)
+            .frame(width: micSize.width, height: micSize.height)
             .overlay { content() }
             .offset(y: Self.micTop)
             .allowsHitTesting(false)

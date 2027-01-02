@@ -4,12 +4,14 @@ import VowriteKit
 
 /// The keys around the microphone. Every screen keeps the globe, so the user can always leave.
 struct VoiceKeys: View {
+    static let bottomHeight: CGFloat = 48 + 12
+    let messageGap: CGFloat
     @ObservedObject var state: KeyboardState
     let canRecord: Bool
     @Binding var choosesLanguage: Bool
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: canRecord ? 10 : messageGap) {
             Spacer(minLength: 0)
             HStack {
                 GlobeKey(state: state)

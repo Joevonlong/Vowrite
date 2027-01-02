@@ -42,6 +42,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com).
 
 ### Fixed
 
+- On iPhone Duo, the voice keyboard keeps the microphone hint clear of the bottom keys.
+
 - Dictation distinguishes an exhausted API quota from a temporary rate limit, and common processing errors follow the interface language.
 
 - Deepgram handles invalid URLs and cleans up failed recordings, and iFlytek stops waiting for missing final results.
