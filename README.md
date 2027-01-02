@@ -1,53 +1,89 @@
-<h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/reverse.svg">
-    <img src="docs/brand/wordmark.svg" alt="Vowrite" width="260">
-  </picture>
-</h1>
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/media/github/hero-mobile-dark.webp">
+  <source media="(max-width: 600px)" srcset="docs/media/github/hero-mobile-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/github/hero-dark.webp">
+  <img src="docs/media/github/hero-light.webp" alt="Vowrite turns a spoken correction into a reply for 7:30." width="1400">
+</picture>
 
-[English](README.md) · [中文](README_CN.md) · [Deutsch](README_DE.md)
+<p align="center"><a href="https://github.com/Joevonlong/Vowrite/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/github/download-dark.webp"><img src="docs/media/github/download-light.webp" width="160" alt="Download for Mac"></picture></a> <a href="https://vowrite.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/github/site-dark.webp"><img src="docs/media/github/site-light.webp" width="88" alt="Website"></picture></a></p>
 
-Vowrite is a menu bar app for people who prefer speaking to typing on a Mac. Dictate a reply, draft an email or translate a sentence at the cursor. Vowrite is free and open source. Download it for Mac or build the iPhone app and keyboard yourself.
+<p align="center"><strong>Dictate or translate right where you type. Free and open source for Mac and iPhone.</strong></p>
 
-[![Vowrite menu bar demo](docs/media/H-01/H-01.readme.webp)](https://vowrite.com)
+<p align="center"><a href="README.md">English</a> · <a href="README_CN.md">中文</a> · <a href="README_DE.md">Deutsch</a></p>
 
-## Install on macOS 14 or later
+### From speech to a draft
 
-Both downloads require a Mac with Apple silicon.
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/media/github/features-mobile-dark.webp">
+  <source media="(max-width: 600px)" srcset="docs/media/github/features-mobile-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/github/features-dark.webp">
+  <img src="docs/media/github/features-light.webp" alt="Correct a time, draft an email, translate, switch scenes, choose models and save names." width="1400">
+</picture>
 
-Download the **v0.2.3.0** DMG from [Releases](https://github.com/Joevonlong/Vowrite/releases), open it and drag Vowrite to Applications. To try **v0.3.0.0-beta.3**, choose the entry marked **Pre-release**.
+“Seven… actually, seven thirty.” Keep the correction, draft an email or translate. Choose a writing scene, pair models and teach Vowrite names.
 
-Vowrite is signed with a self-signed certificate and is not notarized by Apple. On macOS 14, right-click the app and choose **Open** the first time. On macOS 15 and later, right-click → Open no longer bypasses Gatekeeper: open the app once, then go to **System Settings → Privacy & Security** and click **Open Anyway**. After that it launches normally.
+### Speak Chinese, reply in English
 
-**Upgrade note:** the beta is signed with a new code-signing identity and a new Sparkle update key. Vowrite 0.2.3.0 and earlier cannot update to it automatically — download it once manually from the Releases page. macOS will then ask again for Microphone and Accessibility permission. Later updates install automatically.
+<picture>
+  <source media="(max-width: 600px) and (prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/media/github/guide-mobile-dark.webp">
+  <source media="(max-width: 600px) and (prefers-reduced-motion: reduce)" srcset="docs/media/github/guide-mobile-light.webp">
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/media/github/translate-mobile-dark.webp">
+  <source media="(max-width: 600px)" srcset="docs/media/github/translate-mobile-light.webp">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/media/github/guide-dark.webp">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/github/guide-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/github/translate-dark.webp">
+  <img src="docs/media/github/translate-light.webp" alt="Hold the mic, slide up to Translate, then release to insert English text." width="1400">
+</picture>
 
-## Your first dictation
+On iPhone, hold the mic, slide up and release. Check “I’ll be home after six tomorrow” before sending.
 
-Choose a speech service in Settings and add its key if required. Choose a text model for editing or translation. Grant Microphone and Accessibility access. Click in a text field, press Dictate, speak and press Dictate again.
+### Choose your models
 
-| Mac | Dictate | Translate |
-|---|---|---|
-| v0.2.3.0 | `⌥Space` | `⌥⇧Space` |
-| v0.3.0.0-beta.3 | `⌃⇧Space` | `⌃⌥⇧Space` |
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/media/github/numbers-mobile-dark.webp">
+  <source media="(max-width: 600px)" srcset="docs/media/github/numbers-mobile-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/github/numbers-dark.webp">
+  <img src="docs/media/github/numbers-light.webp" alt="Translation targets, cloud providers and model presets across both platforms." width="1400">
+</picture>
 
-In both downloads, press **Dictate** to finish either recording in toggle mode. Change shortcuts in **Settings → General → Keyboard Shortcuts**. The beta keeps saved shortcuts and adds Voice Bar effects.
+18 target languages · 19 cloud providers · 45 presets across both platforms.
 
-## What you can do
+<details>
+<summary><strong>Install or upgrade on Mac · API keys</strong></summary>
 
-- Switch between plain dictation and writing modes such as Chat, Email and Note. Translate speech into your chosen language.
-- Add names to your vocabulary and replacement rules for recurring mistakes. Find past dictations in History.
-- Choose speech and text services separately. Cloud services receive the audio or text they process and may charge for use. See [privacy and security](SECURITY.md) (in Chinese).
+Apple silicon, macOS 14+. On [Releases](https://github.com/Joevonlong/Vowrite/releases), choose v0.3.0.0-beta.4 marked **Pre-release** instead of **Latest**. Open the DMG and drag Vowrite to Applications. Vowrite is signed with a Developer ID and notarized by Apple. Open it from Applications.
 
-For speech recognition, options include OpenAI, Groq and Deepgram. For editing, try OpenAI, DeepSeek, Claude or Gemini. See the [provider guide](docs/PROVIDER_GUIDE.md).
+**All upgrades, including v0.3.0.0-beta.3** — The signature changed. Re-enter API keys or sign in again. Reauthorize Microphone and Accessibility when prompted. Only v0.2.3.0 and earlier require one manual download (new Sparkle key).
 
-## Next release · Mac source only
+If the first update from beta.3 shows **Update Error**, choose **Check for Updates** again or download the DMG from Releases. If the Dock still shows the old icon, quit Vowrite, remove its icon from the Dock, then reopen it from Applications.
 
-Choose **As is**, **Light**, **Smooth** or **Rewrite** for each writing scene. Existing prompts stay in place until you select a level. Home shows daily activity, totals, frequent words and recent dictations. Dictionary brings vocabulary and replacements together.
+</details>
 
-Press Translate again to finish. In Hold to Talk mode, release either shortcut. Change shortcuts in **Settings → Recording → Keyboard Shortcuts**. Esc cancels processing. If translation fails, choose Retry or Insert original.
+<details>
+<summary><strong>Mac shortcuts and editing</strong></summary>
 
-## iPhone · build from source
+Allow Microphone and Accessibility. Focus a text field. Press `⌃ ⇧ Space`, speak and press again. For translation, select **Languages → Translation** and use `⌃ ⌥ ⇧ Space` instead. **Hold to talk** ends on release. Esc cancels.
 
-The app and keyboard are not on the App Store. [Build both targets in Xcode](DEV_GUIDE.md). Tap the microphone, speak and tap **Finish**. For translation, hold while speaking, slide up and release. Release in place to cancel. Tap the pencil to record with the current scene or the scene name to choose another. For troubleshooting, open **Settings → Recording diagnostics**.
+[Shortcuts, scenes, history and retries](docs/voice-guide.md#en)
 
-[Website](https://vowrite.com) · [Mac changes](CHANGELOG.md) · [iPhone changes](CHANGELOG-IOS.md) · [Contributing](CONTRIBUTING.md) · [License](LICENSE)
+</details>
+
+<details>
+<summary><strong>iPhone · build and allow full access</strong></summary>
+
+iOS 17+. [Build the app and keyboard from source in Xcode](DEV_GUIDE.md#build-the-iphone-app-and-keyboard). Allow microphone access. Add Vowrite in Settings → General → Keyboard → Keyboards. Recording requires [Allow Full Access](SECURITY.md#iphone-键盘).
+
+Tap the mic, then **Finish**. To translate, choose **To English**. Hold the mic while you speak, then slide up and release to insert the translation. Release in place to cancel.
+
+</details>
+
+<details>
+<summary><strong>Providers, privacy and cost</strong></summary>
+
+Speech recognition (8 providers, 14 presets) determines input languages. Editing and translation (16 providers, 31 presets) use the transcript. Providers overlap.
+
+Cloud services receive audio or text and may charge. [Models](https://vowrite.com/#models) · [Data flow](SECURITY.md)
+
+</details>
+
+[Build](DEV_GUIDE.md) · [Contribute](CONTRIBUTING.md) · [Mac changes](CHANGELOG.md) · [iPhone changes](CHANGELOG-IOS.md) · [MIT](LICENSE)

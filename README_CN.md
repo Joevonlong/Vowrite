@@ -1,53 +1,89 @@
-<h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/reverse.svg">
-    <img src="docs/brand/wordmark.svg" alt="Vowrite" width="260">
-  </picture>
-</h1>
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/media/github/hero-mobile-dark.webp">
+  <source media="(max-width: 600px)" srcset="docs/media/github/hero-mobile-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/github/hero-dark.webp">
+  <img src="docs/media/github/hero-light.webp" alt="Vowrite 把口述改成七点半的约定，填入消息。" width="1400">
+</picture>
 
-[English](README.md) · [中文](README_CN.md) · [Deutsch](README_DE.md)
+<p align="center"><a href="https://github.com/Joevonlong/Vowrite/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/github/download-dark.webp"><img src="docs/media/github/download-light.webp" width="160" alt="下载 Mac 版"></picture></a> <a href="https://vowrite.com/zh-index"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/github/site-dark.webp"><img src="docs/media/github/site-light.webp" width="88" alt="官网"></picture></a></p>
 
-Vowrite 是一款 Mac 菜单栏应用，适合习惯用说话代替打字的人。你可以口述回复、起草邮件或翻译一句话，结果会插入光标所在的位置。Vowrite 免费开源，Mac 版可直接下载，iPhone 应用和键盘目前需要自己编译。
+<p align="center"><strong>在 Mac 和 iPhone 上，开口就能打字、翻译。免费开源。</strong></p>
 
-[![Vowrite menu bar demo](docs/media/H-01/H-01.readme.webp)](https://vowrite.com)
+<p align="center"><a href="README.md">English</a> · <a href="README_CN.md">中文</a> · <a href="README_DE.md">Deutsch</a></p>
 
-## 安装到 macOS 14 或更高版本
+### 从口述到成稿
 
-两个下载版都只支持搭载 Apple Silicon 芯片的 Mac。
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/media/github/features-mobile-dark.webp">
+  <source media="(max-width: 600px)" srcset="docs/media/github/features-mobile-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/github/features-dark.webp">
+  <img src="docs/media/github/features-light.webp" alt="自动整理改口、写邮件、翻译、切换场景、自选模型、添加专名。" width="1400">
+</picture>
 
-从 [Releases](https://github.com/Joevonlong/Vowrite/releases) 下载稳定版 **v0.2.3.0** 的 DMG，打开后把 Vowrite 拖入“应用程序”。想试用 **v0.3.0.0-beta.3**，请选择标有 **Pre-release** 的版本。
+“七点……不，七点半。”整理改口，写邮件或翻译。按场景选写法，自选模型，把专名加入词典。
 
-Vowrite 使用自签名证书签名，未经 Apple 公证。在 macOS 14 上，首次打开时请右键点击应用并选择 **打开**。在 macOS 15 及更高版本上，右键 → 打开 已无法绕过 Gatekeeper：请先打开一次应用，然后进入 **系统设置 → 隐私与安全性**，点击 **仍要打开**。之后即可正常启动。
+### 说中文，回英文
 
-**升级提示：** Beta 使用了新的代码签名身份和新的 Sparkle 更新密钥。Vowrite 0.2.3.0 及更早版本无法自动更新到它，请从 Releases 页面手动下载一次。安装后 macOS 会再次请求麦克风和辅助功能权限。之后的更新会自动安装。
+<picture>
+  <source media="(max-width: 600px) and (prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/media/github/guide-mobile-dark.webp">
+  <source media="(max-width: 600px) and (prefers-reduced-motion: reduce)" srcset="docs/media/github/guide-mobile-light.webp">
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/media/github/translate-mobile-dark.webp">
+  <source media="(max-width: 600px)" srcset="docs/media/github/translate-mobile-light.webp">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/media/github/guide-dark.webp">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/github/guide-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/github/translate-dark.webp">
+  <img src="docs/media/github/translate-light.webp" alt="按住话筒说中文，上滑到翻译区，松手插入英文。" width="1400">
+</picture>
 
-## 第一次听写
+在 iPhone 上按住话筒，说“明天六点以后我在家”，上滑松手，核对译文后发送。
 
-在设置中选择语音识别服务，按需填写密钥。整理和翻译还要选用文本模型。允许麦克风和辅助功能访问，点击输入框，按听写键说话，再按一次听写键。
+### 自选模型
 
-| Mac | 听写 | 翻译 |
-|---|---|---|
-| v0.2.3.0 | `⌥Space` | `⌥⇧Space` |
-| v0.3.0.0-beta.3 | `⌃⇧Space` | `⌃⌥⇧Space` |
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/media/github/numbers-mobile-dark.webp">
+  <source media="(max-width: 600px)" srcset="docs/media/github/numbers-mobile-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/github/numbers-dark.webp">
+  <img src="docs/media/github/numbers-light.webp" alt="两端合计的目标语言、云服务商和模型预设。" width="1400">
+</picture>
 
-两个下载版在切换模式下都用**听写键**结束听写或翻译。可在 **Settings → General → Keyboard Shortcuts** 改键。测试版保留自定义快捷键，并增加了 Voice Bar 录音效果。
+两端共 18 种翻译目标语言、19 家云服务商、45 个模型预设。
 
-## 可以做什么
+<details>
+<summary><strong>Mac 安装与升级 · 重填密钥</strong></summary>
 
-- 直接听写，或按聊天、邮件、笔记等场景整理口述内容。也可以把口述翻译成指定语言。
-- 把专名加入词典，用替换规则纠正常见错误，在历史记录中找回以前的听写。
-- 分别选择语音和文本服务。云端服务会收到相应的音频或文字，可能收费。详见[隐私与安全](SECURITY.md)。
+Apple 芯片，macOS 14+。在 [Releases](https://github.com/Joevonlong/Vowrite/releases) 选择标有 **Pre-release** 的测试版 v0.3.0.0-beta.4，别选 **Latest**。打开 DMG，将 Vowrite 拖入“应用程序”。Vowrite 已用 Developer ID 签名并通过 Apple 公证。从“应用程序”打开即可。
 
-语音识别可选 OpenAI、Groq、Deepgram 等，文字整理可选 OpenAI、DeepSeek、Claude、Gemini 等。详见[服务接入指南](docs/PROVIDER_GUIDE.md)。
+**所有旧版（含 v0.3.0.0-beta.3）**因签名更换，升级后须重填 API 密钥或重新登录，按提示再授权麦克风和辅助功能。仅 v0.2.3.0 及更早版本因 Sparkle 换钥须手动下载一次。
 
-## 下一版 · 目前仅限 Mac 源码
+从 beta.3 首次更新时若提示“更新错误”，再点一次“检查更新”，或从 Releases 下载。若程序坞仍显示旧图标，退出 Vowrite，从程序坞移除图标，再从“应用程序”重新打开。
 
-每个写作场景可选**原样、轻清理、通顺、改写**四档。未选档前，已有场景保留原提示词。首页显示每日活动、累计统计、常用词和最近听写。词典统一管理词汇和替换规则。
+</details>
 
-再按翻译键就能结束翻译。开启“按住说话，松开结束”后，两组快捷键都可以松开结束。改键入口移到 **设置 → 录音 → 快捷键**。处理时可按 Esc 取消。翻译失败后可选“重试”或“输入原文”。
+<details>
+<summary><strong>Mac 快捷键与整理</strong></summary>
 
-## iPhone · 需要自行编译
+允许麦克风和辅助功能，点进输入框。听写按 `⌃ ⇧ 空格`，翻译在“语言 → 翻译”选目标后按 `⌃ ⌥ ⇧ 空格`。再按原键结束，按住说话则松手结束。Esc 取消。
 
-应用和键盘尚未上架 App Store，需[用 Xcode 编译两个目标](DEV_GUIDE.md)。轻点话筒说话，点“完成”结束。翻译时按住话筒说话，上滑松手提交，原地松手取消。点铅笔可按当前场景录音，点场景名可切换。排查问题时可在 **设置 → 录音诊断** 查看录音诊断日志。
+[改键、场景、历史与重试](docs/voice-guide.md#zh)
 
-[官网](https://vowrite.com) · [Mac 更新](CHANGELOG.md) · [iPhone 更新](CHANGELOG-IOS.md) · [参与贡献](CONTRIBUTING.md) · [许可证](LICENSE)
+</details>
+
+<details>
+<summary><strong>iPhone · 源码构建与完全访问</strong></summary>
+
+iOS 17+。[用 Xcode 构建 App 和键盘](DEV_GUIDE.md#build-the-iphone-app-and-keyboard)，允许麦克风。在“设置 → 通用 → 键盘 → 键盘”添加 Vowrite，须开启[允许完全访问](SECURITY.md#iphone-键盘)才能录音。
+
+点话筒听写，点“完成”结束。翻译时点“译成英语”选语言。按住话筒说话，上滑后松手插入译文，原地松手取消。
+
+</details>
+
+<details>
+<summary><strong>服务、隐私和费用</strong></summary>
+
+语音识别（8 家、14 个预设）决定输入语言，文字模型（16 家、31 个预设）整理或翻译。部分服务商兼做两步。
+
+云服务收到录音或文字，可能收费。[模型](https://vowrite.com/zh-index#models) · [数据去向](SECURITY.md)
+
+</details>
+
+[构建](DEV_GUIDE.md) · [参与贡献](CONTRIBUTING.md) · [Mac 更新](CHANGELOG.md) · [iPhone 更新](CHANGELOG-IOS.md) · [MIT](LICENSE)
