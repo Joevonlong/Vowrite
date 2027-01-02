@@ -31,6 +31,14 @@ APPCAST_STABLE="$PROJECT_ROOT/docs/appcast.xml"
 APPCAST_BETA="$PROJECT_ROOT/docs/appcast-beta.xml"
 RELEASE_GIT_COMMIT="$PROJECT_ROOT/ops/scripts/release-git-commit.sh"
 
+# Separate website task after publication. The release guard permits only release
+# metadata in the signed transaction, never generated HTML or marketing edits.
+if [[ "${1:-}" == "--sync-website" ]]; then
+    cd "$PROJECT_ROOT"
+    node scripts/website/render.cjs
+    exec ops/scripts/website-check.sh
+fi
+
 # Sparkle EdDSA signing tools
 SPARKLE_BIN="$APP_DIR/.build/artifacts/sparkle/Sparkle/bin"
 SIGN_UPDATE="$SPARKLE_BIN/sign_update"
@@ -626,10 +634,5 @@ echo "  2. Test:    open $DMG_PATH"
 echo "  3. Publish: scripts/publish-release.sh --tag $VERSION"
 echo "  4. Verify:  curl -s https://vowrite.com/appcast.xml | head -5"
 echo ""
-if [[ "$RELEASE_TYPE" == "STABLE" ]]; then
-    echo "  🌐 Website Track B (release sync) reminder:"
-    echo "     • Bump version refs in docs/index.html + docs/pricing.html footer to $VERSION"
-    echo "     • See ops/CHECKLIST_WEBSITE.md → Track B"
-    echo "     • Validate: ops/scripts/website-check.sh"
-    echo ""
-fi
+echo "  5. After verifying the public DMG, sync the website task branch with the published feed:"
+echo "     ops/scripts/release.sh --sync-website (see ops/CHECKLIST_WEBSITE.md)"

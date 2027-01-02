@@ -55,7 +55,7 @@ trap cleanup EXIT INT TERM
 
 serve() {
     local port="$1" dir="$2" log="$3"
-    python3 -m http.server "$port" --bind 127.0.0.1 --directory "$dir" >"$log" 2>&1 &
+    python3 "$ROOT/scripts/website/serve.py" "$port" "$dir" >"$log" 2>&1 &
     PIDS+=("$!")
     for _ in $(seq 1 50); do
         curl -fsS -o /dev/null "http://127.0.0.1:$port/" 2>/dev/null && return 0
@@ -90,4 +90,5 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+if [[ -z "$REMOTE" ]]; then node "$ROOT/scripts/website/test-release.cjs"; fi
 node "$ROOT/scripts/test-website.cjs" ${ARGS[@]+"${ARGS[@]}"}

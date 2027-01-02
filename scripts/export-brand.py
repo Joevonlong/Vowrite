@@ -83,14 +83,7 @@ ico = io.BytesIO()
 raster(app, 64).save(ico, format="ICO", sizes=[(16, 16), (32, 32), (48, 48), (64, 64)])
 save(WEB / "favicon.ico", ico.getvalue())
 
-card = Image.new("RGB", (1200, 630), white)
-word = wordmark(ink)
-word.set("width", "794")
-word.set("height", "176")
-logo = Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(
-    svg_string=ET.tostring(word, encoding="unicode"), skip_system_fonts=True))))
-card.paste(logo, (203, 227), logo)
-png(WEB / "og-image.png", card)
+# The website owns its share card. See scripts/website/capture.cjs.
 
 mac = read("app")
 # Only the white tile receives a corner radius. Scale both layers together.

@@ -1,0 +1,28 @@
+{
+  "index": {
+    "index#main": "main about",
+    "index#site-navigation": "site-navigation",
+    "index#language-options": "language-options",
+    "index#top": "hero-loop live-demo overview overview-title walkthrough walkthrough-title short-clips clips-title",
+    "index#reply": "features dictation feature-details cleanup vc-clean compare",
+    "index#mail": "expression vc-style",
+    "index#translate": "translation vc-translate trDemoRow trDemoFlagIn trDemoLangIn trDemoIn trDemoFlagOut trDemoLangOut trDemoOut",
+    "help#translate": "translation-triggers translation-details translation-flow",
+    "download#mac": "platforms platform-mac mac-details download download-mac",
+    "download#iphone": "platform-ios ios-details download-ios",
+    "index#models": "configuration vc-settings providers provider-details",
+    "index#start": "how-it-works",
+    "index#faq": "faq"
+  },
+  "pricing": {
+    "pricing#main": "main usage-title usage-value-title usage-estimator usage-billing usage-billing-title usage-faq usage-faq-title usage-close-title",
+    "pricing#free": "usage-providers usage-provider-title usage-flow-speech usage-writing usage-writing-location usage-writing-billing usage-combination-name usage-combination-detail usage-demo-note usage-live",
+    "pricing#rates": "provider-reference usage-official-title",
+    "pricing#site-navigation": "site-navigation",
+    "pricing#language-options": "language-options"
+  },
+  "apps": {"download#mac": "- mac", "download#iphone": "ios"},
+  "why": {"index#reply": "-"},
+  "translate": {"help#translate": "- how trig trDemoRow trDemoFlagIn trDemoLangIn trDemoIn trDemoFlagOut trDemoLangOut trDemoOut"},
+  "demo": {"index#top": "-", "help#setup": "configuration"}
+}
