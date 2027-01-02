@@ -17,12 +17,11 @@ try {
     'VowriteKit/Sources/VowriteKit/Version.swift','VowriteKit/Sources/VowriteKit/Resources/providers.json']) {
     fs.cpSync(path.join(root,name),path.join(tmp,name),{recursive:true})
   }
-  for(const channel of ['-beta','']) {
+  for(const [channel,version] of [['-beta','99.10.0.0-beta.1'],['','99.9.0.0'],['','99.10.0.0'],['','99.10.0.1']]) {
     const file='docs/appcast'+channel+'.xml'
     const xml=read(file)
     const previous=xml.match(/<sparkle:shortVersionString>([^<]+)/)[1]
-    const version='99.0.0.0'+(channel?'-beta.1':'')
-    const home=read('docs/index.html')
+    const expected=version==='99.9.0.0'?'99.10.0.0-beta.1':version
     fs.writeFileSync(path.join(tmp,file),xml.replaceAll(previous,version).replace(/length="\d+"/,'length="12345678"'))
     run('node',['scripts/website/render.cjs','--check'],false)
     run('bash',['ops/scripts/release.sh','--sync-website'])
@@ -30,9 +29,13 @@ try {
       const download=read('docs/'+prefix+'download.html')
       assert(download.includes('v'+version+' · 12.35 MB'))
       assert(download.includes('/Vowrite-v'+version+'.dmg'))
-      assert.equal(read('docs/'+prefix+'index.html').includes(version),!channel)
+      const url=download.match(/<a class="cta" href="([^"]+)"/)[1]
+      assert(url.endsWith('/Vowrite-v'+expected+'.dmg'))
+      const home=read('docs/'+prefix+'index.html')
+      assert(home.includes('"softwareVersion":"'+expected+'"'))
+      assert(home.includes('"downloadUrl":"'+url+'"'))
+      if (!channel) assert(!/notarized|公证|notarisiert/.test(download))
     }
-    if(channel) assert.equal(read('docs/index.html'),home)
   }
   const template='scripts/website/render.cjs'
   fs.writeFileSync(path.join(tmp,template),read(template).replace('Speak your mind.', 'Changed headline.'))

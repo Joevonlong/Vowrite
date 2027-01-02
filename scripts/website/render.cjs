@@ -1,5 +1,5 @@
 // Edit the three language columns here. Rebuild with node scripts/website/render.cjs
-const {generate,meta,stable,beta} = require('./pages.cjs')
+const {generate,meta,stable,beta,primary} = require('./pages.cjs')
 const strings={
   "texts": `tr|说中文，回英文消息|Reply in English, speaking Chinese|Auf Chinesisch sprechen, auf Englisch antworten
 how|在 iPhone 键盘左上角点 To English 选择译文语言。翻译时按住话筒说话，原地松手会取消。|Tap To English at the top left of the iPhone keyboard to choose a language. Hold the mic while speaking. Releasing in place cancels.|Tippe oben links auf der iPhone-Tastatur auf To English und wähle die Zielsprache. Halte das Mikrofon beim Sprechen gedrückt. Lässt du los, ohne nach oben zu wischen, wird abgebrochen.
@@ -107,7 +107,7 @@ foot|动画为操作示意，示例文字已预设。|Animations illustrate the 
 |Vowrite for Mac|下载 Mac 版|Vowrite für Mac|
 |Free & open source · macOS 14+ · Apple silicon|免费开源 · macOS 14+ · Apple 芯片|Quelloffen & gratis · macOS 14+ · Apple-Chip|
 ||||
-|Beta releases on GitHub|在 GitHub 查看测试版|Betaversionen auf GitHub|
+|Beta|测试版|Betaversion|
 |Bring your own AI provider.|需自行接入 AI 服务。|Du brauchst einen eigenen KI-Anbieter.|
 |Install on your Mac|在 Mac 上安装|Installation|
 |Open the downloaded DMG.|打开下载好的 DMG 文件。|Öffne die geladene DMG-Datei.|
@@ -170,7 +170,7 @@ const picker='<div class="picker" hidden><b>Translate to</b><button class="dismi
 const tr='<section class="demo story translate-scene" id="translate"><div class="inner"><div class="copy"><small>iPhone　/　中文 → <span class="target">English</span></small><h2>'+txt.tr+'</h2><p>'+txt.how+'</p><ol class="steps">'+split('steps').map((x,n)=>'<li><b>'+(n+1)+'</b>'+x+'</li>').join('')+'</ol>'+btn+'<p class="hint">'+txt.mac+'</p></div><div class="stage">'+phone.replace('aria-hidden="true"','').replace('<div class="lang">','<button class="lang">').replace('To English ﹀</div>','To English ﹀</button>').replace('<i class="homebar">',picker+'<i class="homebar">')+'</div></div><div class="switcher"><h3>'+txt.picker+'</h3><noscript>'+langs.map((l,n)=>'<p>'+l+' · '+answers[n]+'</p>').join('')+'</noscript><div class="choices" aria-label="'+txt.picker+'">'+langs.map((l,n)=>'<button data-answer="'+answers[n]+'" data-lang="'+['en','de','ja','es'][n]+'" aria-pressed="'+(!n)+'">'+l+'</button>').join('')+'</div><p lang="zh">明天六点以后我在家。</p><strong class="answer" lang="en" aria-live="polite">'+answers[0]+'</strong><p class="hint">'+(L==="zh"?"":txt.meaning)+'</p></div><div class="numbers">'+split('stats').map((x,j)=>'<div><b>'+[18,16,31][j]+'</b>'+x+'</div>').join('')+'</div><div class="scope"><p>'+txt.scope+'</p>'+list+'</div></section>'
 
 
-const c=n=>load('copy').split('\n')[n].split('|')[[2,1,3][i]],nav=split('nav'),tools=split('tools'),url=(p,l=L)=>(l==='en'?'':l+'-')+p+'.html',link=(h,s)=>'<a href="'+h+'">'+s+'</a>',github='https://github.com/Joevonlong/Vowrite',cta='<a class="cta" href="'+(page==='download'?stable.url:url('download'))+'">'+nav[5]+' ↓</a>'
+const c=n=>load('copy').split('\n')[n].split('|')[[2,1,3][i]],nav=split('nav'),tools=split('tools'),url=(p,l=L)=>(l==='en'?'':l+'-')+p+'.html',link=(h,s)=>'<a href="'+h+'">'+s+'</a>',github='https://github.com/Joevonlong/Vowrite',cta='<a class="cta" href="'+(page==='download'?primary.url:url('download'))+'">'+nav[5]+' ↓</a>'
 const [title,description] = {index:[txt.title,txt.sub],download:[c(53),c(54)],help:[c(79),[81,83,85,88,90,93].map(c).join(' · ')],pricing:[c(68),c(69)]}[page]
 const head='<!doctype html><html lang="'+L+'"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'+meta(L,page,title,description)+'<link rel="icon" href="favicon.svg"><link rel="stylesheet" href="site.css"><script defer src="site.js"></script><body data-controls="'+txt.ctrl+'">'
 const old=load('index.html'),header='<header><a class="brand" href="'+url('index')+'"><img src="favicon.svg" alt="">Vowrite</a><nav id="site-navigation">'+['reply','translate','models'].map((a,j)=>link(url('index')+'#'+a,nav[j])).join('')+link(url('pricing'),nav[3])+link(url('help'),nav[4])+'</nav><div class="tools"><details class="locale" id="language-options"><summary aria-label="'+tools[0]+'">'+langs[[1,0,1][i]].replace(/.*/,['中文','EN','DE'][i])+' ⌄</summary><div>'+['zh','en','de'].map((l,j)=>'<a data-l="'+l+'" lang="'+l+'" href="'+url(page,l)+'">'+['中文','English','Deutsch'][j]+'</a>').join('')+'<small data-suggest="'+tools[3]+'"></small></div></details>'+old.slice(old.indexOf('<button class="theme"'),old.indexOf('</header>')).replace('Switch theme',tools[2]).replace('Menu',tools[1])+'</header>',footer='<footer>'+link(github,'GitHub')+' · '+link(url('help'),nav[4])+' · '+link(url('pricing'),nav[3])+'<p>'+txt.foot+'</p></footer>'
@@ -193,7 +193,16 @@ const tail='<div class="info"><section id="start"><h2>'+c(33)+'</h2><ol>'+[34,35
 const home=hero+scene('reply',0)+tr+scene('mail',1)+scene('formal',2)+scene('ideas',3)+scene('prompt',4)+models+tail
 const topic=n=>({62:'iphone',71:'free',75:'rates',81:'setup',88:'translate'}[n]||'topic'+n)
 const block=(n,items)=>'<section id="'+topic(n)+'"><h2>'+c(n)+'</h2>'+items.map(x=>typeof x==='number'?'<p>'+c(x)+'</p>':x).join('')+'</section>'
-const inner=page==='download'?'<h1 id="mac">'+c(53)+'</h1><p>'+c(54)+'</p><p>'+stable.label+'</p>'+cta+'<p>'+link(beta.url,c(56)+' · '+beta.label)+'</p>'+'<p>'+c(57)+'</p>'+block(58,[59,60,61])+block(62,[63,link(github,c(64))]):page==='pricing'?'<h1>'+c(68)+'</h1><p>'+c(69)+'</p><p>'+c(70)+'</p>'+block(71,[72,link('https://console.groq.com/keys',c(73))+' · '+link('https://console.groq.com/docs/rate-limits',c(74))])+block(75,[link('https://console.groq.com/docs/speech-to-text','Groq')+' · '+link('https://developers.openai.com/api/docs/pricing','OpenAI')+' · '+link('https://api-docs.deepseek.com/quick_start/pricing','DeepSeek')+' · '+link('https://ai.google.dev/gemini-api/docs/pricing','Gemini')])+block(37,[97,99]):'<h1>'+c(79)+'</h1><div class="toc">'+[81,83,85,88,90,93,96,100].map(n=>link('#'+topic(n),c(n))).join('')+'</div>'+block(81,[82])+block(83,[84])+block(85,[86,87])+block(88,[89,txt.how,'<ol>'+split('steps').map(x=>'<li>'+x+'</li>').join('')+'</ol>',txt.scope,list,link(url('index')+'#translate',nav[1])])+block(90,[92])+block(93,[94,95])+block(96,[97,98,99])+block(100,['<h3>'+c(101)+'</h3>',102,'<h3>'+c(103)+'</h3>',104,'<h3>'+c(46)+'</h3>',63,faq])
+const betaLabel=c(56)+' · '+beta.label
+const olderStable=t('较早的正式版','Earlier stable release','Ältere stabile Version')+' · '+stable.label
+const notice=stable.version==='0.2.3.0'?t(
+  ' 未经 Apple 公证，界面与官网演示不同。',
+  ' Not notarized by Apple. The interface differs from the website demo.',
+  ' Nicht von Apple notarisiert. Die Oberfläche weicht von der Website-Demo ab.'
+):''
+const versionLine=primary===beta?betaLabel:stable.label
+const alternative=primary===beta?link(stable.url,olderStable)+notice:link(beta.url,betaLabel)
+const inner=page==='download'?'<h1 id="mac">'+c(53)+'</h1><p>'+c(54)+'</p><p>'+versionLine+'</p>'+cta+'<p><small>'+alternative+'</small></p>'+'<p>'+c(57)+'</p>'+block(58,[59,60,61])+block(62,[63,link(github,c(64))]):page==='pricing'?'<h1>'+c(68)+'</h1><p>'+c(69)+'</p><p>'+c(70)+'</p>'+block(71,[72,link('https://console.groq.com/keys',c(73))+' · '+link('https://console.groq.com/docs/rate-limits',c(74))])+block(75,[link('https://console.groq.com/docs/speech-to-text','Groq')+' · '+link('https://developers.openai.com/api/docs/pricing','OpenAI')+' · '+link('https://api-docs.deepseek.com/quick_start/pricing','DeepSeek')+' · '+link('https://ai.google.dev/gemini-api/docs/pricing','Gemini')])+block(37,[97,99]):'<h1>'+c(79)+'</h1><div class="toc">'+[81,83,85,88,90,93,96,100].map(n=>link('#'+topic(n),c(n))).join('')+'</div>'+block(81,[82])+block(83,[84])+block(85,[86,87])+block(88,[89,txt.how,'<ol>'+split('steps').map(x=>'<li>'+x+'</li>').join('')+'</ol>',txt.scope,list,link(url('index')+'#translate',nav[1])])+block(90,[92])+block(93,[94,95])+block(96,[97,98,99])+block(100,['<h3>'+c(101)+'</h3>',102,'<h3>'+c(103)+'</h3>',104,'<h3>'+c(46)+'</h3>',63,faq])
 return head+header+(page==='index'?'<main id="main">'+home:'<main id="main" class="reader">'+inner+(page==='download'?'':'<div class="offer">'+cta+'</div>'))+'</main>'+footer+'</body></html>'
 }
 generate(render)

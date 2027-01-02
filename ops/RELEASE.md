@@ -122,7 +122,7 @@ git diff --stat
 git diff -- docs/download.html docs/zh-download.html docs/de-download.html
 ```
 
-Expect only the three secondary beta links and sizes to change. Keep stable as the primary download. After the approved site update, run `ops/scripts/website-check.sh --live` and check all three downloads. Revert only the sync change through a reviewed follow-up if it breaks links.
+Check all three download pages and homepage metadata. Feature the beta only when its four-part version exceeds stable. Otherwise feature stable. After the approved site update, run `ops/scripts/website-check.sh --live` and check all three downloads. Revert only the sync change through a reviewed follow-up if it breaks links.
 
 ## GitHub prerelease body for v0.3.0.0-beta.4
 

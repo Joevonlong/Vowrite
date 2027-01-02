@@ -11,7 +11,7 @@ const alternates = page => [...languages,'x-default'].map(lang =>
 function release(channel) {
   const xml = fs.readFileSync(path.join(docs,'appcast'+channel+'.xml'),'utf8')
   const item = xml.match(/<item>([\s\S]*?)<\/item>/)[1].replace(/<!\[CDATA\[[\s\S]*?\]\]>/g,'')
-  const version = item.match(/<sparkle:shortVersionString>([\d.]+(?:-beta\.\d+)?)<\//)[1]
+  const version = item.match(/<sparkle:shortVersionString>(\d+(?:\.\d+){3}(?:-beta\.\d+)?)<\//)[1]
   const enclosure = item.match(/<enclosure\s[^>]+>/)[0]
   const url = enclosure.match(/\burl="([^"]+)"/)[1]
   const bytes = Number(enclosure.match(/\blength="(\d+)"/)[1])
@@ -21,12 +21,18 @@ function release(channel) {
   return {version,url,label:`v${version} · ${(bytes/1e6).toFixed(2)} MB`}
 }
 const stable = release(''), beta = release('-beta')
+// Stable wins when both feeds describe the same four-part release.
+const stableParts = stable.version.split('.').map(Number)
+const betaParts = beta.version.split('-')[0].split('.').map(Number)
+const firstDifference = betaParts.findIndex((part,i)=>part !== stableParts[i])
+const primary = firstDifference >= 0 && betaParts[firstDifference] > stableParts[firstDifference] ? beta : stable
+
 function meta(lang,page,title,description) {
   const url = canonical(lang,page)
   const image = 'https://vowrite.com/og-image.png'
   const schema = {'@context':'https://schema.org','@type':'SoftwareApplication',name:'Vowrite',
-    operatingSystem:'macOS 14+',applicationCategory:'ProductivityApplication',softwareVersion:stable.version,
-    downloadUrl:stable.url,offers:{'@type':'Offer',price:0,priceCurrency:'USD'}}
+    operatingSystem:'macOS 14+',applicationCategory:'ProductivityApplication',softwareVersion:primary.version,
+    downloadUrl:primary.url,offers:{'@type':'Offer',price:0,priceCurrency:'USD'}}
   return `<title>Vowrite · ${title}</title><meta name="description" content="${description}">
 <link rel="canonical" href="${url}">${alternates(page)}
 <meta property="og:type" content="website"><meta property="og:url" content="${url}">
@@ -54,4 +60,4 @@ function generate(render) {
     emit(route+'.html',`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Vowrite</title><link rel="icon" href="favicon.svg"><meta property="og:image" content="https://vowrite.com/og-image.png"><link rel="canonical" href="${canonical('en',page)}"><script src="routes.js"></script><body><main>Vowrite · ${links.join(' · ')}</main></body></html>`)
   }
 }
-module.exports = {generate,meta,stable,beta}
+module.exports = {generate,meta,stable,beta,primary}

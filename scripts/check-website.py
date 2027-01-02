@@ -81,6 +81,13 @@ require(digest(registry) == baseline['registry'] and digest(config) == baseline[
         'Product source changed. Audit scripts/website/facts.json and all three languages.')
 # The legacy beta feed contains a literal --beta within an XML comment.
 stable, beta = [ET.fromstring(re.sub(r'<!--.*?-->', '', (docs/f).read_text(), flags=re.S)).find('channel/item/enclosure').attrib for f in ('appcast.xml','appcast-beta.xml')]
+def release_version(item):
+    return item['url'].split('/')[-2][1:]
+
+def parts(item):
+    return tuple(map(int, release_version(item).split('-')[0].split('.')))
+
+primary = beta if parts(beta) > parts(stable) else stable
 version = re.search(r'static let current = "([^"]+)"',(kit/'Version.swift').read_text())[1]
 plist = plistlib.loads((root/'VowriteMac/Resources/Info.plist').read_bytes())
 require(plist['CFBundleShortVersionString']==version.split('-')[0], 'Mac plist/version mismatch')
@@ -110,7 +117,11 @@ for lang in ('en','zh','de'):
     download = pages[prefix+'download.html']
     for item in (stable,beta):
         require(item['url'] in download.refs and f"{int(item['length'])/1e6:.2f} MB" in download.raw, lang+' DMG')
-    require(stable['url'] in home.raw and beta['url'] not in home.raw, lang+' structured release')
+    require(re.findall(r'<a class="cta" href="([^"]+)"', download.raw) == [primary['url']],
+            lang+' primary download')
+    schema = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', home.raw)[1])
+    require(schema['downloadUrl'] == primary['url'] and schema['softwareVersion'] == release_version(primary),
+            lang+' structured release')
     for page in (download,pages[prefix+'help.html']):
         require('Xcode' in page.raw and baseline['status'][lang] in page.raw, lang+' iPhone availability')
 require({entry[0].text for entry in ET.parse(docs/'sitemap.xml').getroot()}==canonical, 'Sitemap mismatch')
