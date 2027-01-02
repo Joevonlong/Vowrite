@@ -21,7 +21,7 @@ final class KeyRefreshTests: XCTestCase {
         notice.begin(upgrading: true, providers: [.openai, .groq])
         XCTAssertNil(notice.message(for: .deepseek))
         defaults.set("oauth", forKey: StorageKeys.authMethodPrefix + APIProvider.groq.providerID)
-        XCTAssertTrue(try XCTUnwrap(notice.message(for: .groq)).contains(interfaceText("重新填写", "re-enter")))
+        XCTAssertTrue(try XCTUnwrap(notice.message(for: .groq)).contains(interfaceText("请填写", "Please enter")))
         defaults.set("oauth", forKey: StorageKeys.authMethodOpenAI)
         XCTAssertTrue(try XCTUnwrap(notice.message(for: .openai)).contains(interfaceText("重新登录", "sign in again")))
         notice.resolve(.groq)

@@ -10,6 +10,8 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 ### Important
 
 - **Vowrite for Mac now uses Developer ID signing and Apple notarization.** When upgrading from any earlier version, re-enter your API keys or sign in again once. Allow Microphone and Accessibility access again if macOS asks. Your settings and history are preserved.
+- If you see **Update Error** on your first attempt to update from beta.3, choose **Check for Updates** again or download the update from [Releases](https://github.com/Joevonlong/Vowrite/releases).
+- If the Dock still shows the old icon, quit Vowrite, remove its icon from the Dock, then reopen Vowrite from Applications.
 - If you use Vowrite 0.2.3.0 or earlier, download and install this update manually once from the [Releases page](https://github.com/Joevonlong/Vowrite/releases).
 
 ### Added

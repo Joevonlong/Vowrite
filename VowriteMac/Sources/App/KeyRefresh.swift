@@ -32,7 +32,7 @@ struct KeyRefresh {
             return interfaceText("这次更新更换了应用签名，请重新登录 \(provider.settingsName)",
                                  "This update changed the app signature. Please sign in again to \(provider.settingsName).")
         }
-        return interfaceText("这次更新更换了应用签名，请重新填写 \(provider.settingsName) 的 API 密钥",
-                             "This update changed the app signature. Please re-enter your \(provider.settingsName) API key.")
+        return interfaceText("这次更新更换了应用签名，请填写 \(provider.settingsName) 的 API 密钥",
+                             "This update changed the app signature. Please enter your \(provider.settingsName) API key.")
     }
 }
