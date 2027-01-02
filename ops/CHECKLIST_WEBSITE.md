@@ -9,7 +9,7 @@
 
 ## Release day
 
-1. Wait for the next release and verify the actual public DMG against the appropriate Sparkle enclosure, including tag, filename and byte length. Verify Developer ID and notarization on the downloaded package before mentioning either. Do not edit the feeds manually.
+1. The beta.4 push includes the redesign and feed. Monitor the upload window per [the release runbook](RELEASE.md). For the separate download-link sync, wait for the next release and verify the actual public DMG against the appropriate Sparkle enclosure, including tag, filename and byte length. Verify Developer ID and notarization on the downloaded package before mentioning either. Do not edit the feeds manually.
 2. Check Mac recording, translation and shortcuts against that build. Check the keyboard gestures, availability text in Help and Download, and the absence of distribution claims on Home. Add only verified package-specific wording to the download template.
 3. On the website branch containing the published feed, run `ops/scripts/release.sh --sync-website` for either channel. Check the stable primary button, the beta text link and stable-only structured data in all languages. Review the generated diff. Commit it separately from the release transaction.
 4. Run the browser checks below. Obtain release approval and publish the site on the same day as the new Mac release. After deployment run `ops/scripts/website-check.sh --live` and `scripts/check-website-browser.sh --remote https://vowrite.com --live`. Check the social preview, sitemap, clean paths and both feeds.

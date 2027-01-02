@@ -29,7 +29,27 @@ for page in docs/*.html; do
     grep -q 'favicon.svg' "$page"
     grep -q 'og-image.png' "$page"
 done
-for readme in README*.md; do
-    grep -q 'docs/brand/wordmark.svg' "$readme"
-    grep -q 'docs/brand/reverse.svg' "$readme"
+# Require the complete picture set even if a file and its references vanish together.
+for panel in hero features guide translate numbers download site; do
+    sizes=("")
+    case "$panel" in
+        download|site) ;;
+        *) sizes+=("-mobile") ;;
+    esac
+    for size in "${sizes[@]}"; do
+        for theme in light dark; do
+            asset="docs/media/github/$panel$size-$theme.webp"
+            test -s "$asset" || { echo "Missing or empty: $asset" >&2; exit 1; }
+            attr=srcset
+            if [[ -z "$size" && "$theme" == light && "$panel" != guide ]]; then
+                attr=src
+            fi
+            for readme in README.md README_CN.md README_DE.md; do
+                grep -Fq " $attr=\"$asset\"" "$readme" || {
+                    echo "$readme: missing $attr for $asset" >&2
+                    exit 1
+                }
+            done
+        done
+    done
 done

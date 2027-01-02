@@ -53,7 +53,7 @@
 
 Apple 芯片，macOS 14+。在 [Releases](https://github.com/Joevonlong/Vowrite/releases) 选择标有 **Pre-release** 的测试版 v0.3.0.0-beta.4，别选 **Latest**。打开 DMG，将 Vowrite 拖入“应用程序”。Vowrite 已用 Developer ID 签名并通过 Apple 公证。从“应用程序”打开即可。
 
-**所有旧版（含 v0.3.0.0-beta.3）**因签名更换，升级后须重填 API 密钥或重新登录，按提示再授权麦克风和辅助功能。仅 v0.2.3.0 及更早版本因 Sparkle 换钥须手动下载一次。
+从**所有旧版**（含 v0.3.0.0-beta.3）升级时，因签名更换，须重填 API 密钥或重新登录，按提示再授权麦克风和辅助功能。仅 v0.2.3.0 及更早版本因 Sparkle 换钥须手动下载一次。
 
 从 beta.3 首次更新时若提示“更新错误”，再点一次“检查更新”，或从 Releases 下载。若程序坞仍显示旧图标，退出 Vowrite，从程序坞移除图标，再从“应用程序”重新打开。
 

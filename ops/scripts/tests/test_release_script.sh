@@ -42,6 +42,31 @@ trap - ERR
 VOWRITE_RELEASE_TEST_MODE=1 VOWRITE_RELEASE_PROJECT_ROOT="$fixture" source "$RELEASE_SCRIPT"
 [[ -z "$(trap -p ERR)" ]] || fail "test-mode source installed an ERR trap"
 
+for feed in appcast-beta.xml appcast.xml; do
+    { appcast_header "$SOURCE_ROOT/docs/$feed"; echo '</channel></rss>'; } > "$fixture/header.xml"
+    python3 -c 'import sys, xml.etree.ElementTree as ET
+channel = ET.parse(sys.argv[1]).find("channel")
+assert channel.findtext("title") and channel.find("item") is None' "$fixture/header.xml" \
+        || fail "invalid or stale header for $feed"
+done
+
+[[ "$(next_build 13 0.3.0.0-beta.4)" == 17 ]] || fail "beta.4 must outrank local candidates"
+[[ "$(next_build 16 0.3.0.0-beta.4)" == 17 ]] || fail "candidate boundary"
+[[ "$(next_build 19 0.3.0.0-beta.4)" == 20 ]] || fail "never lower a newer build"
+[[ "$(next_build 13 0.3.0.0)" == 14 ]] || fail "stable increment changed"
+[[ "$(next_build 17 0.3.0.0-beta.5)" == 18 ]] || fail "next beta increment changed"
+[[ "$(beta_notes 0.3.0.0-beta.5 short)" == short ]] || fail "other beta notes changed"
+notes=$(PROJECT_ROOT="$SOURCE_ROOT" beta_notes 0.3.0.0-beta.4 short)
+for term in 'API keys' 'Check for Updates' Dock '0.2.3.0'; do
+    [[ "$notes" == *"$term"* ]] || fail "missing upgrade advice: $term"
+done
+[[ "$notes" != *'<!--'* ]] || fail "notes include operator instructions"
+mkdir -p "$fixture/ops"
+echo '<!-- beta.4 notes begin -->' > "$fixture/ops/RELEASE.md"
+if PROJECT_ROOT="$fixture" beta_notes 0.3.0.0-beta.4 short; then
+    fail "accepted unterminated beta notes"
+fi
+
 [[ "$(last_stable_tag "$fixture")" == "v0.2.2.0" ]] \
     || fail "stable preflight selected a beta tag"
 [[ -z "$(git -C "$fixture" log --format=%H v0.2.3.0-beta.1..HEAD)" ]] \

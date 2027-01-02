@@ -60,6 +60,34 @@ last_stable_tag() {
         | head -n 1 || true
 }
 
+# Local candidates occupied builds through 16 before the public beta.4.
+next_build() {
+    local next=$(($1 + 1))
+    if [[ "$2" == 0.3.0.0-beta.4 && "$next" -lt 17 ]]; then
+        next=17
+    fi
+    echo "$next"
+}
+
+# Keep the short title separate from the Markdown body pinned for GitHub.
+beta_notes() {
+    if [[ "$1" != 0.3.0.0-beta.4 ]]; then
+        printf '%s' "$2"
+        return
+    fi
+    awk '
+        /^<!-- beta[.]4 notes begin -->$/ { inside=1; next }
+        /^<!-- beta[.]4 notes end -->$/ { if (inside && lines) complete=1; exit }
+        inside { print; if (NF) lines++ }
+        END { if (!complete) exit 1 }
+    ' "$PROJECT_ROOT/ops/RELEASE.md"
+}
+
+# The legacy beta header contains "--beta" inside a comment, invalid in XML.
+appcast_header() {
+    sed -n '1,/-->/ { s/release[.]sh --beta/release.sh in beta mode/; p; }' "$1"
+}
+
 # Every tracked release metadata file that may be changed before the release
 # commit. The built bundle plist is tracked and is overwritten in Step 5, so
 # it must be restored with the source plist on any failed transaction.
@@ -120,6 +148,7 @@ fi
 # --- Args ---
 VERSION="${1:?Usage: release.sh [--beta] <version> <description> (e.g. v0.1.6.0 \"Bug fixes and improvements\")}"
 DESCRIPTION="${2:-Release $VERSION}"
+GH_NOTES="$DESCRIPTION"
 VERSION_NUM="${VERSION#v}" # Strip 'v' prefix
 
 # --- Detect beta from version string ---
@@ -167,7 +196,7 @@ if [ -n "$(git -C "$PROJECT_ROOT" status --porcelain)" ]; then
     exit 1
 fi
 
-for REQUIRED_COMMAND in jq shasum; do
+for REQUIRED_COMMAND in jq shasum xmllint; do
     if ! command -v "$REQUIRED_COMMAND" >/dev/null 2>&1; then
         echo "❌ $REQUIRED_COMMAND is required to create the pinned release intent."
         exit 1
@@ -219,6 +248,7 @@ echo ""
 echo "▶ Preflight: commits since last release tag..."
 
 if $IS_BETA; then
+    GH_NOTES=$(beta_notes "$VERSION_NUM" "$DESCRIPTION") || { echo "Missing beta release notes" >&2; exit 1; }
     LAST_TAG=$(git -C "$PROJECT_ROOT" describe --tags --abbrev=0 --match='v[0-9]*' 2>/dev/null || echo "")
 else
     LAST_TAG=$(last_stable_tag)
@@ -363,7 +393,7 @@ echo "▶ Step 2: Updating version to $VERSION_NUM..."
 
 # Auto-increment CFBundleVersion (build number) — Sparkle uses this for version comparison
 CURRENT_BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$INFO_PLIST")
-NEW_BUILD=$((CURRENT_BUILD + 1))
+NEW_BUILD=$(next_build "$CURRENT_BUILD" "$VERSION_NUM")
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $NEW_BUILD" "$INFO_PLIST"
 echo "  ✓ Info.plist updated (CFBundleVersion: $CURRENT_BUILD → $NEW_BUILD)"
 
@@ -503,7 +533,7 @@ fi
 
 # Build new appcast: keep header up to -->, replace items with latest only
 TEMP_APPCAST="/tmp/vowrite-appcast-$$"
-sed -n '1,/-->/p' "$TARGET_APPCAST" > "$TEMP_APPCAST"
+appcast_header "$TARGET_APPCAST" > "$TEMP_APPCAST"
 cat >> "$TEMP_APPCAST" << APPCAST_EOF
     <item>
       <title>Vowrite $VERSION_NUM</title>
@@ -522,6 +552,7 @@ cat >> "$TEMP_APPCAST" << APPCAST_EOF
   </channel>
 </rss>
 APPCAST_EOF
+xmllint --noout "$TEMP_APPCAST"
 mv "$TEMP_APPCAST" "$TARGET_APPCAST"
 echo "  ✓ Appcast updated: $TARGET_APPCAST"
 echo "  ✓ Download URL: $DOWNLOAD_URL"
@@ -580,7 +611,6 @@ COMMON_DIR="$(cd "$COMMON_RAW" && pwd -P)"
 RELEASE_STATE_DIR="$COMMON_DIR/vowrite-release"
 mkdir -p "$RELEASE_STATE_DIR"
 
-GH_NOTES="$DESCRIPTION"
 if [ -f "$CHANGELOG" ] && ! $IS_BETA; then
     CHANGELOG_NOTES=$(sed -n "/## \[$VERSION_NUM\]/,/## \[/p" "$CHANGELOG" | sed '1d;$d')
     if [ -n "$CHANGELOG_NOTES" ]; then
@@ -632,7 +662,7 @@ echo "  Next steps:"
 echo "  1. Review:  git log --oneline -3 main"
 echo "  2. Test:    open $DMG_PATH"
 echo "  3. Publish: scripts/publish-release.sh --tag $VERSION"
-echo "  4. Verify:  curl -s https://vowrite.com/appcast.xml | head -5"
+echo "  4. Verify:  curl -fsSL https://vowrite.com/$(basename "$TARGET_APPCAST")"
 echo ""
 echo "  5. After verifying the public DMG, sync the website task branch with the published feed:"
 echo "     ops/scripts/release.sh --sync-website (see ops/CHECKLIST_WEBSITE.md)"

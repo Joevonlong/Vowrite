@@ -16,7 +16,9 @@ iPhone 应用和键盘用 App Group 共享数据，用 Keychain Access Group 共
 
 ## macOS 权限与发布包
 
-当前公开的 v0.2.3.0 和 v0.3.0.0-beta.3 使用自签名证书，未经 Apple 公证。请核对[下载来源和首次打开步骤](README_CN.md)。Sparkle 的更新签名与 Apple 公证是两项独立检查。
+从 v0.3.0.0-beta.4 起，Mac 发布包使用 Developer ID 签名并通过 Apple 公证。请从[官方发布页](https://github.com/Joevonlong/Vowrite/releases)下载，打开 DMG，将 Vowrite 拖入“应用程序”，再从那里打开。Sparkle 的更新签名与 Apple 公证是两项独立检查。
+
+v0.2.3.0、v0.3.0.0-beta.3 等旧版使用自签名证书，未经公证。建议优先下载已公证的版本。确需使用旧版时，先按上面的步骤尝试打开。若 macOS 仅提示无法验证开发者或无法检查恶意软件，请先确认来源可信且文件未经篡改，再打开“系统设置”→“隐私与安全性”，向下滚动，点按 Vowrite 旁的“仍要打开”，再次确认“打开”。若系统提示文件已损坏或会损害电脑，请停止安装。详见 [Apple 的安全说明](https://support.apple.com/zh-cn/102445)。
 
 `VowriteMac/Resources/Vowrite.entitlements` 关闭了 App Sandbox。应用可在系统和用户授权范围内访问文件。只运行可信构建。麦克风用于录音，辅助功能用于向目标应用模拟 Cmd+V。直接通过辅助功能写入文本的兼容性因应用而异。
 

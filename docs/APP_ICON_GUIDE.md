@@ -9,8 +9,8 @@ the dot, change the stroke width or stretch either layer.
 The [letter outlines](../brand/letters.svg) retain the original “owrite”
 spacing and replace the old i accent with a round dot. In the wordmark,
 C2 supplies the initial V. Use [ink](brand/wordmark.svg) on light backgrounds
-and [white](brand/reverse.svg) on dark ones. These two files also serve the
-three READMEs. For an isolated transparent symbol use [ink](brand/mark.svg)
+and [white](brand/reverse.svg) on dark ones. The three READMEs use light and dark
+WebP artwork in [media/github/](media/github/), including mobile variants. For an isolated transparent symbol use [ink](brand/mark.svg)
 or [white](brand/mark-reverse.svg).
 
 Verify existing assets with `scripts/check-brand.sh` from the root. Compare [the manifest](../brand/assets.sha256) before regenerating. Capture demos with the English interface and check the idle menu bar separately from recording status symbols.
