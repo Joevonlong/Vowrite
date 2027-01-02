@@ -7,24 +7,24 @@
     <language>en</language>
     <!--
       To add a new beta release:
-      1. Build the DMG with release.sh --beta
+      1. Build the DMG with release.sh in beta mode
       2. Sign it: generate_appcast /path/to/releases/
          OR manually: sign_update Vowrite-vX.Y.Z.W-beta.N.dmg
       3. Add a new <item> block below with the edSignature and length
       4. Push to GitHub Pages (docs/)
     -->
     <item>
-      <title>Vowrite 0.3.0.0-beta.3</title>
-      <description><![CDATA[<p>New default hotkeys (Control-Shift-Space to dictate, Control-Option-Shift-Space to translate), built-in Voice Bar effects, and accessibility-aware text delivery</p>]]></description>
-      <pubDate>Thu, 22 Oct 2026 15:27:39 +0200</pubDate>
-      <sparkle:version>13</sparkle:version>
-      <sparkle:shortVersionString>0.3.0.0-beta.3</sparkle:shortVersionString>
+      <title>Vowrite 0.3.0.0-beta.4</title>
+      <description><![CDATA[<p>Writing levels and searchable history. Re-enter your API keys after updating</p>]]></description>
+      <pubDate>Sat, 02 Jan 2027 12:30:00 +0100</pubDate>
+      <sparkle:version>17</sparkle:version>
+      <sparkle:shortVersionString>0.3.0.0-beta.4</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <enclosure
-        url="https://github.com/Joevonlong/Vowrite/releases/download/v0.3.0.0-beta.3/Vowrite-v0.3.0.0-beta.3.dmg"
+        url="https://github.com/Joevonlong/Vowrite/releases/download/v0.3.0.0-beta.4/Vowrite-v0.3.0.0-beta.4.dmg"
         type="application/octet-stream"
-        sparkle:edSignature="w3rP9mq5Gb1B9V5lZMZJiChVdNTwJdX6oT02BwVEo37acm4gF2dGP2FFUPuxhavs+yV5QzMgs3CD7S/M7roRCw=="
-        length="3874626"
+        sparkle:edSignature="p/Dv+IQmk2vt3RMWvVnR8lMeQc7uXOaEZXcEJyjK2MPy6uD8Suxxfx2HDJNAIsXKV1RFFdhsQ//AJNhlDCrRCg=="
+        length="4003153"
       />
     </item>
   </channel>
