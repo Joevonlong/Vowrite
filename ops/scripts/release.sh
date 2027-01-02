@@ -95,7 +95,12 @@ fi
 # invoke the trap). The EdDSA hard-gate added below (Step 8) aborts via
 # explicit `exit 1`, so it calls rollback_mutated_files directly before each
 # exit rather than relying solely on this trap.
-trap rollback_mutated_files ERR
+abort_release() {
+    trap - ERR
+    trap '' INT TERM
+    rollback_mutated_files
+    exit "$1"
+}
 
 # --- Parse --beta flag ---
 IS_BETA=false
@@ -284,6 +289,13 @@ else
     [[ $REPLY =~ ^[Yy]$ ]] || { echo "  Release deferred. No changes made."; exit 0; }
 fi
 
+"$PROJECT_ROOT/ops/scripts/sign-mac.sh" --preflight
+
+# Only restore metadata during the transaction, never during dirty-tree checks.
+trap rollback_mutated_files ERR
+trap 'abort_release 130' INT
+trap 'abort_release 143' TERM
+
 # --- Step 1: Update CHANGELOG.md ---
 echo ""
 echo "▶ Step 1: Updating CHANGELOG.md..."
@@ -390,54 +402,14 @@ if [ -d "$SPARKLE_FW" ]; then
         "$APP_BUNDLE/Contents/MacOS/Vowrite" 2>/dev/null || true
     echo "  ✓ Sparkle.framework embedded"
 else
-    echo "  ⚠️  Sparkle.framework not found — release may crash on launch!"
+    echo "Missing Sparkle.framework" >&2; rollback_mutated_files; exit 1
 fi
 
-# --- Step 6: Code sign (with entitlements) ---
-echo ""
-
-# F-024: Use stable self-signed cert for persistent permissions
-SIGN_KEYCHAIN="$HOME/Library/Keychains/vowrite-signing.keychain-db"
-if [ -f "$SIGN_KEYCHAIN" ]; then
-    security unlock-keychain -p "${VOWRITE_KEYCHAIN_PASSWORD:-}" "$SIGN_KEYCHAIN" 2>/dev/null
-    SIGN_IDENTITY="Vowrite Developer"
-    KEYCHAIN_FLAG="--keychain ${SIGN_KEYCHAIN}"
-    echo "🔏 Step 6: Code signing (self-signed certificate)..."
-else
-    SIGN_IDENTITY="-"
-    KEYCHAIN_FLAG=""
-    echo "🔏 Step 6: Code signing (ad-hoc — permissions may reset on update)..."
-    echo "   💡 Tip: Set up self-signed cert to keep permissions across updates."
-    echo "   See ops/SIGNING.md for instructions."
-fi
-codesign --force --deep --sign "${SIGN_IDENTITY}" ${KEYCHAIN_FLAG} --entitlements "$ENTITLEMENTS" "$APP_BUNDLE"
-codesign --verify "$APP_BUNDLE"
-echo "  ✓ Code signed and verified"
-
-# --- Step 7: Create DMG ---
-echo ""
-echo "▶ Step 7: Creating DMG..."
-mkdir -p "$DMG_OUTPUT_DIR"
+# --- Steps 6–7: sign, notarize and verify the app and disk image ---
 DMG_PATH="$DMG_OUTPUT_DIR/Vowrite-${VERSION}.dmg"
+"$PROJECT_ROOT/ops/scripts/sign-mac.sh" "$APP_BUNDLE" "$DMG_PATH"
 
-DMG_STAGING="/tmp/vowrite-dmg-$$"
-rm -rf "$DMG_STAGING"
-mkdir -p "$DMG_STAGING"
-cp -R "$APP_BUNDLE" "$DMG_STAGING/Vowrite.app"
-# Re-sign the copy with entitlements (ensures DMG copy is properly signed)
-codesign --force --deep --sign "${SIGN_IDENTITY}" ${KEYCHAIN_FLAG} --entitlements "$ENTITLEMENTS" "$DMG_STAGING/Vowrite.app"
-ln -s /Applications "$DMG_STAGING/Applications"
-# Include install script for easy updates (quit → replace → relaunch)
-if [ -f "$PROJECT_ROOT/scripts/install.sh" ]; then
-    cp "$PROJECT_ROOT/scripts/install.sh" "$DMG_STAGING/Install Vowrite.command"
-    chmod +x "$DMG_STAGING/Install Vowrite.command"
-fi
-
-hdiutil create -volname "Vowrite $VERSION" -srcfolder "$DMG_STAGING" -ov -format UDZO "$DMG_PATH"
-rm -rf "$DMG_STAGING"
-echo "  ✓ DMG created: $DMG_PATH"
-
-# --- Step 8: EdDSA sign DMG + update appcast ---
+# --- Step 8: EdDSA sign final DMG + update appcast ---
 # Hard gate: a DMG shipped without a valid EdDSA signature is a tag that every
 # Sparkle client will refuse to auto-update to. Any failure here must ABORT
 # before Step 9 (commit/tag) or Step 10 (publication intent), for both stable and
@@ -575,7 +547,7 @@ done
 # Files are committed — the pre-build mutations are no longer "in flight",
 # so a later failure (duplicate-tag race or intent creation) should not trigger
 # rollback_mutated_files.
-trap - ERR
+trap - ERR INT TERM
 
 if ! git tag -a "$VERSION" -m "$VERSION — $DESCRIPTION" 2>/dev/null; then
     echo "  ❌ Tag $VERSION already exists."
@@ -635,7 +607,7 @@ echo "▶ Step 10: Release publication intent prepared"
 echo "  ✓ Commit: $RELEASE_COMMIT"
 echo "  ✓ Tag:    $VERSION"
 echo "  ✓ Asset:  $DMG_RELATIVE"
-echo "  No network mutation has occurred. The publication wrapper performs the"
+echo "  Apple notarization complete. No GitHub publication yet. The publication wrapper performs the"
 echo "  atomic main+tag push and creates or resumes the GitHub Release."
 
 # --- Step 11: Summary ---

@@ -77,7 +77,7 @@ cd VowriteMac && swift build
 
 ### Project Tracking and CI
 
-Track release progress in GitHub Projects. CI runs on GitHub Actions; continue to run the full local test suite as before, and do not skip it because CI passes.
+Run the project checks in the approved test environments. Keep evidence for the release candidate.
 
 ---
 
@@ -128,29 +128,19 @@ ops/scripts/release.sh <version>
 # e.g.: ops/scripts/release.sh v0.1.5.0
 ```
 
-The script automatically performs:
-1. `swift build -c release` optimized compilation
-2. Copy binary to Vowrite.app
-3. Code signing (signs + notarizes with Developer ID if available, otherwise ad-hoc)
-4. Package DMG
-5. Generate Changelog
-6. Git commit + tag
+The script checks Developer ID and notarization access before changing release metadata.
+It builds the app, signs nested code with hardened runtime, notarizes and staples the app,
+then signs, notarizes and staples the DMG. Verification precedes Sparkle signing, feed
+generation, commit, tag and publication intent. See [SIGNING.md](SIGNING.md) for rehearsals.
 
 ---
 
 ## Phase 5: Release
 
-### Current Phase: GitHub Release
-1. `ops/scripts/release.sh` completes packaging
-2. Create Release on GitHub with DMG attached
-3. Update RELEASE_NOTES.md
-
-### Future Phase: Signing + Notarization
-1. Register as Apple Developer ($99/year)
-2. Sign with Developer ID
-3. `xcrun notarytool submit` for notarization
-4. `xcrun stapler staple` to staple the notarization ticket
-5. Package DMG for distribution
+### GitHub Release
+1. Follow [RELEASE.md](RELEASE.md) for stable and beta preparation. Both upload to Apple.
+2. Complete artifact and migration checks in [CHECKLIST_RELEASE.md](CHECKLIST_RELEASE.md).
+3. After approval, use the publication wrapper with the pinned tag and unmodified DMG.
 
 ### Distribution Channels
 - [ ] GitHub Releases (primary)
@@ -164,7 +154,7 @@ The script automatically performs:
 ### Notifications
 - Update website download link and version number
 - Update version information in README.md
-- (Future) Push automatic updates via Sparkle
+- Verify the Sparkle feed and signed download
 
 ### Monitoring
 - Check GitHub Issues

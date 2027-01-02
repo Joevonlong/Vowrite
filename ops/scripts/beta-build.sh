@@ -14,13 +14,19 @@ set -e
 PROJECT_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 MAC_DIR="$PROJECT_ROOT/VowriteMac"
 APP_BUNDLE="$MAC_DIR/Vowrite.app"
-ENTITLEMENTS="$MAC_DIR/Resources/Vowrite.entitlements"
 DMG_OUTPUT_DIR="$PROJECT_ROOT/releases"
 DMG_PATH="$DMG_OUTPUT_DIR/Vowrite-dev.dmg"
 
 echo "═══════════════════════════════════════"
 echo "  Vowrite Beta Build (dev DMG)"
 echo "═══════════════════════════════════════"
+
+case "$#:${1:-}" in
+    0:) ;;
+    1:--local-self-signed) DMG_PATH="$DMG_OUTPUT_DIR/Vowrite-local-only.dmg" ;;
+    *) echo "Usage: $0 [--local-self-signed]" >&2; exit 2 ;;
+esac
+"$PROJECT_ROOT/ops/scripts/sign-mac.sh" "$@" --preflight
 
 # --- Step 1: Release build ---
 echo ""
@@ -59,62 +65,9 @@ if [ -d "$SPARKLE_SRC" ]; then
         "$APP_BUNDLE/Contents/MacOS/Vowrite" 2>/dev/null || true
     echo "  ✓ Sparkle.framework embedded"
 else
-    echo "  ⚠️  Sparkle.framework not found at $SPARKLE_SRC — skipping"
+    echo "Missing Sparkle.framework" >&2; exit 1
 fi
 
-# --- Step 4: Code sign ---
-echo ""
-echo "▶ Step 4: Code signing..."
-
-SIGN_ID="Vowrite Developer"
-SIGN_KEYCHAIN="$HOME/Library/Keychains/vowrite-signing.keychain-db"
-
-if [ -f "$SIGN_KEYCHAIN" ]; then
-    security unlock-keychain -p "${VOWRITE_KEYCHAIN_PASSWORD:-}" "$SIGN_KEYCHAIN" 2>/dev/null
-    codesign --force --deep --sign "$SIGN_ID" \
-        --keychain "$SIGN_KEYCHAIN" \
-        --entitlements "$ENTITLEMENTS" "$APP_BUNDLE"
-    echo "  ✓ Signed with self-signed certificate: $SIGN_ID"
-else
-    echo "  ⚠️  Signing keychain not found. Using adhoc signing."
-    codesign --force --deep --sign "-" --entitlements "$ENTITLEMENTS" "$APP_BUNDLE"
-fi
-
-# --- Step 5: Create DMG ---
-echo ""
-echo "▶ Step 5: Creating DMG..."
-mkdir -p "$DMG_OUTPUT_DIR"
-
-DMG_STAGING="/tmp/vowrite-beta-dmg-$$"
-rm -rf "$DMG_STAGING"
-mkdir -p "$DMG_STAGING"
-cp -R "$APP_BUNDLE" "$DMG_STAGING/Vowrite.app"
-# Re-sign the copy
-if [ -f "$SIGN_KEYCHAIN" ]; then
-    codesign --force --deep --sign "$SIGN_ID" \
-        --keychain "$SIGN_KEYCHAIN" \
-        --entitlements "$ENTITLEMENTS" "$DMG_STAGING/Vowrite.app"
-else
-    codesign --force --deep --sign "-" --entitlements "$ENTITLEMENTS" "$DMG_STAGING/Vowrite.app"
-fi
-ln -s /Applications "$DMG_STAGING/Applications"
-# Include install script if available
-if [ -f "$PROJECT_ROOT/scripts/install.sh" ]; then
-    cp "$PROJECT_ROOT/scripts/install.sh" "$DMG_STAGING/Install Vowrite.command"
-    chmod +x "$DMG_STAGING/Install Vowrite.command"
-fi
-
-hdiutil create -volname "Vowrite Dev" -srcfolder "$DMG_STAGING" -ov -format UDZO "$DMG_PATH"
-rm -rf "$DMG_STAGING"
-
-echo ""
-echo "═══════════════════════════════════════"
-echo "  ✅ Beta build complete!"
-echo "═══════════════════════════════════════"
-echo ""
-echo "  DMG:  $DMG_PATH"
-echo "  Size: $(du -h "$DMG_PATH" | cut -f1)"
-echo ""
-echo "  Copy to another device for testing:"
-echo "  airdrop / scp / shared folder"
-echo ""
+# --- Steps 4–5: sign and package a private copy ---
+"$PROJECT_ROOT/ops/scripts/sign-mac.sh" "$@" "$APP_BUNDLE" "$DMG_PATH"
+echo "Beta build complete: $DMG_PATH"

@@ -31,14 +31,16 @@ Version: __________ Date: __________
 
 - [ ] `ops/scripts/release.sh` executed successfully
 - [ ] DMG file mounts and drag-to-install works correctly
+- [ ] On a quarantined download, check whether Gatekeeper blocks the unsigned `Install Vowrite.command`. If dragging the notarized app into Applications works for installs and upgrades, decide whether to keep the helper.
 - [ ] First launch after installation works properly
 - [ ] Permission request flow works correctly after installation
 
-## Signing & Notarization (When Developer ID Is Available)
+## Signing & Notarization (stable and beta)
 
-- [ ] Code signature is valid (`codesign --verify`)
-- [ ] Notarization passed (`xcrun notarytool`)
-- [ ] Stapling complete (`xcrun stapler staple`)
+- [ ] Before preparation, confirm Apple upload approval, Developer ID Application for 68PX2R726L and the vowrite-notary profile (see SIGNING.md)
+- [ ] Both submissions accepted. App inside mounted DMG and final DMG pass strict codesign verification, stapler validate and Gatekeeper assessment
+- [ ] Verify EdDSA signature, enclosure length and pinned SHA-256 against the unchanged stapled DMG
+- [ ] Test upgrade from previous channel build, microphone, shortcuts, paste, Keychain access and Sparkle. Document any permission prompts
 - [ ] Users can double-click to open after download (no "unidentified developer" warning)
 
 ## Language Check

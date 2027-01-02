@@ -1,105 +1,85 @@
-# Code Signing Setup
+# Signing and notarizing Vowrite for macOS
 
-## Problem
+## Operator setup
 
-Without a consistent signing identity, macOS resets permissions (microphone, accessibility) every time you install a new Vowrite build. This is because macOS TCC (Transparency, Consent, and Control) ties permission grants to the app's code signing identity.
+Joe installs one valid **Developer ID Application** identity with its private key for team
+`68PX2R726L` on the release Mac. Joe stores notarization credentials interactively using
+`xcrun notarytool store-credentials vowrite-notary` in Keychain. Keep the existing Sparkle
+EdDSA key and `SUPublicEDKey` unchanged. Never put secrets into command arguments or logs.
 
-## Solution: Self-Signed Certificate (one-time setup)
+Release, release beta and dev DMG builds stop if identity selection is ambiguous or
+`notarytool history` cannot authenticate. Check the Keychain profile, certificate validity
+and connectivity. The distribution scripts do not unlock Keychain or fall back to ad hoc
+signing. The separate debug launcher `VowriteMac/build.sh` still uses its legacy local policy.
 
-A dedicated signing keychain with a "Vowrite Developer" certificate gives every build the same identity, so permissions persist across updates.
+## Verify without publishing
 
-### Current Setup (F-024)
-
-The signing infrastructure uses a dedicated keychain at `~/Library/Keychains/vowrite-signing.keychain-db` with a self-signed "Vowrite Developer" certificate. Both `build.sh` and `release.sh` automatically use this keychain.
-
-### How It Works
-
-| Signing Method | Permissions Persist? | First Launch | Cost |
-|---|---|---|---|
-| Ad-hoc (`-`) | ❌ Reset each build | Right-click → Open | Free |
-| **Self-signed (`Vowrite Developer`)** | **✅ Persist** | **Right-click → Open (first time only)** | **Free** |
-| Apple Developer ID + Notarization | ✅ Persist | Double-click (no warning) | $99/year |
-
-### Setup Steps (one-time, on build machine)
-
-The keychain password is read from `VOWRITE_KEYCHAIN_PASSWORD`. Keep the real value out of the
-repository: store it in your login keychain and export it from your shell profile, for example
-`export VOWRITE_KEYCHAIN_PASSWORD="$(security find-generic-password -s vowrite-signing-keychain -a "$USER" -w)"`.
-
-Back up both the signing keychain and the Sparkle EdDSA private key (`generate_keys -x <file>`) to a
-password manager. If either is lost, existing installs cannot verify the next update and users must
-download it manually once.
-
-If the signing keychain doesn't exist yet, run these commands:
+Use an assembled release app from a trusted build, with its resources and Sparkle 2.9
+already embedded. Run from the repository root. None of these commands bumps a version,
+tags, generates a feed or publishes a release.
 
 ```bash
-# 1. Generate key + cert
-openssl req -x509 -newkey rsa:2048 \
-    -keyout /tmp/vw.key -out /tmp/vw.crt \
-    -days 3650 -nodes \
-    -subj "/CN=Vowrite Developer" \
-    -addext "keyUsage=critical,digitalSignature" \
-    -addext "extendedKeyUsage=codeSigning"
+# Offline layout check and plan. No signing or Apple requests.
+ops/scripts/sign-mac.sh --dry-run VowriteMac/Vowrite.app releases/Vowrite-check.dmg
 
-# 2. Create p12 (use -legacy for OpenSSL 3.x)
-openssl pkcs12 -export -out /tmp/vw.p12 \
-    -inkey /tmp/vw.key -in /tmp/vw.crt \
-    -passout pass:vw -name "Vowrite Developer" -legacy
+# Online after approval. Uploads a ZIP and a DMG to Apple and writes a verified DMG.
+ops/scripts/sign-mac.sh VowriteMac/Vowrite.app releases/Vowrite-check.dmg
 
-# 3. Create dedicated signing keychain
-security create-keychain -p "${VOWRITE_KEYCHAIN_PASSWORD:-}" ~/Library/Keychains/vowrite-signing.keychain-db
-
-# 4. Add to keychain search list
-EXISTING=$(security list-keychains -d user | tr -d '"' | tr '\n' ' ')
-security list-keychains -d user -s $EXISTING ~/Library/Keychains/vowrite-signing.keychain-db
-
-# 5. Unlock + disable auto-lock
-security unlock-keychain -p "${VOWRITE_KEYCHAIN_PASSWORD:-}" ~/Library/Keychains/vowrite-signing.keychain-db
-security set-keychain-settings ~/Library/Keychains/vowrite-signing.keychain-db
-
-# 6. Import identity
-security import /tmp/vw.p12 -k ~/Library/Keychains/vowrite-signing.keychain-db \
-    -P "vw" -T /usr/bin/codesign -T /usr/bin/security
-
-# 7. Set partition list for codesign access
-security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${VOWRITE_KEYCHAIN_PASSWORD:-}" \
-    ~/Library/Keychains/vowrite-signing.keychain-db
-
-# 8. Clean up temp files
-rm -f /tmp/vw.key /tmp/vw.crt /tmp/vw.p12
+# Explicit local-only build with an already accessible Vowrite Developer identity.
+ops/scripts/beta-build.sh --local-self-signed
 ```
 
-### Verify
+With a DMG argument the signer works on a private copy. Without one it signs and staples
+the input app in place, so use a disposable copy. The local-only option on the signer or
+beta builder omits secure timestamps, notarization and Gatekeeper assessment. Never ship
+`Vowrite-local-only.dmg`. Release preparation has no self-signed override.
 
-```bash
-# Should show "Vowrite Developer" as authority:
-codesign --force --sign "Vowrite Developer" \
-    --keychain ~/Library/Keychains/vowrite-signing.keychain-db \
-    /tmp/test_binary
-codesign -dvv /tmp/test_binary 2>&1 | grep Authority
-# → Authority=Vowrite Developer
-```
+Follow [Sparkle's manual re-signing order](https://sparkle-project.org/documentation/sandboxing/#code-signing).
+Only Downloader preserves its embedded entitlements. Only the main executable receives
+audio input for hardened runtime. Distribution builds run outside App Sandbox with library validation
+enabled. Sign nested code before containers, including the framework before Vowrite.
 
-### How build.sh / release.sh Use It
+Local self-signed builds lack an Apple Team ID. Only the explicit local option creates a
+temporary entitlement file with the [library validation exception](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation)
+so dyld can load Sparkle. Never add that exception to the release entitlements.
 
-Both scripts automatically:
-1. Check for `~/Library/Keychains/vowrite-signing.keychain-db`
-2. Unlock the keychain
-3. Sign with `--sign "Vowrite Developer" --keychain <path>`
-4. Fall back to ad-hoc (`-`) if keychain not found
+[Apple's notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+allows nested tickets. We submit twice so the app **inside** the image already carries its
+own ticket. Each submission must return Accepted. Verify strict signatures, tickets and
+Gatekeeper for both artifacts. A 30-minute wait timeout does not cancel processing.
+Use `xcrun notarytool history --keychain-profile vowrite-notary` to locate a missing ID
+and `xcrun notarytool log ID --keychain-profile vowrite-notary` if diagnostics were unavailable.
+Do not reuse a previous output after failure. Restart from the original assembled app.
 
-### User Impact
+## First update from self-signed builds
 
-- **First install:** Users need to right-click → Open (Gatekeeper warning for unnotarized app)
-- **Updates:** Permissions (microphone, accessibility) persist — no re-authorization needed
-- **No action required from users** regarding certificates
+- [Sparkle key rotation](https://sparkle-project.org/documentation/#rotating-signing-keys)
+  and the pinned [2.9 validator](https://github.com/sparkle-project/Sparkle/blob/2.9.0/Sparkle/SUUpdateValidator.m)
+  support a change of signing identity for an app update when the final archive verifies
+  against the installed EdDSA key and the new app signature is valid. Keep the bundle ID,
+  increment the build and sign the final stapled DMG with the existing key. Test the actual
+  old client before rollout. Offer a manual install of the verified DMG if needed.
+- Switching from our self-signed certificate to Developer ID changes the designated
+  requirement. Users may need to grant permissions again after updating. Actual prompts
+  remain unverified on this migration. Recheck Microphone and Accessibility
+  in System Settings → Privacy & Security. Reauthorize the installed app if asked, replace
+  a stale Accessibility entry if needed and relaunch. Without Accessibility, automatic paste
+  stops before modifying the clipboard. Do not reset all privacy permissions.
+- [Keychain access controls](https://developer.apple.com/documentation/security/access-control-lists)
+  may prompt again or deny access to saved provider credentials. Verify the app's origin
+  before approving. Avoid deleting entries or overwriting saved credentials during diagnosis.
 
-## Future: Apple Developer Program
+## Verification boundary (2027-01-02)
 
-For "double-click to run" with zero warnings:
+In disposable macOS VMs, the offline fake-tool tests passed after failing on the old
+pipeline. The release rollback test also passed. With temporary self-signed identities,
+strict runtime signing verified on disk but dyld rejected Sparkle at launch for mismatched
+Team IDs. With the local-only exception, the release build launched and the local DMG
+verified. A diagnostic build showed Settings, successful Carbon hotkey registration,
+a loaded SPUUpdater and the microphone consent dialog. Without Accessibility, paste
+returned false and left the clipboard unchanged. After switching temporary certificates,
+the app launched again but failed the first certificate's designated requirement.
 
-1. Enroll in Apple Developer Program ($99/year)
-2. Download "Developer ID Application" certificate
-3. Update release.sh to sign with Developer ID
-4. Add notarization step: `xcrun notarytool submit` + `xcrun stapler staple`
-5. Users get a completely seamless experience
+Still pending: actual Developer ID and Apple notarization, Gatekeeper on a quarantined
+download, the old client's EdDSA update, Keychain and privacy grant continuity, microphone
+capture after consent, physical shortcut activation and authorized cross-app paste.
