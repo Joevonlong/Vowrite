@@ -120,7 +120,6 @@ fi
 
 if [[ $# == 2 ]]; then
     ln -s /Applications "$stage/Applications"
-    install -m 755 "$root/scripts/install.sh" "$stage/Install Vowrite.command"
     dmg="$work/Vowrite.dmg"
     hdiutil create -volname Vowrite -srcfolder "$stage" -format UDZO "$dmg"
     sign "$dmg"

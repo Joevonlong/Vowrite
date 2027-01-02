@@ -20,6 +20,17 @@ echo "════════════════════════�
 echo "  Vowrite Test Suite"
 echo "═══════════════════════════════════════"
 
+echo ""
+echo "▶ Tests — Mac signing and DMG layout (offline)"
+if "$PROJECT_ROOT/ops/scripts/tests/test_mac_signing.sh"; then
+    pass "Mac signing and DMG layout tests pass"
+else
+    fail "Mac signing or DMG layout tests failed"
+fi
+if [[ $# == 1 && $1 == --mac-signing-only ]]; then
+    exit "$FAIL"
+fi
+
 # --- Build Test ---
 echo ""
 echo "▶ Build — VowriteKit (Core)"

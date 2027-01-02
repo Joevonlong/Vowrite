@@ -14,6 +14,10 @@ signing. The separate debug launcher `VowriteMac/build.sh` still uses its legacy
 
 ## Verify without publishing
 
+Run `ops/scripts/test.sh --mac-signing-only` on macOS for the offline regression
+suite. It uses fake signing and notarization tools and a local Git remote.
+The full `ops/scripts/test.sh` runs the same checks before building.
+
 Use an assembled release app from a trusted build, with its resources and Sparkle 2.9
 already embedded. Run from the repository root. None of these commands bumps a version,
 tags, generates a feed or publishes a release.
@@ -60,8 +64,8 @@ Do not reuse a previous output after failure. Restart from the original assemble
   increment the build and sign the final stapled DMG with the existing key. Test the actual
   old client before rollout. Offer a manual install of the verified DMG if needed.
 - Switching from our self-signed certificate to Developer ID changes the designated
-  requirement. Users may need to grant permissions again after updating. Actual prompts
-  remain unverified on this migration. Recheck Microphone and Accessibility
+  requirement. Users may need to grant permissions again after updating.
+  Recheck Microphone and Accessibility
   in System Settings → Privacy & Security. Reauthorize the installed app if asked, replace
   a stale Accessibility entry if needed and relaunch. Without Accessibility, automatic paste
   stops before modifying the clipboard. Do not reset all privacy permissions.
@@ -70,6 +74,11 @@ Do not reuse a previous output after failure. Restart from the original assemble
   before approving. Avoid deleting entries or overwriting saved credentials during diagnosis.
 
 ## Verification boundary (2027-01-02)
+
+The DMG staging directory contains only `Vowrite.app` and the `Applications`
+symlink. Quit Vowrite before dragging a replacement into Applications.
+Gatekeeper blocked the previous shell installer on both online and offline
+first installs even though Apple had notarized the disk image.
 
 In disposable macOS VMs, the offline fake-tool tests passed after failing on the old
 pipeline. The release rollback test also passed. With temporary self-signed identities,
@@ -80,6 +89,12 @@ a loaded SPUUpdater and the microphone consent dialog. Without Accessibility, pa
 returned false and left the clipboard unchanged. After switching temporary certificates,
 the app launched again but failed the first certificate's designated requirement.
 
-Still pending: actual Developer ID and Apple notarization, Gatekeeper on a quarantined
-download, the old client's EdDSA update, Keychain and privacy grant continuity, microphone
-capture after consent, physical shortcut activation and authorized cross-app paste.
+On macOS 27.2, the Developer ID build from `9341a33` passed Apple notarization.
+Safari downloads opened online and offline after drag installation. Manually
+replacing beta.3 preserved preferences and history but required microphone
+consent again. Denying Keychain access triggered repeated prompts for one
+provider. Re-entering the same test value did not restore silent access.
+
+Still pending: a fresh check of the simplified image, the old client's EdDSA
+update, microphone capture after consent, physical shortcut activation and
+authorized cross-app paste.

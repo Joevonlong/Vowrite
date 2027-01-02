@@ -47,7 +47,15 @@ case "$name $1" in
     "sleep "*) [[ $1 -ge 2 ]] ;;
     "swift build"|"install_name_tool -add_rpath") exit 0 ;;
     "sign_update "*) exit 11 ;; # Stop before any release commit or tag.
-    "hdiutil create") touch "${!#}" ;;
+    "hdiutil create")
+        image=${!#}
+        while [[ $# -gt 1 && $1 != -srcfolder ]]; do shift; done
+        [[ $1 == -srcfolder && -d $2/Vowrite.app ]]
+        [[ -L $2/Applications && $(readlink "$2/Applications") == /Applications ]]
+        shopt -s dotglob nullglob
+        entries=("$2"/*)
+        [[ ${#entries[@]} == 2 ]] || { echo "Unexpected DMG contents: ${entries[*]}" >&2; exit 1; }
+        touch "$image" ;;
     "codesign --force")
         [[ $* != *--deep* && $* == *"--options runtime"* ]]
         if [[ $FAIL == local ]]; then
@@ -116,7 +124,7 @@ sparkle="$mac/.build/artifacts/sparkle/Sparkle/bin"
 kit="$repo/VowriteKit/Sources/VowriteKit"
 mkdir -p "$mac/Resources" "$build" "$sparkle" "$kit" "$repo/docs" "$repo/ops/scripts" "$repo/scripts"
 cp "$root"/ops/scripts/{release,sign-mac}.sh "$repo/ops/scripts/"
-cp "$root"/scripts/{check-mac-bundle,install}.sh "$repo/scripts/"
+cp "$root/scripts/check-mac-bundle.sh" "$repo/scripts/"
 cp "$root"/VowriteMac/Resources/{Info.plist,Vowrite.entitlements} "$mac/Resources/"
 for stub in embed-kit-resources embed-builtin-voice-effects release-git-commit; do
     printf '#!/bin/bash\nexit 0\n' > "$repo/ops/scripts/$stub.sh"
@@ -128,6 +136,8 @@ cp /usr/bin/true "$build/VowriteMac"
 cp fake "$sparkle/sign_update"
 echo 'static let current = "0.0.0.1"' > "$kit/Version.swift"
 touch "$repo/CHANGELOG.md" "$repo"/docs/appcast{,-beta}.xml
+# Keep the fixture local even when a developer signs commits or rewrites Git URLs.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file
 git init -q -b main "$repo"
 echo '/releases/' >> "$repo/.git/info/exclude"
 git init -q --bare "$temp/origin"
@@ -160,4 +170,4 @@ for target in app staple; do
     if run "$target" || [[ $(grep -c '^sleep ' "$TRACE") != 3 ]]; then fail "retry limit $target"; fi
 done
 [[ $failed == 0 ]] || exit 1
-echo 'PASS: offline/local, release order, INT/TERM rollback, missing credentials, timeout, rejection, staple retries and assessment'
+echo 'PASS: drag-only DMG, offline/local, release order, INT/TERM rollback, missing credentials, timeout, rejection, staple retries and assessment'

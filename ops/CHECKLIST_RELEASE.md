@@ -30,8 +30,8 @@ Version: __________ Date: __________
 ## Build & Packaging
 
 - [ ] `ops/scripts/release.sh` executed successfully
-- [ ] DMG file mounts and drag-to-install works correctly
-- [ ] On a quarantined download, check whether Gatekeeper blocks the unsigned `Install Vowrite.command`. If dragging the notarized app into Applications works for installs and upgrades, decide whether to keep the helper.
+- [ ] Mount a quarantined DMG and confirm it contains only `Vowrite.app` and an `Applications` shortcut pointing to `/Applications`
+- [ ] Drag the app into Applications for a fresh install and repeat with the previous version installed and closed. Choose Replace and verify the new build launches.
 - [ ] First launch after installation works properly
 - [ ] Permission request flow works correctly after installation
 

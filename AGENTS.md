@@ -12,7 +12,7 @@ Test:
     cd VowriteMac && swift test      # Mac and built-in effect tests
     cd VowriteIOS && swift test      # delivery harness on macOS
 
-Layout: `VowriteKit/` (shared macOS+iOS library) · `VowriteMac/` (macOS menu-bar app) · `VowriteIOS/` (iOS app) · `VowriteKeyboard/` (iOS keyboard extension) · `ops/` (test/release automation) · `scripts/` (`check-parity.sh`, `install.sh`) · `docs/` (website).
+Layout: `VowriteKit/` (shared macOS+iOS library) · `VowriteMac/` (macOS menu-bar app) · `VowriteIOS/` (iOS app) · `VowriteKeyboard/` (iOS keyboard extension) · `ops/` (test/release automation) · `scripts/` (`check-parity.sh`, `check-mac-bundle.sh`) · `docs/` (website).
 
 Conventions:
 
