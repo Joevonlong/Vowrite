@@ -9,7 +9,8 @@ and this project uses [4-segment versioning](ops/VERSIONING.md) (`MAJOR.MINOR.PA
 
 ### Important
 
-- **New update signing key**: This version is signed with a new code-signing identity and a new Sparkle update key. Vowrite 0.2.3.0 and earlier cannot install it through automatic updates; download it once from the Releases page. After installing, macOS asks again for Microphone and Accessibility permission. Later updates install automatically.
+- **Vowrite for Mac now uses Developer ID signing and Apple notarization.** When upgrading from any earlier version, re-enter your API keys or sign in again once. Allow Microphone and Accessibility access again if macOS asks. Your settings and history are preserved.
+- If you use Vowrite 0.2.3.0 or earlier, download and install this update manually once from the [Releases page](https://github.com/Joevonlong/Vowrite/releases).
 
 ### Added
 

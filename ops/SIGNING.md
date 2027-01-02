@@ -69,9 +69,27 @@ Do not reuse a previous output after failure. Restart from the original assemble
   in System Settings → Privacy & Security. Reauthorize the installed app if asked, replace
   a stale Accessibility entry if needed and relaunch. Without Accessibility, automatic paste
   stops before modifying the clipboard. Do not reset all privacy permissions.
-- [Keychain access controls](https://developer.apple.com/documentation/security/access-control-lists)
-  may prompt again or deny access to saved provider credentials. Verify the app's origin
-  before approving. Avoid deleting entries or overwriting saved credentials during diagnosis.
+
+### Keychain services
+
+After upgrading from any previous release, re-enter API keys or sign in again once.
+The Mac app now appends `.developer-id` to all three service names.
+
+| Previous service | Current Mac service |
+|---|---|
+| `com.vowrite.api-key` | `com.vowrite.api-key.developer-id` |
+| `com.vowrite.google-oauth` | `com.vowrite.google-oauth.developer-id` |
+| `com.vowrite.oauth` | `com.vowrite.oauth.developer-id` |
+
+Vowrite for Mac never reads, changes or deletes the previous entries. Removing a
+key or signing out in the app leaves them intact. Optional cleanup is manual.
+In Keychain Access, search for the previous service names and check the exact
+service and account before deleting anything. Older builds may still need them.
+
+Local self-signed builds use the current Mac names too. If you save credentials
+in one and then run a Developer ID build on the same Mac, Keychain may prompt
+for access because the signing identity changed. iOS service names and the
+Keychain access group are unchanged.
 
 ## Verification boundary (2027-01-02)
 
