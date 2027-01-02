@@ -2,7 +2,7 @@ import Security
 import Foundation
 
 public enum KeychainHelper {
-    private static let service = "com.vowrite.api-key"
+    private static let service = "com.vowrite.api-key" + KeychainClient.suffix
 
     /// iOS uses Keychain Access Group for cross-process sharing.
     /// macOS doesn't need this (same-process Keychain is naturally shared).
@@ -33,7 +33,7 @@ public enum KeychainHelper {
         guard let data = value.data(using: .utf8) else { return false }
 
         return upsert(query: baseQuery(service: svc, account: acct), data: data,
-                      update: SecItemUpdate, add: { SecItemAdd($0, nil) })
+                      update: KeychainClient.current.update, add: KeychainClient.current.add)
     }
 
     static func upsert(query: [String: Any], data: Data,
@@ -54,13 +54,13 @@ public enum KeychainHelper {
         query[kSecMatchLimit as String] = kSecMatchLimitOne
 
         var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = KeychainClient.current.read(query as CFDictionary, &result)
         guard status == errSecSuccess, let data = result as? Data else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
     @discardableResult
-    static func delete(service svc: String, account acct: String, remove: (CFDictionary) -> OSStatus = SecItemDelete) -> Bool {
+    static func delete(service svc: String, account acct: String, remove: (CFDictionary) -> OSStatus = KeychainClient.current.delete) -> Bool {
         let query = baseQuery(service: svc, account: acct)
         let status = remove(query as CFDictionary)
         return status == errSecSuccess || status == errSecItemNotFound
@@ -68,7 +68,7 @@ public enum KeychainHelper {
 
     // MARK: - Google OAuth Tokens
 
-    private static let googleService = "com.vowrite.google-oauth"
+    private static let googleService = "com.vowrite.google-oauth" + KeychainClient.suffix
 
     @discardableResult
     public static func saveGoogleAccessToken(_ token: String) -> Bool {
@@ -158,4 +158,20 @@ public enum KeychainHelper {
         VowriteStorage.defaults.set(true, forKey: migrationKey)
     }
     #endif
+}
+
+// Task-local overrides keep credential tests independent of the login keychain.
+struct KeychainClient {
+    // The self-signed app owns the old ACLs. Never probe or update those items.
+    #if os(macOS)
+    static let suffix = ".developer-id"
+    #else
+    static let suffix = ""
+    #endif
+
+    @TaskLocal static var current = KeychainClient()
+    var read: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>) -> OSStatus = { SecItemCopyMatching($0, $1) }
+    var update: (CFDictionary, CFDictionary) -> OSStatus = SecItemUpdate
+    var add: (CFDictionary) -> OSStatus = { SecItemAdd($0, nil) }
+    var delete: (CFDictionary) -> OSStatus = SecItemDelete
 }

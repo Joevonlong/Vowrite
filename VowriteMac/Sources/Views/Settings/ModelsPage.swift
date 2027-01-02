@@ -9,6 +9,7 @@ struct ProviderPageView: View {
 }
 
 struct ProviderSections: View {
+    @ObservedObject private var navigation = MainWindowNavigation.shared
     var onboarding = false
     var readiness: (Bool) -> Void = { _ in }
     @State private var config = APIConfig.current
@@ -18,6 +19,11 @@ struct ProviderSections: View {
     @State private var selected = APIConfig.activePreset?.id
     @FocusState private var focusedKey: APIProvider?
     @State private var key: APIProvider?
+    @State private var refreshMessage: String?
+    private let refresh = KeyRefresh.current
+    private var showLogin: Bool {
+        refreshMessage != nil && missingKeys.first == .openai && refresh.usesLogin(.openai)
+    }
     @State private var expanded = false
     @State private var checking = false
     @State private var result: String?
@@ -79,13 +85,20 @@ struct ProviderSections: View {
                     EndpointControls(endpoint: config.stt, speech: true, update: update)
                     EndpointControls(endpoint: config.polish, speech: false, update: update)
                 }
-                SettingsSection(icon: "person", title: interfaceText("用订阅登录", "Sign in with a subscription")) {
-                    OpenAICodexOAuthSection(changed: reload)
+                if !showLogin {
+                    SettingsSection(icon: "person", title: interfaceText("用订阅登录", "Sign in with a subscription")) {
+                        OpenAICodexOAuthSection(changed: reload)
+                    }
                 }
             }
         }
         .disabled(checking)
         .onAppear(perform: reload)
+        .onChange(of: navigation.keyToEdit, initial: true) { _, provider in
+            guard !onboarding, let provider else { return }
+            navigation.keyToEdit = nil
+            if missingKeys.contains(provider) { key = provider }
+        }
         .task(id: missingKeys.first) {
             if onboarding { focusedKey = missingKeys.first }
         }
@@ -114,9 +127,25 @@ struct ProviderSections: View {
                 Button(issue.message) { expanded = true }.foregroundStyle(VW.Colors.Status.warning)
             } else if let first = missingKeys.first {
                 let names = missingKeys.map(\.settingsName).joined(separator: interfaceText("、", ", "))
-                Label(interfaceText("还没填 \(names) 的密钥", "Missing keys: \(names)"), systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(VW.Colors.Status.warning)
-                Button(interfaceText("填密钥", "Add key")) { key = first }.buttonStyle(SettingsPrimaryButton())
+                if let refreshMessage {
+                    HStack {
+                        Label(refreshMessage, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(VW.Colors.Status.warning)
+                        Spacer()
+                        Button(interfaceText("关闭提示", "Dismiss")) {
+                            refresh.dismiss()
+                            reload()
+                        }
+                    }
+                } else {
+                    Label(interfaceText("还没填 \(names) 的密钥", "Missing keys: \(names)"), systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(VW.Colors.Status.warning)
+                }
+                if showLogin {
+                    OpenAICodexOAuthSection(changed: reload)
+                } else {
+                    Button(interfaceText("填密钥", "Add key")) { key = first }.buttonStyle(SettingsPrimaryButton())
+                }
             } else {
                 Text(result ?? interfaceText("密钥都齐了", "All keys are in place"))
                 Button(interfaceText("检查连接", "Check connection"), action: check)
@@ -196,12 +225,16 @@ struct ProviderSections: View {
             maskedKey: KeyVault.maskedKey
         )
         keyAvailability = availability
+        let missing = availability.missingProviders(in: current)
+        for provider in current.providers where availability.hasKey(for: provider) { refresh.resolve(provider) }
+        refreshMessage = missing.first.flatMap(refresh.message)
+        AppStateHolder.shared?.refreshSetup()
         let active = APIConfig.activePreset
         selected = active?.configuration == current ? active?.id : APIPresetStore.matchingPreset(for: current)?.id
         recovery = APIConfig.pendingPresetRecovery
         plans = APIPresetStore.userPresets
         result = nil
-        readiness(current.settingsIssue == nil && availability.missingProviders(in: current).isEmpty)
+        readiness(current.settingsIssue == nil && missing.isEmpty)
     }
 
     private func apply(_ value: SplitAPIConfiguration, _ id: String?) {

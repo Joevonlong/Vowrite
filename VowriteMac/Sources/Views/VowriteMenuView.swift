@@ -38,7 +38,10 @@ struct VowriteMenuView: View {
             Button(warning) { WindowHelper.openMainWindow(destination: .models) }
         }
         if let issue = appState.setup.issue ?? appState.setup.translationIssue {
-            Button(issue + interfaceText("，去处理", " — Fix")) { WindowHelper.openMainWindow(destination: .models) }
+            Button(issue + interfaceText("，去处理", " — Fix")) {
+                MainWindowNavigation.shared.keyToEdit = appState.setup.refreshProvider
+                WindowHelper.openMainWindow(destination: .models)
+            }
             Divider()
         }
         if case .error(let message) = appState.state { Text(message) }

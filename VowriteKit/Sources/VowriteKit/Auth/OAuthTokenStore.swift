@@ -100,16 +100,16 @@ public enum OAuthTokenStore {
     }
 
     static func writeRefresh(_ token: OAuthToken) -> Bool {
-        save(token, for: "openai", service: service, update: SecItemUpdate)
+        save(token, for: "openai", service: service, update: KeychainClient.current.update)
     }
 
-    private static let service = "com.vowrite.oauth"
+    private static let service = "com.vowrite.oauth" + KeychainClient.suffix
 
     /// Saves an OAuth token for a provider. Overwrites any existing token.
     @discardableResult
     public static func save(_ token: OAuthToken, for providerID: String) -> Bool {
         if providerID == "openai" { return pending.clear(keepOnFailure: true) { writeRefresh(token) } }
-        return save(token, for: providerID, service: service, update: SecItemUpdate)
+        return save(token, for: providerID, service: service, update: KeychainClient.current.update)
     }
 
     static func save(_ token: OAuthToken, for providerID: String, service: String,
@@ -128,7 +128,7 @@ public enum OAuthTokenStore {
 
         query[kSecAttrSynchronizable as String] = false
         return KeychainHelper.upsert(query: query, data: Data(value.utf8), update: update,
-                                     add: { SecItemAdd($0, nil) })
+                                     add: KeychainClient.current.add)
     }
 
     /// Loads the stored OAuth token for a provider. Returns nil if none exists.
@@ -146,7 +146,7 @@ public enum OAuthTokenStore {
         #endif
 
         var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+        guard KeychainClient.current.read(query as CFDictionary, &result) == errSecSuccess,
               let data = result as? Data,
               let string = String(data: data, encoding: .utf8),
               let tokenData = Data(base64Encoded: string) else { return nil }
@@ -170,7 +170,7 @@ public enum OAuthTokenStore {
         #if os(iOS)
         query[kSecAttrAccessGroup as String] = "C2H6PL267S.com.vowrite.shared"
         #endif
-        let status = SecItemDelete(query as CFDictionary)
+        let status = KeychainClient.current.delete(query as CFDictionary)
         return status == errSecSuccess || status == errSecItemNotFound
     }
 }

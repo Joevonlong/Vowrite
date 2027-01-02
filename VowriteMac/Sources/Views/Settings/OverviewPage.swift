@@ -132,6 +132,7 @@ struct OverviewPageView: View {
         } else {
             WarningBanner(title, button: interfaceText("去处理", "Fix")) {
                 navigation.showAbout = false
+                if page == .models { navigation.keyToEdit = app.setup.refreshProvider }
                 navigation.selectedItem = page
             }
         }

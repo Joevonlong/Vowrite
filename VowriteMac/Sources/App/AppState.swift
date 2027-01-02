@@ -295,6 +295,7 @@ struct MacSetup {
     var access = MacPermissionProvider().hasAccessibilityAccess()
     var issue: String?
     var translationIssue: String?
+    var refreshProvider: APIProvider?
     var ready: Bool { mic && issue == nil }
     var translationReady: Bool { mic && translationIssue == nil }
 
@@ -305,7 +306,12 @@ struct MacSetup {
                 return interfaceText("当前服务不支持语音识别", "This provider doesn’t support transcription.")
             }
             let endpoints = mode.polishEnabled ? [config.stt, config.polish] : [config.stt]
-            let names = endpoints.filter { $0.requiresAPIKey && !hasKey($0) }.map(\.provider.settingsName)
+            let providers = endpoints.filter { $0.requiresAPIKey && !hasKey($0) }.map(\.provider)
+            if let first = providers.first, let explanation = KeyRefresh.current.message(for: first) {
+                if refreshProvider == nil, !KeyRefresh.current.usesLogin(first) { refreshProvider = first }
+                return explanation
+            }
+            let names = providers.map(\.settingsName)
             guard !names.isEmpty else { return nil }
             let missing = names.first == names.last ? names[0] : names.joined(separator: interfaceText("、", ", "))
             return interfaceText("还没填 \(missing) 的密钥，现在说话不会出字", "Missing API key for \(missing). Dictation won’t work.")

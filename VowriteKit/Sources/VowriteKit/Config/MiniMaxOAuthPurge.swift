@@ -14,7 +14,9 @@ public enum MiniMaxOAuthPurge {
     public static func runIfNeeded() {
         guard !VowriteStorage.defaults.bool(forKey: flagKey) else { return }
         for providerID in ["minimax_intl", "minimax_cn", "minimax"] {
+            #if !os(macOS)
             OAuthTokenStore.delete(for: providerID)
+            #endif
             VowriteStorage.defaults.removeObject(forKey: StorageKeys.authMethodPrefix + providerID)
         }
         VowriteStorage.defaults.set(true, forKey: flagKey)

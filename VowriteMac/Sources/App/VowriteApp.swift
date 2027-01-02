@@ -11,6 +11,8 @@ struct VowriteApp: App {
     init() {
         // Configuration compatibility migrations must finish before AppState
         // creates services that read APIConfig.
+        let upgrading = !VoiceSetup.isNewInstallation(shared: .standard, legacy: .standard)
+            || !OnboardingManager.shouldOffer()
         ModeManager.seedMacScenes(in: VowriteStorage.defaults)
         MiniMaxMigration.runIfNeeded()
         MiniMaxOAuthPurge.runIfNeeded()
@@ -18,6 +20,7 @@ struct VowriteApp: App {
         APIConfig.migratePresetIDs()
         KimiBaseURLRepairMigration.runIfNeeded()
         ProviderModelMigration202608.runIfNeeded()
+        KeyRefresh.current.begin(upgrading: upgrading, providers: APIConfig.current.providers)
         let state = AppState()
         _appState = StateObject(wrappedValue: state)
     }

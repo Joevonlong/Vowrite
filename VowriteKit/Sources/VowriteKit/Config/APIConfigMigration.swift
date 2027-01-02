@@ -25,7 +25,9 @@ public enum APIConfigMigration {
 
         let configuration = migratedConfiguration()
         APIConfig.apply(configuration, presetID: APIPresetStore.matchingPreset(for: configuration)?.id)
+        #if !os(macOS)
         migrateKeys(for: configuration)
+        #endif
 
         VowriteStorage.defaults.set(true, forKey: migrationFlagKey)
     }

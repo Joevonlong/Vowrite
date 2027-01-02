@@ -26,6 +26,7 @@ final class MainWindowNavigation: ObservableObject {
     static let shared = MainWindowNavigation()
     @Published var selectedItem: SidebarItem = .overview
     @Published var showAbout = false
+    @Published var keyToEdit: APIProvider?
     @Published var target: HistoryTarget?
     func history(_ value: HistoryTarget) {
         target = value

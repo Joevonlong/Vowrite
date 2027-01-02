@@ -23,12 +23,16 @@ public enum MiniMaxMigration {
     public static func runIfNeeded() {
         guard !VowriteStorage.defaults.bool(forKey: migrationFlagKey) else { return }
 
+        #if os(macOS)
+        let oauthTargetProviderID: String? = nil
+        #else
         // 1. OAuth token: route by stored baseURL (the only data point that can
         //    distinguish whether the user signed into Intl vs CN).
         let oauthTargetProviderID = migrateOAuthToken()
 
         // 2. Keychain API key: legacy account "provider.MiniMax" → "provider.MiniMax (CN)".
         migrateAPIKey()
+        #endif
 
         // 3. UserDefaults auth method: route to whichever providerID got the OAuth token,
         //    or default to CN.
